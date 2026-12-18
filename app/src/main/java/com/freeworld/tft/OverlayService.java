@@ -449,6 +449,8 @@ public class OverlayService extends Service {
         ui.removeCallbacks(releaseData);
         panel = new Panel(this);
         panel.open();
+        // 패널을 열 때 새 앱 판만 가볍게 확인 (작은 version.json 하나, 10분에 한 번까지). 데이터는 받지 않음
+        Updater.checkApp(this, () -> { if (panel != null) panel.render(); });
     }
 
     void closePanel() {

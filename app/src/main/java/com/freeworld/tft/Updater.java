@@ -133,6 +133,33 @@ final class Updater {
 
     static void log(String m) { android.util.Log.i("FWUpdate", m); }
 
+    /**
+     * 새 앱 판만 가볍게 확인: version.json(작음)만 받아 「새 버전」 띠 정보를 갱신. 데이터는 받지 않음.
+     * check() 의 1시간 제한 때문에 연달아 나온 판을 놓치던 것을 막으려고 패널을 열 때 부름 (10분에 한 번까지)
+     * 띠에 보일 판 번호가 바뀌었을 때만 changed 를 부름
+     */
+    static void checkApp(Context c, Runnable changed) {
+        Context app = c.getApplicationContext();
+        SharedPreferences sp = sp(app);
+        if (!sp.getBoolean("autoUpdate", true)) return;
+        long now = System.currentTimeMillis();
+        if (now - sp.getLong("lastAppCheckMs", 0) < 10 * 60 * 1000L) return;
+        sp.edit().putLong("lastAppCheckMs", now).apply();
+        Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            try {
+                JSONObject ver = new JSONObject(new String(get(BASE + "version.json"), StandardCharsets.UTF_8));
+                JSONObject ap = ver.optJSONObject("app");
+                long code = ap == null ? 0 : ap.optLong("code");
+                if (code == sp.getLong("appCode", 0)) return;
+                sp.edit().putLong("appCode", code).putString("appUrl", ap == null ? "" : ap.optString("url"))
+                        .putString("appNotes", ap == null ? "" : ap.optString("notes")).apply();
+                log("checkApp code=" + code);
+                if (changed != null) main.post(changed);
+            } catch (Exception e) { log("checkApp fail " + e); }
+        }, "fw-app-check").start();
+    }
+
     static void check(Context c, boolean force, Done done) {
         log("check force=" + force);
         Context app = c.getApplicationContext();

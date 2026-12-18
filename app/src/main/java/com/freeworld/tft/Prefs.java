@@ -37,7 +37,7 @@ final class Prefs {
     static String compId = null;
     static String tab = "options";        // options / items / traits / pro / counters
     static String embPick = null;         // 사용자 지정: 고른 +1 특성
-    static String mode = "meta";          // meta / collab / items / augs
+    static String mode = "meta";          // meta / units / items / augs / 시즌 기능(collab)
     static String itemCat = "all";        // 아이템 티어: 종류
     static String augRarity = "all", augRound = "all", augTag = "all";
     static String tierQuery = "";

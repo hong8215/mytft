@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { SEASON, loadSeason } from "./season/config.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ASSETS = path.join(ROOT, "app", "src", "main", "assets");
@@ -20,7 +21,7 @@ const RANKS = {
   "DIAMOND+": "DIAMOND,MASTER,GRANDMASTER,CHALLENGER",
   "MASTER+": "MASTER,GRANDMASTER,CHALLENGER",
 };
-const RANK_LABEL = arg("--rank", "EMERALD+"); // 콜라보·아이템·조합 기본 통계의 기준 티어
+const RANK_LABEL = arg("--rank", "EMERALD+"); // 시즌 기능·아이템·조합 기본 통계의 기준 티어
 const RANK = RANKS[RANK_LABEL] || RANK_LABEL;
 // 앱에서 고를 수 있는 다른 티어 (조합 통계만 따로 받음)
 const EXTRA_RANKS = ["PLATINUM+", "DIAMOND+", "MASTER+"].filter((r) => r !== RANK_LABEL);
@@ -109,8 +110,12 @@ async function main() {
   console.log(`[1/5] 기본 데이터 받는 중 (랭크 ${RANK_LABEL}, 지난 ${DAYS}일)`);
   const API = `https://api-hc.${SRC}/tft-comps-api`;
   const STAT = `https://api-hc.${SRC}/tft-stat-api`;
-  const [lookup, compsData, compsStats, patch, collab, augTiers, itemStats, unitItems] = await Promise.all([
-    getJson(`https://data.${SRC}/lookups/TFTSet19_latest_ko_kr.json`).catch(async () => {
+  // 이번 시즌 전용 기능 (tools/season/config.mjs 의 features 중 시즌 파일에 있는 것만)
+  const season = await loadSeason();
+  const seasonFeats = SEASON.features.filter((f) => season.features?.[f] || (console.warn(`  시즌 기능 ${f} 이(가) set${SEASON.set}.mjs 에 없어 건너뜀`), false));
+  const statQuery = `queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`;
+  const [lookup, compsData, compsStats, patch, seasonRaw, augTiers, itemStats, unitItems] = await Promise.all([
+    getJson(`https://data.${SRC}/lookups/TFTSet${SEASON.set}_latest_ko_kr.json`).catch(async () => {
       // 세트가 바뀌면 latest 파일 이름이 바뀌므로 comps_data의 세트명을 보고 다시 시도
       const cd = await getJson(`${API}/comps_data?queue=${QUEUE}`);
       return getJson(`https://data.${SRC}/lookups/${cd.tft_set}_latest_ko_kr.json`);
@@ -118,7 +123,7 @@ async function main() {
     getJson(`${API}/comps_data?queue=${QUEUE}`),
     getJson(`${API}/comps_stats?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`),
     getJson(`${STAT}/patch`).catch(() => null),
-    getJson(`${STAT}/collab?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`).catch(() => null),
+    Promise.all(seasonFeats.map((f) => season.features[f].fetch({ getJson, STAT, statQuery }))),
     getJson(`${STAT}/augments_tiers`).catch(() => null),
     getJson(`${STAT}/items_matches?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`).catch(() => null),
     getJson(`${API}/unit_items_processed`).catch(() => null),
@@ -128,7 +133,7 @@ async function main() {
     extraStats[r] = await getJson(`${API}/comps_stats?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANKS[r]}&permit_filter_adjustment=true`).catch(() => null);
   }
   saveRaw("items.json", itemStats); saveRaw("unit_items.json", unitItems);
-  saveRaw("collab.json", collab); saveRaw("augtiers.json", augTiers);
+  seasonFeats.forEach((f, i) => saveRaw(`${f}.json`, seasonRaw[i])); saveRaw("augtiers.json", augTiers);
   saveRaw("lookup.json", lookup); saveRaw("comps_data.json", compsData); saveRaw("comps_stats.json", compsStats); saveRaw("patch.json", patch);
 
   setGameTerms(lookup);
@@ -138,7 +143,7 @@ async function main() {
 
   // ---------- 사전 (유닛 / 특성 / 아이템 / 증강) ----------
   const unitBy = {}; for (const u of lookup.units) { unitBy[u.apiName] = u; for (const a of u.assetNames || []) unitBy[a] = unitBy[a] || u; }
-  // 원본 데이터는 같은 특성을 대소문자만 다르게 쓰기도 함 (DA_OceanSong19 / DA_Oceansong19) → 대소문자 무시
+  // 원본 데이터는 같은 특성을 대소문자만 다르게 쓰기도 함 (예: DA_OceanSong / DA_Oceansong) → 대소문자 무시
   const traitRaw = {}, traitLow = {};
   for (const t of lookup.traits) { traitRaw[t.apiName] = t; traitLow[t.apiName.toLowerCase()] = t; }
   const traitBy = new Proxy(traitRaw, { get: (o, k) => (typeof k === "string" ? o[k] ?? traitLow[k.toLowerCase()] : o[k]) });
@@ -408,25 +413,9 @@ async function main() {
 
   // 전체 증강 티어 (S, A 일부)
 
-  // ---------- 콜라보 바리에이션 ----------
-  const collabOut = [];
-  for (const g of collab?.groups || []) {
-    if (!g.active || !g.active.count) continue;
-    const avg = g.active.avg;
-    collabOut.push({
-      u: (g.units || []).filter((u) => unitBy[u]).map(U),
-      tier: avg < 4.25 ? "S" : avg < 4.5 ? "A" : avg < 4.75 ? "B" : avg < 5 ? "C" : "D",
-      avg: r2(avg), f: r3(g.active.frequency), n: g.active.count,
-      bp: (g.breakpoints || []).map((b) => ({ m: b.min_units, avg: r2(b.avg), f: r3(b.frequency), top4: r3(b.count ? b.top_4s / b.count : 0), win: r3(b.count ? b.wins / b.count : 0) })),
-      play: (g.units_played || []).filter((u) => unitBy[u.unit]).slice(0, 12).map((u) => ({ u: U(u.unit), c: u.collab ? 1 : 0, f: r2(u.frequency), avg: r2(u.avg) })),
-      lv: (g.levels || []).filter((l) => l.level >= 5 && l.count >= 30).map((l) => ({
-        l: l.level, n: l.count, avg: r2(l.avg),
-        b: (l.typical_board || []).filter((x) => unitBy[x.unit]).map((x) => ({ u: U(x.unit), f: r2(x.frequency) })),
-      })),
-    });
-  }
-  collabOut.sort((a, b) => a.avg - b.avg);
-  if (collab) usedTraits.add("DA_Collab19");
+  // ---------- 시즌 전용 기능 (tools/season/set<번호>.mjs) ----------
+  const seasonOut = {};
+  seasonFeats.forEach((f, i) => { seasonOut[f] = season.features[f].build(seasonRaw[i], { unitBy, U, usedTraits, r2, r3 }); });
 
   // ---------- 아이템 티어 ----------
   const itemCat = (it) => {
@@ -526,7 +515,8 @@ async function main() {
   })();
   const out = {
     meta: { date, set, patch: String(patchName || ""), games: totalGames, days: +DAYS, rank: RANK_LABEL, ranks: Object.fromEntries([[RANK_LABEL, totalGames], ...Object.entries(rankStats).map(([r, v]) => [r, v.tg])]), updated: compsData.updated },
-    units: unitsOut, traits: traitsOut, items: itemsOut, augs: augsOut, uL, tL, comps, collab: collabOut, itemTier: itemTierOut, augTier: augTierOut, unitInfo,
+    season: { set: SEASON.set, features: seasonFeats },
+    units: unitsOut, traits: traitsOut, items: itemsOut, augs: augsOut, uL, tL, comps, ...seasonOut, itemTier: itemTierOut, augTier: augTierOut, unitInfo,
   };
   fs.writeFileSync(TR_FILE, JSON.stringify(trCache, null, 1));
   fs.mkdirSync(ASSETS, { recursive: true });

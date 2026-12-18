@@ -44,18 +44,21 @@ import java.util.Set;
 
 /** 게임 위에 뜨는 패널. 열 때 만들고 닫으면 통째로 버립니다. */
 final class Panel {
-    private final OverlayService svc;
-    private final Context ctx;
+    final OverlayService svc;   // 시즌 기능 화면(CollabFeature 등)이 같이 씀
+    final Context ctx;
     private final WindowManager wm;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Root root;
     private WindowManager.LayoutParams lp;
     private boolean focusable = false;
-    private Data data;
-    private int widthDp = 420;
+    Data data;
+    int widthDp = 420;
     private int heightDp = 700;
     /** 세로가 낮은 패널 (가로로 든 휴대폰, 폴더블 바깥 화면): 위쪽 조작부를 줄여 내용이 보이게 */
     private boolean shortH() { return heightDp < 540; }
+
+    /** 시즌 전용 기능 화면 (세트 19: 콜라보). 데이터의 season.features 에 있을 때만 탭이 보임 */
+    private final CollabFeature collab = new CollabFeature(this);
 
     Panel(OverlayService s) { svc = s; ctx = s; wm = s.wm; }
 
@@ -195,7 +198,7 @@ final class Panel {
         setFocusable(false);
     }
 
-    private void setContent(View v) {
+    void setContent(View v) {
         root.removeAllViews();
         root.setBackground(Ui.roundStroke((Ui.BG & 0x00FFFFFF) | ((Prefs.opacity * 255 / 100) << 24), Ui.LN, 14));
         root.setClipToOutline(true);
@@ -213,8 +216,10 @@ final class Panel {
         if (root == null || data == null) return;
         hideKeyboard();
         data.applyRank(Prefs.rank); // 고른 통계 티어 적용 (같으면 아무것도 안 함)
+        // 이번 데이터에 없는 시즌 기능 탭이 골라져 있으면 조합으로 돌림 (시즌이 바뀌어 콜라보가 빠진 경우 등)
+        if (CollabFeature.ID.equals(Prefs.mode) && !CollabFeature.available(data)) Prefs.mode = "meta";
         if ("detail".equals(Prefs.screen) && Prefs.compId != null && data.byId.containsKey(Prefs.compId)) renderDetail();
-        else if ("collab".equals(Prefs.screen) && Prefs.collabIdx >= 0 && Prefs.collabIdx < data.collabs.size()) renderCollab();
+        else if (CollabFeature.ID.equals(Prefs.screen) && collab.hasDetail()) collab.renderDetail();
         else if ("unit".equals(Prefs.screen) && Prefs.unitPick != null && data.units.containsKey(Prefs.unitPick)) renderUnit();
         else if ("settings".equals(Prefs.screen)) renderSettings();
         else { Prefs.screen = "list"; renderList(); }
@@ -222,19 +227,19 @@ final class Panel {
 
     // ================= 공통 =================
 
-    private View circleBtn(String s, View.OnClickListener l) {
+    View circleBtn(String s, View.OnClickListener l) {
         View t = Ui.circle(ctx, s);
         t.setOnClickListener(l);
         return t;
     }
 
-    private LinearLayout header() {
+    LinearLayout header() {
         LinearLayout h = Ui.row(ctx);
         h.setPadding(Ui.dp(10), Ui.dp(7), Ui.dp(8), Ui.dp(7));
         return h;
     }
 
-    private HorizontalScrollView hscroll(View v) {
+    HorizontalScrollView hscroll(View v) {
         HorizontalScrollView s = new HorizontalScrollView(ctx);
         s.setHorizontalScrollBarEnabled(false);
         s.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -244,7 +249,7 @@ final class Panel {
 
     private Set<String> starSet(Data.Comp c) { return new HashSet<>(Arrays.asList(c.stars)); }
 
-    private String unitName(String api) { Data.Unit u = data.units.get(api); return u == null ? api : u.name; }
+    String unitName(String api) { Data.Unit u = data.units.get(api); return u == null ? api : u.name; }
 
     private String itemName(String api) { Data.Item i = data.items.get(api); return i == null ? api : i.name; }
 
@@ -278,27 +283,27 @@ final class Panel {
         return nr;
     }
 
-    private LinearLayout card(LinearLayout parent, String title, String hint) {
+    LinearLayout card(LinearLayout parent, String title, String hint) {
         LinearLayout c = Ui.card(ctx);
         if (title != null) c.addView(Ui.title(ctx, title, hint));
         parent.addView(c, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
         return c;
     }
 
-    private LinearLayout bodyCol() {
+    LinearLayout bodyCol() {
         LinearLayout v = Ui.col(ctx);
         v.setPadding(Ui.dp(8), Ui.dp(8), Ui.dp(8), Ui.dp(4));
         return v;
     }
 
-    private TextView note(String s) {
+    TextView note(String s) {
         TextView t = Ui.text(ctx, s, 12, Ui.TX2, false);
         t.setLineSpacing(0, 1.2f);
         return t;
     }
 
     /** 2단 선택 카드 (레벨 탭 등): 큰 글씨 + 작은 설명, 선택되면 파란 테두리 */
-    private LinearLayout pickCard(String big, String small, boolean on, View.OnClickListener l) {
+    LinearLayout pickCard(String big, String small, boolean on, View.OnClickListener l) {
         LinearLayout c = Ui.col(ctx);
         c.setGravity(Gravity.CENTER);
         c.setPadding(Ui.dp(12), Ui.dp(6), Ui.dp(12), Ui.dp(6));
@@ -373,7 +378,7 @@ final class Panel {
         return cell;
     }
 
-    private LinearLayout statStrip(String[][] cells, int[] colors) {
+    LinearLayout statStrip(String[][] cells, int[] colors) {
         LinearLayout grid = Ui.row(ctx);
         for (int i = 0; i < cells.length; i++)
             grid.addView(statCell(cells[i][0], cells[i][1], colors[i]), Ui.margins(Ui.lpw(0, -2, 1), 0, 0, i < cells.length - 1 ? 6 : 0, 0));
@@ -415,13 +420,23 @@ final class Panel {
         dict.add(e);
     }
 
-    /** 메타 조합 / 콜라보 전환 */
+    /** 목록 탭: 조합 / (시즌 기능) / 유닛 / 아이템 / 증강 */
+    private List<String[]> modeTabs() {
+        List<String[]> ms = new ArrayList<>();
+        ms.add(new String[]{"meta", "조합"});
+        if (CollabFeature.available(data)) ms.add(new String[]{CollabFeature.ID, CollabFeature.LABEL}); // 시즌 기능: 데이터에 있을 때만
+        ms.add(new String[]{"units", "유닛"});
+        ms.add(new String[]{"items", "아이템"});
+        ms.add(new String[]{"augs", "증강"});
+        return ms;
+    }
+
+    /** 목록 탭 전환 */
     private View modeSwitch() {
         LinearLayout seg = Ui.row(ctx);
         seg.setBackground(Ui.round(Ui.BG2, 10));
         seg.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
-        String[][] ms = {{"meta", "조합"}, {"collab", "콜라보"}, {"units", "유닛"}, {"items", "아이템"}, {"augs", "증강"}};
-        for (String[] m : ms) {
+        for (String[] m : modeTabs()) {
             boolean on = m[0].equals(Prefs.mode);
             TextView t = Ui.line(ctx, m[1], 12.5f, on ? Ui.TX : Ui.TX2, on);
             t.setGravity(Gravity.CENTER);
@@ -446,7 +461,7 @@ final class Panel {
         TextView st = Ui.line(ctx, sub, 11.5f, Ui.TX2, false);
         st.setPadding(0, Ui.dp(3), 0, 0);
         tt.addView(st);
-        boolean roomy = widthDp >= 560 || (shortH() && widthDp >= 470); // 전환 버튼이 5개라 넉넉할 때만 머리줄에
+        boolean roomy = widthDp >= 560 || (shortH() && widthDp >= 470); // 전환 버튼이 4~5개라 넉넉할 때만 머리줄에
         if (roomy && shortH()) st.setVisibility(View.GONE); // 낮은 화면: 패치·갱신일은 설정에서
         h.addView(tt, roomy ? Ui.lp(-2, -2) : Ui.lpw(0, -2, 1));
         // 넓으면 전환 버튼을 머리줄에 넣어 세로 공간을 아낌
@@ -484,7 +499,7 @@ final class Panel {
             bn.setOnClickListener(x -> { Prefs.banner = null; render(); });
             v.addView(bn, Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 6));
         }
-        if ("collab".equals(Prefs.mode)) { renderCollabList(v); return; }
+        if (CollabFeature.ID.equals(Prefs.mode)) { collab.renderList(v); return; }
         if ("items".equals(Prefs.mode)) { renderItemTiers(v); return; }
         if ("units".equals(Prefs.mode)) { renderUnits(v); return; }
         if ("augs".equals(Prefs.mode)) { renderAugTiers(v); return; }
@@ -1282,225 +1297,6 @@ final class Panel {
         setContent(v);
     }
 
-    private boolean collabGrid = false; // 콜라보 챔피언 고르기 판을 펼쳤는지
-
-    private View collabCell(String u) {
-        boolean on = Prefs.collabPick.contains(u);
-        LinearLayout cell = Ui.col(ctx);
-        cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(0, Ui.dp(5), 0, Ui.dp(4));
-        if (on) cell.setBackground(Ui.round((COLLAB & 0x00FFFFFF) | 0x2E000000, 9));
-        Widgets.IconRow ic = new Widgets.IconRow(ctx, 38, true);
-        Widgets.IconRow.E e = Widgets.unitEntry(data, u, null, null, null);
-        if (on) { e.hl = true; e.hlColor = COLLAB; }
-        ic.es.add(e);
-        cell.addView(ic);
-        cell.setOnClickListener(x -> { if (!Prefs.collabPick.remove(u)) Prefs.collabPick.add(u); render(); }); // 스크롤 위치는 그대로
-        return cell;
-    }
-
-    static final int COLLAB = 0xFFFF5FA2; // 콜라보 유닛 표시색 (유닛 가격 색과 겹치지 않는 분홍)
-
-    private void renderCollabList(LinearLayout v) {
-        // 내 게임의 콜라보 챔피언을 고르면 그 챔피언이 들어간 묶음만 보여줌 (여러 명 선택 가능)
-        List<String> champs = new ArrayList<>();
-        for (Data.Collab c : data.collabs) for (String u : c.units) if (!champs.contains(u)) champs.add(u);
-        Collections.sort(champs, (x, y) -> {
-            Data.Unit ux = data.units.get(x), uy = data.units.get(y);
-            int cx = ux == null ? 0 : ux.cost, cy = uy == null ? 0 : uy.cost;
-            return cx != cy ? cx - cy : unitName(x).compareTo(unitName(y));
-        });
-        // 고른 챔피언이 있으면: 고른 챔피언과 같은 묶음에 들어가는 챔피언만 남김 (고른 챔피언은 맨 앞)
-        if (!Prefs.collabPick.isEmpty()) {
-            Set<String> ok = new HashSet<>();
-            for (Data.Collab c : data.collabs) if (Arrays.asList(c.units).containsAll(Prefs.collabPick)) ok.addAll(Arrays.asList(c.units));
-            List<String> kept = new ArrayList<>();
-            for (String u : champs) if (Prefs.collabPick.contains(u)) kept.add(u);
-            for (String u : champs) if (!Prefs.collabPick.contains(u) && ok.contains(u)) kept.add(u);
-            champs = kept;
-        }
-        // 고르기 판은 목록 머리에 넣어 목록과 함께 스크롤 (판이 커져도 목록이 좁아지지 않음)
-        LinearLayout top = Ui.col(ctx);
-        top.setPadding(Ui.dp(2), 0, Ui.dp(2), Ui.dp(6));
-        LinearLayout hr = Ui.row(ctx);
-        hr.setGravity(Gravity.CENTER_VERTICAL);
-        hr.setPadding(Ui.dp(2), 0, 0, Ui.dp(2));
-        hr.addView(Ui.line(ctx, Prefs.collabPick.isEmpty() ? "내 게임의 콜라보 챔피언 고르기" : "고른 챔피언 " + Prefs.collabPick.size() + "명", 12.5f, Ui.TX, true), Ui.lpw(0, -2, 1));
-        TextView tog = Ui.line(ctx, collabGrid ? "접기 ▴" : "전체 보기 ▾", 12, Ui.TX2, true);
-        tog.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(6), Ui.dp(6));
-        tog.setOnClickListener(x -> { collabGrid = !collabGrid; Prefs.listPos = 0; Prefs.listTop = 0; render(); });
-        if (!Prefs.collabPick.isEmpty()) {
-            TextView clr = Ui.line(ctx, "선택 해제", 12, Ui.AC, true);
-            clr.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(6), Ui.dp(6));
-            clr.setOnClickListener(x -> { Prefs.collabPick.clear(); Prefs.listPos = 0; Prefs.listTop = 0; render(); });
-            hr.addView(clr);
-        }
-        hr.addView(tog);
-        top.addView(hr);
-        // 같은 너비 칸으로 채운 격자: 칸 전체가 눌리는 곳이라 손가락으로 누르기 쉬움
-        if (collabGrid) {
-            int cols = Math.max(5, Math.min(10, (widthDp - 20) / 58));
-            LinearLayout grid = Ui.col(ctx);
-            LinearLayout rowL = null;
-            for (int i = 0; i < champs.size(); i++) {
-                if (i % cols == 0) { rowL = Ui.row(ctx); grid.addView(rowL, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4)); }
-                rowL.addView(collabCell(champs.get(i)), Ui.margins(Ui.lpw(0, -2, 1), 2, 0, 2, 0));
-            }
-            if (rowL != null) for (int k = champs.size() % cols; k > 0 && k < cols; k++) rowL.addView(new View(ctx), Ui.margins(Ui.lpw(0, 1, 1), 2, 0, 2, 0));
-            top.addView(grid, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
-        } else {
-            // 접힌 상태: 가로로 넘기는 한 줄. 고른 챔피언을 맨 앞에
-            List<String> order = new ArrayList<>();
-            for (String u : champs) if (Prefs.collabPick.contains(u)) order.add(u);
-            for (String u : champs) if (!Prefs.collabPick.contains(u)) order.add(u);
-            LinearLayout strip = Ui.row(ctx);
-            for (String u : order) strip.addView(collabCell(u), Ui.margins(Ui.lp(Ui.dp(56), -2), 0, 0, 4, 0));
-            top.addView(hscroll(strip), Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 0));
-        }
-
-        List<Integer> rows = new ArrayList<>();
-        for (int i = 0; i < data.collabs.size(); i++) if (Arrays.asList(data.collabs.get(i).units).containsAll(Prefs.collabPick)) rows.add(i);
-        TextView cnt = Ui.line(ctx, Prefs.collabPick.isEmpty() ? "콜라보 묶음 " + rows.size() + "개" : "고른 챔피언이 모두 들어간 묶음 " + rows.size() + "개", 11.5f, Ui.TX3, false);
-        cnt.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(2));
-        top.addView(cnt);
-
-        ListView lv = new ListView(ctx);
-        lv.setDivider(null);
-        lv.setSelector(new android.graphics.drawable.ColorDrawable(0x00000000));
-        lv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        lv.setPadding(Ui.dp(8), 0, Ui.dp(8), Ui.dp(8));
-        lv.setClipToPadding(false);
-        lv.addHeaderView(top, null, false);
-        lv.setAdapter(new BaseAdapter() {
-            public int getCount() { return rows.size(); }
-            public Object getItem(int i) { return data.collabs.get(rows.get(i)); }
-            public long getItemId(int i) { return rows.get(i); }
-            public View getView(int i, View conv, ViewGroup parent) {
-                int idx = rows.get(i);
-                Data.Collab c = data.collabs.get(idx);
-                FrameLayout wrap = new FrameLayout(ctx);
-                wrap.setPadding(0, 0, 0, Ui.dp(6));
-                LinearLayout cardV = Ui.col(ctx);
-                cardV.setBackground(Ui.round(Ui.CARD, 12));
-                cardV.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(6));
-                LinearLayout topr = Ui.row(ctx);
-                topr.addView(Ui.badge(ctx, c.tier));
-                LinearLayout nc = Ui.col(ctx);
-                nc.setPadding(Ui.dp(9), 0, Ui.dp(6), 0);
-                nc.addView(Ui.line(ctx, "콜라보 " + (idx + 1), 14, Ui.TX, true));
-                TextView st = Ui.line(ctx, "활성 시 등장 " + Ui.pct(c.f) + " · " + String.format(Locale.ROOT, "%,d", c.n) + "판", 10.5f, Ui.TX2, false);
-                st.setPadding(0, Ui.dp(3), 0, 0);
-                nc.addView(st);
-                topr.addView(nc, Ui.lpw(0, -2, 1));
-                LinearLayout stc = Ui.col(ctx);
-                stc.setGravity(Gravity.END);
-                TextView av = Ui.line(ctx, Ui.f2(c.avg), 17, Ui.avgColor(c.avg), true);
-                av.setGravity(Gravity.END);
-                stc.addView(av);
-                if (c.bpTop4.length > 0) {
-                    TextView t4 = Ui.line(ctx, "순방 " + Ui.pct0(c.bpTop4[0]), 10.5f, Ui.TX2, false);
-                    t4.setGravity(Gravity.END);
-                    stc.addView(t4);
-                }
-                topr.addView(stc);
-                cardV.addView(topr);
-                Widgets.IconRow ur = Widgets.units(ctx, data, c.units, 32, true, null, null, Prefs.collabPick);
-                for (Widgets.IconRow.E e : ur.es) if (e.hl) e.hlColor = COLLAB;
-                cardV.addView(ur, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
-                wrap.addView(cardV);
-                return wrap;
-            }
-        });
-        lv.setOnItemClickListener((p, x, pos, id) -> { if (pos < lv.getHeaderViewsCount()) return; Prefs.collabIdx = rows.get(pos - lv.getHeaderViewsCount()); Prefs.collabLv = -1; Prefs.screen = "collab"; render(); });
-        v.addView(lv, Ui.lpw(-1, 0, 1));
-        setContent(v);
-        if (Prefs.listPos <= rows.size()) lv.setSelectionFromTop(Prefs.listPos, Prefs.listTop);
-        lv.setOnScrollListener(new AbsListView.OnScrollListener() {
-            public void onScrollStateChanged(AbsListView a2, int st) {}
-            public void onScroll(AbsListView a2, int first, int vis, int total) { if (vis > 0) { Prefs.listPos = first; View c0 = a2.getChildAt(0); Prefs.listTop = c0 == null ? 0 : c0.getTop() - a2.getPaddingTop(); } }
-        });
-    }
-
-    private void renderCollab() {
-        Data.Collab c = data.collabs.get(Prefs.collabIdx);
-        LinearLayout v = Ui.col(ctx);
-        LinearLayout h = header();
-        h.addView(circleBtn("‹", x -> { Prefs.screen = "list"; render(); }), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 8, 0));
-        h.addView(Ui.badge(ctx, c.tier));
-        TextView name = Ui.line(ctx, "콜라보 " + (Prefs.collabIdx + 1), 16, Ui.TX, true);
-        name.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
-        h.addView(name, Ui.lpw(0, -2, 1));
-        h.addView(circleBtn("✕", x -> svc.closePanel()));
-        v.addView(h);
-
-        LinearLayout b = bodyCol();
-        float t4 = c.bpTop4.length > 0 ? c.bpTop4[0] : 0;
-        b.addView(statStrip(new String[][]{{Ui.f2(c.avg), "평균 등수"}, {Ui.pct0(t4), "순방 확률"}, {Ui.pct(c.f), "활성 비율"}},
-                new int[]{Ui.avgColor(c.avg), Ui.TX, Ui.TX}), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
-
-        LinearLayout cu = card(b, "콜라보 유닛", "이 묶음의 유닛이 콜라보 특성을 얻음 (분홍 테두리)");
-        Widgets.IconRow cur = Widgets.units(ctx, data, c.units, 42, true, null, null, new HashSet<>(Arrays.asList(c.units)));
-        for (Widgets.IconRow.E e : cur.es) e.hlColor = COLLAB;
-        cu.addView(cur);
-
-        LinearLayout bp = card(b, "몇 명 모아야 할까", null);
-        for (int i = 0; i < c.bpM.length; i++) {
-            LinearLayout r = Ui.row(ctx);
-            r.setPadding(0, Ui.dp(5), 0, Ui.dp(5));
-            r.addView(Ui.line(ctx, c.bpM[i] + "명 이상", 14, Ui.TX, true), Ui.lpw(0, -2, 1));
-            r.addView(Ui.line(ctx, "평균 ", 12, Ui.TX2, false));
-            r.addView(Ui.line(ctx, Ui.f2(c.bpAvg[i]), 14, Ui.avgColor(c.bpAvg[i]), true));
-            r.addView(Ui.line(ctx, "   순방 " + Ui.pct0(c.bpTop4[i]) + "   비율 " + Ui.pct(c.bpF[i]), 12, Ui.TX2, false));
-            bp.addView(r);
-        }
-
-        if (c.lv.length > 0) {
-            LinearLayout lc = card(b, "레벨별 대표 구성", "숫자 = 그 레벨에서 쓰는 비율");
-            int sel = Prefs.collabLv;
-            boolean ok = false;
-            for (Data.CollabLv l : c.lv) if (l.lv == sel) ok = true;
-            if (!ok) { sel = c.lv[0].lv; for (Data.CollabLv l : c.lv) if (l.lv == 8) sel = 8; }
-            LinearLayout tabs = Ui.row(ctx);
-            for (Data.CollabLv l : c.lv) {
-                final int L = l.lv;
-                tabs.addView(pickCard("Lv " + l.lv, "평균 " + Ui.f2(l.avg), l.lv == sel, x -> { Prefs.collabLv = L; render(); }), Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
-            }
-            lc.addView(hscroll(tabs));
-            for (Data.CollabLv l : c.lv) {
-                if (l.lv != sel) continue;
-                Set<String> col = new HashSet<>(Arrays.asList(c.units));
-                Widgets.IconRow r = new Widgets.IconRow(ctx, 40, true);
-                for (int i = 0; i < l.u.length; i++) {
-                    Widgets.IconRow.E e = Widgets.unitEntry(data, l.u[i], null, null, col);
-                    if (e.hl) e.hlColor = COLLAB;
-                    e.sub = Ui.pct0(l.f[i]);
-                    r.es.add(e);
-                }
-                lc.addView(r, Ui.margins(Ui.lp(-1, -2), 0, 10, 0, 0));
-                lc.addView(note("분홍 테두리 = 콜라보 유닛 · " + String.format(Locale.ROOT, "%,d", l.n) + "판 기준"));
-            }
-        }
-
-        LinearLayout pc = card(b, "함께 많이 쓰는 유닛", "위: 채용률 · 아래: 평균 등수");
-        Set<String> col = new HashSet<>(Arrays.asList(c.units));
-        Widgets.IconRow pr = new Widgets.IconRow(ctx, 38, true);
-        for (Data.Stat s : c.play) {
-            Widgets.IconRow.E e = Widgets.unitEntry(data, s.api, null, null, col);
-            if (e.hl) e.hlColor = COLLAB;
-            e.label = Ui.pct0(s.p);
-            e.sub = Ui.f2(s.avg);
-            e.subColor = Ui.avgColor(s.avg);
-            pr.es.add(e);
-        }
-        pc.addView(pr);
-
-        ScrollView sv = new ScrollView(ctx);
-        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        sv.addView(b);
-        v.addView(sv, Ui.lpw(-1, 0, 1));
-        setContent(v);
-    }
-
     // ================= 상세 화면 =================
 
     private void openComp(String id) {
@@ -2151,7 +1947,7 @@ final class Panel {
         dc.addView(infoRow("기본 통계", Data.rankName(data.rank).replace("+", "") + " 이상 · 최근 " + data.days + "일"));
         dc.addView(infoRow("분석된 덱", String.format(Locale.ROOT, "%,d", data.games)));
         dc.addView(infoRow("조합 통계", "목록 위 '통계'에서 티어 변경 (플래티넘+ ~ 마스터+)"));
-        dc.addView(infoRow("조합 수", "메타 " + data.comps.size() + "개 · 콜라보 " + data.collabs.size() + "개"));
+        dc.addView(infoRow("조합 수", "메타 " + data.comps.size() + "개" + (CollabFeature.available(data) ? " · " + CollabFeature.LABEL + " " + data.collabs.size() + "개" : "")));
         int bt = ctx.getResources().getIdentifier("build_time", "string", ctx.getPackageName());
         dc.addView(infoRow("앱 버전", bt != 0 ? ctx.getString(bt) : String.valueOf(Updater.myVersionCode(ctx))));
         dc.addView(bullets("매일 자정에 통계 데이터가 새로 만들어집니다",

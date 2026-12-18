@@ -70,6 +70,10 @@ final class Data {
     String date = "", set = "", patch = "", rank = ""; int days; long games;
     LinkedHashMap<String, Long> ranks = new LinkedHashMap<>(); // 고를 수 있는 티어와 게임 수
     String appliedRank = "";
+    // 이번 시즌 정보 (data.json 의 season): 세트 번호와 시즌 전용 기능 목록 (예: "collab")
+    int seasonSet;
+    final Set<String> seasonFeatures = new HashSet<>();
+    boolean hasFeature(String f) { return seasonFeatures.contains(f); }
 
     /** 조합 통계를 고른 티어 것으로 바꿈 (없는 조합은 기본 통계) */
     void applyRank(String r) {
@@ -168,6 +172,11 @@ final class Data {
         for (String r : new String[]{"PLATINUM+", "EMERALD+", "DIAMOND+", "MASTER+"}) // '전체'(모든 티어)는 쓰지 않음
             if (rks != null && rks.has(r)) d.ranks.put(r, rks.optLong(r));
         if (!d.ranks.containsKey(d.rank)) d.ranks.put(d.rank, d.games);
+        JSONObject season = root.optJSONObject("season");
+        if (season != null) {
+            d.seasonSet = season.optInt("set");
+            d.seasonFeatures.addAll(Arrays.asList(strs(season.optJSONArray("features"))));
+        } else if (root.has("collab")) d.seasonFeatures.add("collab"); // 시즌 정보가 없던 옛 데이터: 콜라보 칸이 있으면 그대로 보임
 
         JSONObject u = root.getJSONObject("units");
         for (Iterator<String> it = u.keys(); it.hasNext(); ) {

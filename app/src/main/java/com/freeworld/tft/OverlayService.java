@@ -54,6 +54,7 @@ public class OverlayService extends Service {
         addBubble();
         // 데이터는 미리 백그라운드에서 읽어 두면 첫 펼침이 빠릅니다 (한 번만, 이후 작업 없음)
         new Thread(() -> Data.get(getApplicationContext()), "fw-data").start();
+        ui.postDelayed(releaseData, RELEASE_AFTER_MS); // 켜 놓고 패널을 안 열면 미리 읽은 데이터도 내림
         // 하루 한 번 최신 데이터 확인 (앱을 켤 때만. 패널 사용 중에는 통신하지 않음)
         autoUpdate();
     }
@@ -434,8 +435,14 @@ public class OverlayService extends Service {
 
     void togglePanel() { if (panel != null) closePanel(); else openPanel(); }
 
+    // 패널을 닫고 1분 동안 다시 열지 않으면 통계 데이터와 아이콘을 메모리에서 내림 (게임에 메모리를 돌려줌)
+    // 다시 열면 잠깐 "불러오는 중"이 보인 뒤 그대로 이어서 씀 (고른 랭크·탭은 Prefs 에 남아 있음)
+    private final Runnable releaseData = () -> { if (panel == null) { Data.reset(); Icons.trim(); } };
+    private static final long RELEASE_AFTER_MS = 60_000;
+
     void openPanel() {
         if (panel != null || bubble == null) return;
+        ui.removeCallbacks(releaseData);
         panel = new Panel(this);
         panel.open();
     }
@@ -446,5 +453,7 @@ public class OverlayService extends Service {
         panel = null;
         Icons.trim(); // 패널을 닫으면 아이콘 메모리를 비워 게임에 메모리를 양보
         Prefs.save();
+        ui.removeCallbacks(releaseData);
+        ui.postDelayed(releaseData, RELEASE_AFTER_MS);
     }
 }

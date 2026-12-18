@@ -26,7 +26,7 @@ import java.util.Set;
 
 /**
  * 하루 한 번, 앱(버블)을 켤 때만 최신 통계 데이터를 받아 옵니다.
- * - GitHub에서 매일 자정에 만든 data.json(압축 전송 약 250KB)과 새 아이콘만 받음
+ * - GitHub에서 매일 자정에 만든 data.json(압축 전송 약 250KB), 랭크별 통계 ranks.json(있을 때만)과 새 아이콘만 받음
  * - 패널을 열고 닫는 동안에는 통신하지 않음 (게임 중 통신 없음)
  * - 받은 데이터는 이전 것을 덮어써서 용량이 늘지 않음. 실패하면 기존 데이터를 그대로 씀
  */
@@ -42,6 +42,40 @@ final class Updater {
     static File dataFile(Context c) { return new File(c.getFilesDir(), "data.json"); }
 
     static File iconDir(Context c) { return new File(c.getFilesDir(), "icons"); }
+
+    /** 랭크별 통계 (내려받은 data.json 과 같은 날짜일 때만 씀) */
+    static File ranksFile(Context c) { return new File(c.getFilesDir(), "ranks.json"); }
+
+    /** 랭크별 통계를 받아 저장. 날짜가 맞을 때만 바꾸고, 실패하면 예전 파일을 지움 (앱은 랭크 하나 방식으로 동작) */
+    private static boolean fetchRanks(Context app, String date) {
+        File dst = ranksFile(app);
+        try {
+            byte[] body = get(BASE + "ranks.json");
+            JSONObject test = new JSONObject(new String(body, StandardCharsets.UTF_8));
+            if (!date.equals(test.optString("date"))) throw new Exception("랭크 통계 날짜 불일치");
+            test = null;
+            File tmp = new File(app.getFilesDir(), "ranks.tmp");
+            write(tmp, body);
+            if (dst.exists()) dst.delete();
+            if (!tmp.renameTo(dst)) throw new Exception("저장 실패");
+            return true;
+        } catch (Exception e) {
+            log("ranks fail " + e);
+            dst.delete();
+            return false;
+        }
+    }
+
+    /** 지금 쓰는 내려받은 데이터에 맞는 랭크별 통계가 있는지 */
+    private static boolean ranksFresh(Context app, String date) {
+        File f = ranksFile(app);
+        if (!f.exists()) return false;
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            byte[] head = new byte[64];
+            int n = in.read(head);
+            return n > 0 && new String(head, 0, n, StandardCharsets.UTF_8).contains("\"date\":\"" + date + "\"");
+        } catch (Exception e) { return false; }
+    }
 
     /** 앱에 들어 있는 기본 데이터 날짜 (= 버전 이름) */
     static String bundledDate(Context c) {
@@ -105,7 +139,14 @@ final class Updater {
                 String local = useDownloaded(app) ? sp.getString("fileDate", "") : bundledDate(app);
                 log("remote=" + remote + " local=" + local);
                 if (remote.compareTo(local) <= 0) {
-                    msg = "이미 최신 데이터입니다 (" + local + ")";
+                    String tm = remote.equals(local) ? ver.optString("time") : "";
+                    msg = "이미 최신 데이터입니다 (" + local + (tm.isEmpty() ? "" : " " + tm) + ")";
+                    // 같은 날짜 데이터인데 랭크별 통계만 아직 없으면 (이 기능이 없던 판에서 받은 경우) 그것만 받음
+                    if (remote.equals(local) && useDownloaded(app) && ver.optBoolean("ranks") && !ranksFresh(app, remote) && fetchRanks(app, remote)) {
+                        Data.reset();
+                        changed = true;
+                        msg += " · 랭크별 통계 받음";
+                    }
                 } else {
                     // 1) 데이터: 임시 파일로 받고 내용이 정상일 때만 교체
                     byte[] body = get(BASE + "data.json");
@@ -132,6 +173,11 @@ final class Updater {
                     File dst = dataFile(app);
                     if (dst.exists()) dst.delete();
                     if (!tmp.renameTo(dst)) throw new Exception("저장 실패");
+                    // 3) 랭크별 통계 (없거나 실패해도 데이터는 그대로 씀)
+                    boolean rk = false;
+                    if (ver.optBoolean("ranks")) rk = fetchRanks(app, remote);
+                    else ranksFile(app).delete(); // 이번 데이터에 랭크별 통계가 없음: 예전 날짜 파일은 지움
+                    log("ranks=" + rk);
                     sp.edit().putString("fileDate", remote).apply();
                     Data.reset();
                     changed = true;

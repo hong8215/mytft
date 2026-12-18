@@ -1,6 +1,6 @@
-// FreeWorld TFT - 통계 데이터 수집기
-// 사용법: node tools/collect.mjs [--days 3] [--rank EMERALD+] [--skip-icons]
-// 결과: app/src/main/assets/data.json, app/src/main/assets/icons/*, app/data.properties
+// MyTFT - 통계 데이터 수집기 (원본: FreeWorld TFT)
+// 사용법: node tools/collect.mjs [--days 3] [--rank EMERALD+] [--skip-icons] [--no-rank-split]
+// 결과: app/src/main/assets/data.json, app/src/main/assets/ranks.json(랭크별 통계), app/src/main/assets/icons/*, app/data.properties
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,8 +23,11 @@ const RANKS = {
 };
 const RANK_LABEL = arg("--rank", "EMERALD+"); // 시즌 기능·아이템·조합 기본 통계의 기준 티어
 const RANK = RANKS[RANK_LABEL] || RANK_LABEL;
-// 앱에서 고를 수 있는 다른 티어 (조합 통계만 따로 받음)
+// 예전 앱이 고르던 다른 티어 (조합 통계만, data.json 의 rk). 랭크별 통계를 더해서 만들고, 모자라면 따로 받음
 const EXTRA_RANKS = ["PLATINUM+", "DIAMOND+", "MASTER+"].filter((r) => r !== RANK_LABEL);
+// 랭크별 통계 (ranks.json): 한 랭크씩 차례로 받아 앱에서 고른 랭크끼리 더함
+const TIERS = RANKS.ALL.split(",");
+const RANK_SPLIT = !args.includes("--no-rank-split");
 const SKIP_ICONS = args.includes("--skip-icons");
 const QUEUE = "1100";
 
@@ -34,6 +37,8 @@ const QUEUE = "1100";
 const SRC = (process.env.FW_SOURCE || (fs.existsSync(new URL("./source.local", import.meta.url)) ? fs.readFileSync(new URL("./source.local", import.meta.url), "utf8") : "")).trim();
 if (!SRC) { console.error("FW_SOURCE(데이터 도메인)가 없습니다. 환경 변수나 tools/source.local에 적어 주세요."); process.exit(1); }
 const SRC_NAME = SRC.split(".")[0];
+// 출력에 출처 주소가 찍히지 않게 가림
+const hide = (m) => String(m).split(SRC).join("(출처)");
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const HEAD = { "User-Agent": UA, Origin: `https://www.${SRC}`, Referer: `https://www.${SRC}/`, Accept: "application/json" };
@@ -56,8 +61,8 @@ function saveRaw(name, obj) {
   fs.writeFileSync(path.join(RAW, name), JSON.stringify(obj));
 }
 // ---------- 한글화 ----------
-// 라이엇 한국어 데이터에 영어로 남은 특성 이름
-const KO_NAMES = { "HEARTSTEEL": "하트스틸", "True Damage": "트루 데미지", "Ionic Spark": "이온 스파크" };
+// 라이엇 한국어 데이터에 영어로 남은 특성 이름 (이번 시즌 것은 시즌 파일의 koNames 에서 채움)
+let KO_NAMES = {};
 const koName = (n) => { let r = n || ""; for (const [e, k] of Object.entries(KO_NAMES)) r = r.split(e).join(k); return r; };
 // 프로 팁 등 영어 문장 번역 (결과는 tools/translations.json 에 저장해 다음부터 재사용)
 const TR_FILE = path.join(ROOT, "tools", "translations.json");
@@ -113,6 +118,9 @@ async function main() {
   // 이번 시즌 전용 기능 (tools/season/config.mjs 의 features 중 시즌 파일에 있는 것만)
   const season = await loadSeason();
   const seasonFeats = SEASON.features.filter((f) => season.features?.[f] || (console.warn(`  시즌 기능 ${f} 이(가) set${SEASON.set}.mjs 에 없어 건너뜀`), false));
+  KO_NAMES = season.koNames || {};
+  // 추천 아이템에서 뺄 것 (시즌 파일의 notRecommended)
+  const NOT_RECOMMENDED = new Set(season.notRecommended || []);
   const statQuery = `queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`;
   const [lookup, compsData, compsStats, patch, seasonRaw, augTiers, itemStats, unitItems] = await Promise.all([
     getJson(`https://data.${SRC}/lookups/TFTSet${SEASON.set}_latest_ko_kr.json`).catch(async () => {
@@ -128,9 +136,43 @@ async function main() {
     getJson(`${STAT}/items_matches?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`).catch(() => null),
     getJson(`${API}/unit_items_processed`).catch(() => null),
   ]);
+  // ---------- 랭크별 통계: 한 랭크씩 차례로 (몰리지 않게 쉬어 가며). 실패한 랭크는 빼고 계속 ----------
+  const perRank = {};
+  if (RANK_SPLIT) {
+    console.log(`  랭크별 통계 받는 중 (${TIERS.length}개 랭크, 랭크마다 ${3 + seasonFeats.filter((f) => season.features[f].rank).length}번 요청)`);
+    for (const t of TIERS) {
+      const q = `queue=${QUEUE}&patch=current&days=${DAYS}&rank=${t}&permit_filter_adjustment=true`;
+      try {
+        const cs = await getJson(`${API}/comps_stats?${q}`); await sleep(300);
+        const im = await getJson(`${STAT}/items_matches?${q}`); await sleep(300);
+        const um = await getJson(`${STAT}/units_matches?${q}`); await sleep(300);
+        const fx = {};
+        for (const f of seasonFeats) {
+          const rk = season.features[f].rank;
+          if (!rk) continue;
+          fx[f] = await rk.fetch({ getJson, STAT, statQuery: q }); await sleep(300);
+        }
+        perRank[t] = { cs, im, um, fx };
+        process.stdout.write(`  ${t} 받음\r`);
+      } catch (e) { console.warn(`  랭크 ${t} 실패 – 이 랭크만 빼고 계속:`, hide(e.message)); }
+    }
+    console.log(`  랭크별 통계 ${Object.keys(perRank).length}/${TIERS.length}개 랭크 받음        `);
+  }
+  // 랭크별 조합 통계를 더한 places (판 수 9칸째 포함) — 예전 티어 묶음(rk)과 검산에 씀
+  const sumComps = (tiers) => {
+    if (!tiers.every((t) => perRank[t])) return null;
+    const out = { "": [0] };
+    for (const t of tiers) for (const s of perRank[t].cs.results || []) {
+      if (s.cluster === "") { out[""][0] += s.places[0]; continue; }
+      const a = (out[s.cluster] ||= Array(9).fill(0));
+      s.places.slice(0, 9).forEach((v, i) => (a[i] += v));
+    }
+    return { results: Object.entries(out).map(([cluster, places]) => ({ cluster, places })) };
+  };
   const extraStats = {};
   for (const r of EXTRA_RANKS) {
-    extraStats[r] = await getJson(`${API}/comps_stats?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANKS[r]}&permit_filter_adjustment=true`).catch(() => null);
+    extraStats[r] = sumComps(RANKS[r].split(","))
+      || await getJson(`${API}/comps_stats?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANKS[r]}&permit_filter_adjustment=true`).catch(() => null);
   }
   saveRaw("items.json", itemStats); saveRaw("unit_items.json", unitItems);
   seasonFeats.forEach((f, i) => saveRaw(`${f}.json`, seasonRaw[i])); saveRaw("augtiers.json", augTiers);
@@ -203,7 +245,7 @@ async function main() {
     try {
       dets[id] = (await getJson(`${API}/comp_details?comp=${id}&cluster_id=${clusterId}`)).results;
       saveRaw(`detail_${id}.json`, dets[id]);
-    } catch (e) { console.warn("  상세 실패:", id, e.message); dets[id] = {}; }
+    } catch (e) { console.warn("  상세 실패:", id, hide(e.message)); dets[id] = {}; }
     process.stdout.write(`  ${k}/${ids.length}\r`);
     await sleep(250);
   }
@@ -263,7 +305,7 @@ async function main() {
     // 빌드(유닛별 아이템) – 유닛당 상위 3개
     const builds = {};
     for (const b of det.builds || cd.builds || []) {
-      if (!b.buildName || b.buildName.length === 0) continue;
+      if (!b.buildName || b.buildName.length === 0 || b.buildName.some((x) => NOT_RECOMMENDED.has(x))) continue;
       (builds[b.unit] ||= []).push(b);
     }
     const buildOut = {};
@@ -356,7 +398,7 @@ async function main() {
       .map(([c, v]) => ({ i: I(c), p: r2(base ? v.count / base : 0) }))
       .sort((a, b) => b.p - a.p).slice(0, 10);
     // 핵심 아이템
-    const topItems = (cd.top_itemNames || []).slice(0, 10).map((x) => ({ i: I(x.itemNames), p: r2(x.pcnt), avg: r2(x.avg) }));
+    const topItems = (cd.top_itemNames || []).filter((x) => !NOT_RECOMMENDED.has(x.itemNames)).slice(0, 10).map((x) => ({ i: I(x.itemNames), p: r2(x.pcnt), avg: r2(x.avg) }));
     // 유닛 통계 (등장률/평균)
     const unitStats = (det.unit_stats || []).filter((u) => u.pcnt >= 0.05 && unitBy[u.unit]).slice(0, 20)
       .map((u) => ({ u: U(u.unit), p: r2(u.pcnt), avg: r2(u.avg) }));
@@ -415,7 +457,7 @@ async function main() {
 
   // ---------- 시즌 전용 기능 (tools/season/set<번호>.mjs) ----------
   const seasonOut = {};
-  seasonFeats.forEach((f, i) => { seasonOut[f] = season.features[f].build(seasonRaw[i], { unitBy, U, usedTraits, r2, r3 }); });
+  seasonFeats.forEach((f, i) => { seasonOut[f] = season.features[f].build(seasonRaw[i], { set, unitBy, itemBy, traitBy, canonT, U, I, usedTraits, r2, r3 }); });
 
   // ---------- 아이템 티어 ----------
   const itemCat = (it) => {
@@ -452,7 +494,7 @@ async function main() {
   // 삼신기는 모든 조합의 빌드 통계를 합쳐 계산 (같은 아이템 3개 묶음끼리 판수·평균 등수 합산)
   const agg = {};
   for (const id of ids) for (const b of dets[id].builds || []) {
-    if (!unitBy[b.unit] || !b.buildName || b.buildName.length !== 3) continue;
+    if (!unitBy[b.unit] || !b.buildName || b.buildName.length !== 3 || b.buildName.some((x) => NOT_RECOMMENDED.has(x))) continue;
     const key = [...b.buildName].sort().join("|");
     const u = (agg[b.unit] ||= {});
     const x = (u[key] ||= { i: [...b.buildName].sort(), n: 0, ps: 0 });
@@ -466,7 +508,7 @@ async function main() {
       .map((x) => ({ i: x.i.map(I), avg: r2(x.ps / x.n), n: x.n }));
     unitInfo[U(u)] = {
       avg: r2(info.avg), pick: r3(info.pick), n: info.count,
-      items: (info.items || []).map((x) => x.itemName).filter((x) => itemBy[x]).slice(0, 8).map(I),
+      items: (info.items || []).map((x) => x.itemName).filter((x) => itemBy[x] && !NOT_RECOMMENDED.has(x)).slice(0, 8).map(I),
       builds,
     };
   }
@@ -514,7 +556,7 @@ async function main() {
     return p?.name || p?.current || (typeof p === "string" ? p : "");
   })();
   const out = {
-    meta: { date, set, patch: String(patchName || ""), games: totalGames, days: +DAYS, rank: RANK_LABEL, ranks: Object.fromEntries([[RANK_LABEL, totalGames], ...Object.entries(rankStats).map(([r, v]) => [r, v.tg])]), updated: compsData.updated },
+    meta: { date, time: new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16), set, patch: String(patchName || ""), games: totalGames, days: +DAYS, rank: RANK_LABEL, ranks: Object.fromEntries([[RANK_LABEL, totalGames], ...Object.entries(rankStats).map(([r, v]) => [r, v.tg])]), updated: compsData.updated },
     season: { set: SEASON.set, features: seasonFeats },
     units: unitsOut, traits: traitsOut, items: itemsOut, augs: augsOut, uL, tL, comps, ...seasonOut, itemTier: itemTierOut, augTier: augTierOut, unitInfo,
   };
@@ -524,6 +566,42 @@ async function main() {
   fs.writeFileSync(path.join(ROOT, "app", "data.properties"), `dataDate=${date}\n`);
   console.log(`  조합 ${comps.length}개 (상황별 ${comps.filter((c) => c.situ).length}개), 유닛 ${usedUnits.size}, 특성 ${usedTraits.size}, 아이템 ${usedItems.size}, 증강 ${usedAugs.size}`);
   console.log(`  data.json ${(fs.statSync(path.join(ASSETS, "data.json")).size / 1024).toFixed(0)} KB`);
+
+  // ---------- 랭크별 통계 (ranks.json): 앱이 고른 랭크끼리 더해 평균 등수·순방·승률·선택률을 다시 계산 ----------
+  // 랭크마다 { g: 전체 판 수, gi: 아이템 통계의 판 수, c: 조합별 1~8등 횟수, i: 아이템별, u: 유닛별, f: 시즌 기능별 }
+  const RANKS_FILE = path.join(ASSETS, "ranks.json");
+  if (Object.keys(perRank).length) {
+    const compIds = new Set(comps.map((c) => c.id)), itemIds = new Set(itemTierOut.map((x) => x.i)), unitIds = new Set(Object.keys(unitInfo));
+    const ranksOut = { date, set, days: +DAYS, ranks: {} };
+    for (const t of TIERS) {
+      const r = perRank[t]; if (!r) continue;
+      const o = { g: 0, gi: (r.im?.games || [])[0]?.count || 0, c: {}, i: {}, u: {}, f: {} };
+      for (const s of r.cs.results || []) {
+        if (s.cluster === "") { o.g = s.places[0]; continue; }
+        if (compIds.has(s.cluster) && s.places[8]) o.c[s.cluster] = s.places.slice(0, 8);
+      }
+      for (const x of r.im?.results || []) if (itemIds.has(x.itemName)) o.i[x.itemName] = (x.places || []).slice(0, 8);
+      for (const x of r.um?.results || []) if (unitIds.has(x.unit)) o.u[x.unit] = (x.places || []).slice(0, 8);
+      for (const f of seasonFeats) if (r.fx[f] != null) o.f[f] = season.features[f].rank.pack(r.fx[f], { unitBy });
+      ranksOut.ranks[t] = o;
+    }
+    fs.writeFileSync(RANKS_FILE, JSON.stringify(ranksOut));
+    console.log(`  ranks.json ${(fs.statSync(RANKS_FILE).size / 1024).toFixed(0)} KB (${Object.keys(ranksOut.ranks).length}개 랭크)`);
+    // 검산: 기준 티어를 이루는 랭크들을 더한 값이 한 번에 받은 기준 통계와 같은지
+    const base = RANK.split(","), sum = sumComps(base);
+    if (sum) {
+      const m = {}; let tg = 0;
+      for (const s of sum.results) { if (s.cluster === "") tg = s.places[0]; else m[s.cluster] = s.places; }
+      let maxAvg = 0, maxT4 = 0, worst = "";
+      for (const c of comps) {
+        const p = m[c.id], st = stats[c.id]; if (!p || !st) continue;
+        const n = p[8], avg = p.slice(0, 8).reduce((a, v, i) => a + v * (i + 1), 0) / n, t4 = (p[0] + p[1] + p[2] + p[3]) / n;
+        if (Math.abs(avg - st.avg) > maxAvg) { maxAvg = Math.abs(avg - st.avg); worst = c.id; }
+        maxT4 = Math.max(maxT4, Math.abs(t4 - st.top4));
+      }
+      console.log(`  검산 (${base.length}개 랭크 합 vs ${RANK_LABEL} 한 번에): 판 수 ${tg} vs ${totalGames} (차이 ${tg - totalGames}), 조합 평균 등수 최대 차이 ${maxAvg.toFixed(4)} (조합 ${worst}), 순방 최대 차이 ${(maxT4 * 100).toFixed(3)}%p`);
+    }
+  } else if (fs.existsSync(RANKS_FILE)) fs.rmSync(RANKS_FILE); // 이번에 못 받았으면 예전 날짜 파일을 남기지 않음 (앱은 랭크 하나 방식으로 동작)
 
   // ---------- 아이콘 ----------
   if (SKIP_ICONS) { console.log("[4/5] 아이콘 건너뜀"); }
@@ -557,4 +635,4 @@ async function main() {
   console.log(`[5/5] 완료: 데이터 날짜 ${date}`);
 }
 
-main().catch((e) => { console.error("수집 실패:", e.message); process.exit(1); });
+main().catch((e) => { console.error("수집 실패:", hide(e.message)); process.exit(1); });

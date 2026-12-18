@@ -10,6 +10,7 @@ out/
 tools/raw/
 app/data.properties
 app/src/main/assets/data.json
+app/src/main/assets/ranks.json
 app/src/main/res/values/strings.xml
 node_modules/
 # 데이터 도메인 (로컬 전용)

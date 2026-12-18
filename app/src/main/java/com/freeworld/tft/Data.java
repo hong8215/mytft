@@ -27,11 +27,11 @@ final class Data {
     static final class Item { String api, name; String[] cp; boolean emblem; }
     static final class Aug { String api, name, tier, rarity; }
     static final class Emb { String item, trait; float p, avg; int n; Stat[] holders; }
-    static final class UnitInfo { float avg, pick; int n; String[] items; Build[] builds; }
-    static final class ItemTier { String item, cat, tier; float avg, top4, win, f; int n; String[] units; }
+    static final class UnitInfo { float avg, pick; int n; String[] items; Build[] builds; float[] base; }
+    static final class ItemTier { String item, cat, tier, baseTier; float avg, top4, win, f; int n; String[] units; float[] base; boolean hidden; }
     static final class AugTier { String aug, tier, rarity; String[] rounds, tags; }
     static final class CollabLv { int lv, n; float avg; String[] u; float[] f; }
-    static final class Collab { String tier; String[] units; float avg, f; int n; int[] bpM; float[] bpAvg, bpF, bpTop4; Stat[] play; boolean[] playCollab; CollabLv[] lv; String name; }
+    static final class Collab { String tier; String[] units; float avg, f; int n; int[] bpM; float[] bpAvg, bpF, bpTop4; Stat[] play; boolean[] playCollab; CollabLv[] lv; String name; Object base; }
     static final class Build { String[] items; float avg; int n; }
     static final class Early { String[] u; float avg, win; int n; }
     static final class Opt { String[] u; int[] t; String[] e = new String[0]; float avg; int n; }
@@ -68,8 +68,135 @@ final class Data {
     }
 
     String date = "", set = "", patch = "", rank = ""; int days; long games;
-    LinkedHashMap<String, Long> ranks = new LinkedHashMap<>(); // 고를 수 있는 티어와 게임 수
+    String time = "";
+    /** 갱신일 + 시간: 2026-12-18 (00:00) */
+    String dateTime() { return time == null || time.isEmpty() ? date : date + " (" + time + ")"; }
+    LinkedHashMap<String, Long> ranks = new LinkedHashMap<>(); // 고를 수 있는 티어와 게임 수 (랭크별 통계가 없을 때)
     String appliedRank = "";
+
+    // ---------- 랭크 여러 개 골라 합친 통계 (ranks.json) ----------
+    /** 랭크 순서 (아이언 → 챌린저) */
+    static final String[] TIERS = {"IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"};
+    /** 처음 고른 랭크: 에메랄드 ~ 챌린저 (예전 기본 통계와 같음) */
+    static final String[] DEFAULT_TIERS = {"EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"};
+    /** 한 랭크의 통계: 1~8등 횟수 (더해서 평균 등수·순방·승률을 다시 계산) */
+    static final class RankPart {
+        long g, gi;                                       // 전체 판 수, 아이템 통계의 판 수
+        final Map<String, int[]> comps = new HashMap<>(), items = new HashMap<>(), units = new HashMap<>();
+        JSONObject feat;                                  // 시즌 기능별 원값 (기능 화면이 직접 더함)
+    }
+    /** 랭크별 통계. 파일이 없거나 날짜가 다르면 null → 예전처럼 티어 하나만 (applyRank) */
+    LinkedHashMap<String, RankPart> rankParts;
+    boolean multiRank() { return rankParts != null && !rankParts.isEmpty(); }
+    /** 지금 적용된 랭크들 (TIERS 순서) */
+    final List<String> selTiers = new ArrayList<>();
+    long selGames;
+    private String appliedSel = null;
+
+    /** 고른 랭크만 남기고 순서를 맞춤. 고를 수 있는 게 없으면 기본(에메랄드~챌린저), 그것도 없으면 있는 것 전부 */
+    List<String> validTiers(java.util.Collection<String> want) {
+        List<String> r = new ArrayList<>();
+        if (!multiRank()) return r;
+        for (String t : TIERS) if (want != null && want.contains(t) && rankParts.containsKey(t)) r.add(t);
+        if (r.isEmpty()) for (String t : DEFAULT_TIERS) if (rankParts.containsKey(t)) r.add(t);
+        if (r.isEmpty()) r.addAll(rankParts.keySet());
+        return r;
+    }
+
+    /** 랭크별 통계가 있으면 고른 랭크들을 합쳐 적용, 없으면 예전 방식(티어 하나) */
+    void applySelection(java.util.Collection<String> tiers, String legacyRank) {
+        if (multiRank()) applyRanks(tiers); else applyRank(legacyRank);
+    }
+
+    /** 고른 랭크들의 1~8등 횟수를 더해 조합·아이템·유닛·시즌 기능 통계를 다시 계산 (같은 선택이면 아무것도 안 함) */
+    void applyRanks(java.util.Collection<String> want) {
+        List<String> sel = validTiers(want);
+        String key = String.join(",", sel);
+        if (key.equals(appliedSel)) return;
+        appliedSel = key;
+        selTiers.clear(); selTiers.addAll(sel);
+        List<RankPart> parts = new ArrayList<>();
+        long g = 0, gi = 0;
+        for (String t : sel) { RankPart p = rankParts.get(t); parts.add(p); g += p.g; gi += p.gi; }
+        selGames = g;
+        // 조합: 평균 등수·선택률(로비당 몇 명)·승률·순방. 고른 랭크에서 한 판도 없으면 기본 통계
+        for (Comp c : comps) {
+            int[] p = sum(parts, 0, c.id);
+            long n = total(p);
+            if (n == 0) { float[] x = c.base; c.avg = x[0]; c.pick = x[1]; c.win = x[2]; c.top4 = x[3]; c.n = 0; c.tier = c.baseTier; continue; }
+            c.avg = avgOf(p, n); c.win = p[0] / (float) n; c.top4 = top4Of(p, n); c.n = (int) n;
+            c.pick = g > 0 ? n * 8f / g : 0;
+            c.tier = tierOf(c.avg);
+        }
+        // 아이템: 같은 계산 + 종류별 순위로 등급 (상위 15% S, 25% A, 30% B, 20% C, 나머지 D — 수집기와 같은 규칙)
+        for (ItemTier it : itemTiers) {
+            int[] p = sum(parts, 1, it.item);
+            long n = total(p);
+            it.n = (int) n;
+            it.hidden = n < 100; // 수집기와 같은 기준: 100번 미만은 숨김
+            if (n == 0) { it.avg = it.base[0]; it.top4 = it.base[1]; it.win = it.base[2]; it.f = 0; continue; }
+            it.avg = avgOf(p, n); it.top4 = top4Of(p, n); it.win = p[0] / (float) n;
+            it.f = gi > 0 ? n / (gi * 8f) : 0;
+        }
+        Collections.sort(itemTiers, (a, b) -> Float.compare(a.avg, b.avg));
+        Map<String, List<ItemTier>> byCat = new HashMap<>();
+        for (ItemTier it : itemTiers) if (!it.hidden) { List<ItemTier> l = byCat.get(it.cat); if (l == null) byCat.put(it.cat, l = new ArrayList<>()); l.add(it); }
+        for (List<ItemTier> l : byCat.values())
+            for (int i = 0; i < l.size(); i++) { float q = (i + 0.5f) / l.size(); l.get(i).tier = q < 0.15f ? "S" : q < 0.4f ? "A" : q < 0.7f ? "B" : q < 0.9f ? "C" : "D"; }
+        // 유닛: 평균 등수 · 게임당 등장(전체 판 중 이 유닛이 있던 비율) · 판 수
+        for (Map.Entry<String, UnitInfo> e : unitInfo.entrySet()) {
+            UnitInfo u = e.getValue();
+            int[] p = sum(parts, 2, e.getKey());
+            long n = total(p);
+            if (n == 0) { u.avg = u.base[0]; u.pick = u.base[1]; u.n = 0; continue; }
+            u.avg = avgOf(p, n); u.pick = g > 0 ? n / (float) g : 0; u.n = (int) n;
+        }
+        // 시즌 기능
+        CollabFeature.applyRanks(this, sel);
+    }
+
+    private static int[] sum(List<RankPart> parts, int kind, String id) {
+        int[] r = new int[8];
+        for (RankPart p : parts) {
+            int[] x = (kind == 0 ? p.comps : kind == 1 ? p.items : p.units).get(id);
+            if (x != null) for (int i = 0; i < 8 && i < x.length; i++) r[i] += x[i];
+        }
+        return r;
+    }
+    private static long total(int[] p) { long n = 0; for (int v : p) n += v; return n; }
+    private static float avgOf(int[] p, long n) { double s = 0; for (int i = 0; i < 8; i++) s += (double) p[i] * (i + 1); return (float) (s / n); }
+    private static float top4Of(int[] p, long n) { return (p[0] + p[1] + p[2] + p[3]) / (float) n; }
+
+    /** 고른 랭크의 짧은 이름: 이어진 범위면 「에메랄드+」「아이언~골드」, 하나면 「다이아」, 띄엄띄엄이면 「랭크 3개」 */
+    String selLabel() {
+        if (!multiRank()) return rankName(appliedRank);
+        List<String> s = selTiers;
+        if (s.isEmpty()) return "-";
+        if (s.size() == rankParts.size() && s.size() == TIERS.length) return "전체";
+        int a = Arrays.asList(TIERS).indexOf(s.get(0)), b = Arrays.asList(TIERS).indexOf(s.get(s.size() - 1));
+        if (b - a + 1 != s.size()) return "랭크 " + s.size() + "개";
+        if (a == b) return tierName(s.get(0));
+        if (b == TIERS.length - 1) return tierName(s.get(0)) + "+";
+        return tierName(s.get(0)) + "~" + tierName(s.get(s.size() - 1));
+    }
+    /** 고른 통계의 판 수 */
+    long selCount() { return multiRank() ? selGames : ranks.containsKey(appliedRank) ? ranks.get(appliedRank) : games; }
+
+    static String tierName(String t) {
+        switch (t) {
+            case "IRON": return "아이언";
+            case "BRONZE": return "브론즈";
+            case "SILVER": return "실버";
+            case "GOLD": return "골드";
+            case "PLATINUM": return "플래티넘";
+            case "EMERALD": return "에메랄드";
+            case "DIAMOND": return "다이아";
+            case "MASTER": return "마스터";
+            case "GRANDMASTER": return "그랜드마스터";
+            case "CHALLENGER": return "챌린저";
+            default: return t;
+        }
+    }
     // 이번 시즌 정보 (data.json 의 season): 세트 번호와 시즌 전용 기능 목록 (예: "collab")
     int seasonSet;
     final Set<String> seasonFeatures = new HashSet<>();
@@ -111,6 +238,8 @@ final class Data {
     final List<ItemTier> itemTiers = new ArrayList<>();
     final List<AugTier> augTiers = new ArrayList<>();
     final Map<String, UnitInfo> unitInfo = new HashMap<>();
+    /** 시즌 기능 「보상표」 (특성·기물별 무작위 보상) – 화면에서 바로 읽도록 JSON 그대로 */
+    JSONArray rewardTables;
 
     private static Data instance;
 
@@ -164,7 +293,7 @@ final class Data {
         Data d = new Data();
 
         JSONObject meta = root.getJSONObject("meta");
-        d.date = meta.optString("date"); d.set = meta.optString("set"); d.patch = meta.optString("patch");
+        d.date = meta.optString("date"); d.time = meta.optString("time"); d.set = meta.optString("set"); d.patch = meta.optString("patch");
         d.rank = meta.optString("rank"); d.days = meta.optInt("days"); d.games = meta.optLong("games");
         d.appliedRank = d.rank;
         JSONObject rks = meta.optJSONObject("ranks");
@@ -335,6 +464,7 @@ final class Data {
             JSONArray bs = o.optJSONArray("builds"); int bn = bs == null ? 0 : bs.length();
             x.builds = new Build[bn];
             for (int j = 0; j < bn; j++) { JSONObject b = bs.getJSONObject(j); Build bd = new Build(); bd.items = strs(b.optJSONArray("i")); bd.avg = (float) b.optDouble("avg"); bd.n = b.optInt("n"); x.builds[j] = bd; }
+            x.base = new float[]{x.avg, x.pick, x.n};
             d.unitInfo.put(k, x);
         }
         JSONArray it2 = root.optJSONArray("itemTier");
@@ -343,6 +473,7 @@ final class Data {
             x.item = o.optString("i"); x.cat = o.optString("c"); x.tier = o.optString("t");
             x.avg = (float) o.optDouble("avg"); x.top4 = (float) o.optDouble("top4"); x.win = (float) o.optDouble("win");
             x.f = (float) o.optDouble("f"); x.n = o.optInt("n"); x.units = strs(o.optJSONArray("u"));
+            x.base = new float[]{x.avg, x.top4, x.win, x.f, x.n}; x.baseTier = x.tier;
             d.itemTiers.add(x);
         }
         JSONArray at2 = root.optJSONArray("augTier");
@@ -379,7 +510,52 @@ final class Data {
             cb.name = nm.toString();
             d.collabs.add(cb);
         }
+        JSONObject rw = root.optJSONObject("rewards");
+        d.rewardTables = rw == null ? null : rw.optJSONArray("tables");
+        root = null;
+        d.loadRanks(c);
         return d;
+    }
+
+    /** 랭크별 통계 파일(ranks.json)을 읽음. 내려받은 데이터를 쓰면 내려받은 것, 아니면 앱에 든 것. 날짜가 다르면 쓰지 않음 */
+    private void loadRanks(Context c) {
+        try {
+            InputStream in;
+            if (Updater.useDownloaded(c)) {
+                java.io.File f = Updater.ranksFile(c);
+                if (!f.exists()) return;
+                in = new java.io.FileInputStream(f);
+            } else {
+                try { in = c.getAssets().open("ranks.json"); } catch (java.io.IOException e) { return; }
+            }
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(1 << 18);
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            JSONObject root = new JSONObject(new String(bo.toByteArray(), StandardCharsets.UTF_8));
+            if (!date.equals(root.optString("date"))) return;
+            JSONObject rs = root.optJSONObject("ranks");
+            if (rs == null) return;
+            LinkedHashMap<String, RankPart> out = new LinkedHashMap<>();
+            for (String t : TIERS) {
+                JSONObject o = rs.optJSONObject(t);
+                if (o == null) continue;
+                RankPart p = new RankPart();
+                p.g = o.optLong("g"); p.gi = o.optLong("gi");
+                readCounts(o.optJSONObject("c"), p.comps);
+                readCounts(o.optJSONObject("i"), p.items);
+                readCounts(o.optJSONObject("u"), p.units);
+                p.feat = o.optJSONObject("f");
+                if (p.g > 0) out.put(t, p);
+            }
+            if (!out.isEmpty()) rankParts = out;
+        } catch (Exception e) { rankParts = null; } // 읽지 못하면 예전 방식(티어 하나)으로
+    }
+
+    private static void readCounts(JSONObject o, Map<String, int[]> to) {
+        if (o == null) return;
+        for (Iterator<String> it = o.keys(); it.hasNext(); ) { String k = it.next(); to.put(k, ints(o.optJSONArray(k))); }
     }
 
     String[] traitList = new String[0];

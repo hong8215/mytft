@@ -1,0 +1,198 @@
+{
+  "_help": "보상표 (손으로 관리). 패치에서 보상이 바뀌면 이 파일을 고칩니다. 보상 한 칸: i 아이템, u 챔피언, g 골드, t 글자 (n 개수, of 고를 수 있는 챔피언). p 확률(0~1). 이름과 아이콘은 게임 데이터에서 가져옵니다.",
+  "set": "TFTSet19",
+  "updated": "2026-12-18",
+  "tables": [
+    {
+      "id": "truedamage",
+      "name": "True Damage",
+      "icon": { "t": "DA_TrueDamage19" },
+      "desc": [
+        "A면은 플레이어 전투에서 이기면, B면은 지면 블링이 쌓입니다.",
+        "4라운드마다 모은 블링을 보상으로 바꿀지, 더 모을지 고릅니다. 블링이 많을수록 보상이 커집니다."
+      ],
+      "groups": [
+        {
+          "title": "블링별 보상",
+          "tiers": [
+            { "label": "0 블링", "sub": "가치 1", "rows": [
+              { "p": 0.5, "r": [{ "i": "DA_Consumable_ItemRemover" }] },
+              { "p": 0.5, "r": [{ "i": "DA_Reforger" }] } ] },
+            { "label": "30 블링", "sub": "가치 2", "rows": [
+              { "p": 0.333, "r": [{ "g": 2 }] },
+              { "p": 0.333, "r": [{ "t": "2코스트 챔피언" }] },
+              { "p": 0.333, "r": [{ "u": "DA_Qiyana19" }] } ] },
+            { "label": "60 블링", "sub": "가치 5", "rows": [
+              { "p": 0.333, "r": [{ "t": "2코스트 챔피언" }, { "t": "3코스트 챔피언" }] },
+              { "p": 0.333, "r": [{ "g": 5 }] },
+              { "p": 0.333, "r": [{ "i": "DA_Consumable_LesserChampionDuplicator" }] } ] },
+            { "label": "100 블링", "sub": "가치 8", "rows": [
+              { "p": 0.25, "r": [{ "t": "무작위 조합 아이템" }] },
+              { "p": 0.25, "r": [{ "g": 9 }] },
+              { "p": 0.25, "r": [{ "t": "3코스트 챔피언", "n": 3 }] },
+              { "p": 0.25, "r": [{ "g": 3 }, { "t": "3코스트 챔피언", "n": 2 }] } ] },
+            { "label": "150 블링", "sub": "가치 12", "rows": [
+              { "p": 0.25, "r": [{ "g": 6 }, { "t": "3코스트 챔피언", "n": 2 }] },
+              { "p": 0.25, "r": [{ "g": 5 }, { "i": "DA_Consumable_LesserChampionDuplicator" }] },
+              { "p": 0.25, "r": [{ "t": "무작위 조합 아이템" }, { "g": 4 }] },
+              { "p": 0.25, "r": [{ "u": "DA_Qiyana19" }, { "u": "DA_Ekko19" }, { "t": "무작위 조합 아이템" }] } ] },
+            { "label": "225 블링", "sub": "가치 18", "rows": [
+              { "p": 0.25, "r": [{ "g": 2 }, { "t": "무작위 상징" }] },
+              { "p": 0.25, "r": [{ "t": "무작위 조합 아이템" }, { "t": "4코스트 챔피언" }, { "g": 4 }] },
+              { "p": 0.25, "r": [{ "t": "무작위 조합 아이템", "n": 2 }] },
+              { "p": 0.25, "r": [{ "t": "무작위 조합 아이템" }, { "g": 12 }] } ] },
+            { "label": "300 블링", "sub": "가치 26", "rows": [
+              { "p": 0.25, "r": [{ "t": "무작위 조합 아이템", "n": 2 }, { "g": 10 }] },
+              { "p": 0.25, "r": [{ "t": "4코스트 챔피언", "n": 2 }, { "g": 1 }, { "t": "무작위 조합 아이템" }] },
+              { "p": 0.25, "r": [{ "t": "무작위 완성 아이템" }, { "g": 10 }, { "i": "DA_Reforger" }] },
+              { "p": 0.25, "r": [{ "i": "DA_TrueDamage19_Emblem" }, { "g": 2 }, { "t": "무작위 조합 아이템" }] } ] },
+            { "label": "400 블링", "sub": "가치 40", "rows": [
+              { "p": 0.2, "r": [{ "t": "무작위 조합 아이템", "n": 4 }, { "g": 8 }] },
+              { "p": 0.2, "r": [{ "t": "4코스트 챔피언", "n": 2 }, { "i": "DA_LuckyItemChest" }, { "t": "무작위 완성 아이템" }] },
+              { "p": 0.2, "r": [{ "i": "DA_Component_Spatula" }, { "i": "DA_Component_FryingPan" }, { "g": 15 }] },
+              { "p": 0.2, "r": [{ "i": "DA_TrueDamage19_Emblem" }, { "t": "무작위 조합 아이템", "n": 2 }, { "t": "5코스트 챔피언", "n": 2 }] },
+              { "p": 0.2, "r": [{ "t": "유물 모루" }, { "t": "무작위 완성 아이템" }, { "g": 4 }] } ] },
+            { "label": "500 블링", "sub": "가치 65", "rows": [
+              { "p": 0.25, "r": [{ "g": 55 }, { "i": "DA_RadiantLuckyItemChest" }] },
+              { "p": 0.25, "r": [{ "i": "DA_TacticiansCrown" }, { "g": 10 }, { "i": "DA_RadiantLuckyItemChest" }] },
+              { "p": 0.25, "r": [{ "t": "5코스트 챔피언", "n": 2 }, { "i": "DA_RadiantLuckyItemChest" }, { "t": "찬란한 아이템" }, { "i": "DA_Reforger" }] },
+              { "p": 0.25, "r": [{ "t": "완성 아이템 모루", "n": 2 }, { "g": 8 }, { "i": "DA_RadiantLuckyItemChest" }] } ] },
+            { "label": "600 블링", "sub": "가치 100", "rows": [
+              { "p": 0.25, "r": [{ "i": "DA_TacticiansCrown" }, { "g": 25 }, { "i": "DA_LuckyItemChest" }, { "i": "DA_RadiantLuckyItemChest" }, { "i": "DA_Consumable_ItemRemover" }] },
+              { "p": 0.25, "r": [{ "t": "5코스트 챔피언", "n": 3 }, { "g": 10 }, { "i": "DA_RadiantLuckyItemChest" }, { "t": "무작위 완성 아이템", "n": 3 }, { "i": "DA_Consumable_ItemRemover" }] },
+              { "p": 0.25, "r": [{ "i": "DA_HandOfJustice" }, { "i": "DA_SteraksGageRadiant" }, { "g": 20 }, { "u": "DA_Yasuo19", "n": 3 }, { "u": "DA_Yone19", "n": 3 }, { "i": "DA_Quicksilver" }, { "i": "DA_Consumable_ItemRemover", "n": 2 }] },
+              { "p": 0.25, "r": [{ "g": 30 }, { "t": "완성 아이템 모루", "n": 2 }, { "u": "DA_Akali_TrueDamage19", "n": 3 }, { "i": "DA_InfinityEdgeRadiant" }, { "i": "DA_Consumable_ItemRemover" }] } ] },
+            { "label": "800 블링", "sub": "가치 200", "rows": [
+              { "p": 0.333, "r": [{ "u": "DA_Nunu19", "n": 3 }, { "i": "DA_Artifact_Mittens" }, { "i": "DA_Item_Artifact_TalismanOfAscension" }, { "i": "DA_TacticiansCrown", "n": 2 }, { "i": "DA_RadiantLuckyItemChest", "n": 2 }, { "g": 50 }] },
+              { "p": 0.333, "r": [{ "t": "찬란한 아이템", "n": 5 }, { "i": "DA_Consumable_GoldenItemRemover" }, { "i": "DA_Consumable_ItemRemover", "n": 5 }, { "g": 30 }, { "t": "5코스트 챔피언", "n": 3 }] },
+              { "p": 0.333, "r": [{ "u": "DA_Vi19", "n": 3 }, { "i": "DA_InfinityEdgeRadiant" }, { "i": "DA_HandOfJusticeRadiant" }, { "i": "DA_EdgeOfNightRadiant" }, { "u": "DA_Akali_TrueDamage19", "n": 3 }, { "g": 45 }, { "i": "DA_TacticiansCrown" }] } ] },
+            { "label": "1000 블링", "sub": "가치 500", "rows": [
+              { "p": 0.5, "r": [{ "g": 100 }, { "i": "DA_Consumable_ChampionDuplicator", "n": 8 }, { "t": "찬란한 아이템", "n": 3 }, { "t": "무작위 전략가 아이템" }] },
+              { "p": 0.5, "r": [{ "t": "5코스트 챔피언" }, { "t": "무작위 전략가 아이템" }, { "i": "DA_BlueBuffRadiant" }] } ] }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hyperpop",
+      "name": "하이퍼팝",
+      "icon": { "t": "DA_GlitterBomb19" },
+      "desc": [
+        "열광이 쌓여 새 단계에 닿을 때마다 보상을 받습니다.",
+        "특성 단계가 높을수록 열광이 더 빨리 쌓입니다."
+      ],
+      "groups": [
+        {
+          "title": "열광 단계별 보상",
+          "tiers": [
+            { "label": "5 열광", "rows": [{ "r": [{ "g": 1 }] }] },
+            { "label": "15 열광", "rows": [{ "r": [{ "i": "TFT_Consumable_ChampionDuplicator_I" }] }] },
+            { "label": "50 열광", "rows": [{ "r": [{ "g": 2 }] }] },
+            { "label": "100 열광", "rows": [{ "r": [{ "g": 3 }] }] },
+            { "label": "200 열광", "rows": [{ "r": [{ "i": "TFT_Consumable_ChampionDuplicator_I" }, { "g": 1 }] }] },
+            { "label": "350 열광", "rows": [
+              { "p": 0.125, "r": [{ "u": "DA_Elise19", "n": 3 }] },
+              { "p": 0.125, "r": [{ "u": "DA_Sett19", "n": 3 }] },
+              { "p": 0.125, "r": [{ "u": "DA_Zoe19", "n": 3 }] },
+              { "p": 0.125, "r": [{ "u": "DA_Yunara19", "n": 3 }] },
+              { "p": 0.125, "r": [{ "u": "DA_Renekton19", "n": 2 }] },
+              { "p": 0.125, "r": [{ "u": "DA_Illaoi19", "n": 2 }] },
+              { "p": 0.125, "r": [{ "u": "DA_Lucian19", "n": 2 }] },
+              { "p": 0.125, "r": [{ "u": "DA_Karthus19", "n": 2 }] } ] },
+            { "label": "450 열광", "rows": [{ "r": [{ "g": 2 }, { "i": "DA_Consumable_ItemRemover", "n": 2 }] }] },
+            { "label": "600 열광", "rows": [{ "r": [{ "i": "DA_Consumable_LesserChampionDuplicator" }] }] },
+            { "label": "750 열광", "rows": [{ "r": [{ "t": "무작위 조합 아이템" }] }] },
+            { "label": "900 열광", "rows": [{ "r": [{ "g": 9 }] }] },
+            { "label": "1050 열광", "rows": [{ "r": [{ "t": "4코스트 챔피언 1명", "of": ["DA_19_Ahri", "DA_Garen19", "DA_Xayah19", "DA_Locke19", "DA_Shyvana19"] }] }] },
+            { "label": "1300 열광", "rows": [{ "r": [{ "g": 3 }, { "t": "조합 아이템 모루" }] }] },
+            { "label": "1600 열광", "rows": [{ "r": [
+              { "t": "4코스트 챔피언 1명", "of": ["DA_19_Ahri", "DA_Garen19", "DA_Xayah19", "DA_Locke19", "DA_Shyvana19"] },
+              { "t": "5코스트 챔피언 1명", "of": ["DA_DrMundo19", "DA_MissFortune19", "DA_Nidalee19", "DA_Nunu19", "DA_Rell19", "DA_TwistedFate19", "DA_Vi19", "DA_Zeri19"] } ] }] },
+            { "label": "2050 열광", "rows": [{ "r": [{ "t": "무작위 조합 아이템", "n": 2 }] }] },
+            { "label": "2400 열광", "rows": [
+              { "p": 0.2, "r": [{ "i": "DA_Arcanist19_Emblem" }] },
+              { "p": 0.2, "r": [{ "i": "DA_Choreographer19_Emblem" }] },
+              { "p": 0.2, "r": [{ "i": "DA_Frontman19_Emblem" }] },
+              { "p": 0.2, "r": [{ "i": "DA_Hitmaker19_Emblem" }] },
+              { "p": 0.2, "r": [{ "i": "DA_Swiftstriker19_Emblem" }] } ] },
+            { "label": "2650 열광", "rows": [{ "r": [{ "t": "5코스트 챔피언 2명", "of": ["DA_DrMundo19", "DA_MissFortune19", "DA_Nidalee19", "DA_Nunu19", "DA_Rell19", "DA_TwistedFate19", "DA_Vi19", "DA_Zeri19"] }] }] },
+            { "label": "2900 열광", "rows": [{ "r": [{ "t": "유물 모루" }] }] },
+            { "label": "3300 열광", "rows": [{ "r": [{ "g": 50 }] }] },
+            { "label": "3750 열광", "rows": [{ "r": [{ "t": "갖고 있는 아이템 모두 찬란한 아이템으로" }, { "g": 80 }, { "i": "DA_TacticiansCrown", "n": 2 }] }] }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "missfortune",
+      "name": "미스 포츈",
+      "icon": { "u": "DA_MissFortune19" },
+      "desc": [
+        "미스 포츈의 고유 특성 8비트: 아군이 입힌 피해량이 점수가 되고, 미스 포츈의 피해는 세 배로 셉니다.",
+        "최고 점수를 새로 세우면 그 점수까지의 보상을 받습니다."
+      ],
+      "groups": [
+        {
+          "title": "목표 점수별 보상",
+          "tiers": [
+            { "label": "50,000점", "rows": [{ "r": [{ "g": 4 }] }] },
+            { "label": "80,000점", "rows": [{ "r": [{ "i": "DA_Consumable_LesserChampionDuplicator" }, { "g": 4 }] }] },
+            { "label": "125,000점", "rows": [{ "r": [{ "t": "5코스트 챔피언" }, { "t": "4코스트 챔피언" }] }] },
+            { "label": "175,000점", "rows": [{ "r": [{ "i": "DA_ThiefsGloves" }] }] },
+            { "label": "275,000점", "rows": [{ "r": [{ "t": "무작위 완성 아이템" }, { "i": "DA_Reforger", "n": 2 }] }] },
+            { "label": "500,000점", "rows": [{ "r": [{ "t": "유물 모루" }] }] },
+            { "label": "700,000점", "rows": [{ "r": [{ "i": "DA_SpearOfShojinRadiant" }, { "i": "DA_InfinityEdgeRadiant" }, { "i": "DA_DeathbladeRadiant" }, { "i": "DA_Consumable_GoldenItemRemover" }] }] },
+            { "label": "1,000,000점", "rows": [{ "r": [{ "i": "DA_Consumable_ChampionDuplicator", "n": 9 }] }] }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "twistedfate",
+      "name": "트위스티드 페이트",
+      "icon": { "u": "DA_TwistedFate19" },
+      "desc": [
+        "그 라운드에 상점을 새로고침했다면, 플레이어 전투가 시작될 때 상점에 남은 챔피언 패에 따라 보상을 받습니다.",
+        "특수 패 조건을 여러 개 채우면 우선순위가 가장 높은 특수 패 하나만 일반 보상 대신 받습니다."
+      ],
+      "groups": [
+        {
+          "title": "일반 보상 (같은 코스트 챔피언 수)",
+          "tiers": [
+            { "label": "같은 코스트 1~2장", "rows": [
+              { "label": "트위스티드 페이트 1~2성", "r": [{ "g": 1 }] },
+              { "label": "트위스티드 페이트 3~4성", "r": [{ "g": 100 }] } ] },
+            { "label": "같은 코스트 3장", "rows": [
+              { "p": 0.75, "r": [{ "t": "3코스트 챔피언" }] },
+              { "p": 0.2, "r": [{ "t": "4코스트 챔피언" }] },
+              { "p": 0.05, "r": [{ "t": "5코스트 챔피언" }] } ] },
+            { "label": "같은 코스트 4장", "rows": [
+              { "p": 0.333, "r": [{ "t": "4코스트 챔피언", "n": 2 }] },
+              { "p": 0.333, "r": [{ "g": 6 }] },
+              { "p": 0.333, "r": [{ "t": "무작위 조합 아이템" }] } ] },
+            { "label": "같은 코스트 5장", "sub": "처음", "rows": [
+              { "p": 0.333, "r": [{ "t": "완성 아이템 모루" }, { "g": 12 }] },
+              { "p": 0.333, "r": [{ "t": "조합 아이템 모루" }, { "u": "DA_TwistedFate19" }, { "g": 12 }], "note": "트위스티드 페이트를 3~5장 갖고 있으면 나오지 않음" },
+              { "p": 0.333, "r": [{ "i": "DA_LuckyItemChest" }, { "g": 10 }] } ] },
+            { "label": "같은 코스트 5장", "sub": "두 번째부터", "rows": [
+              { "p": 0.333, "r": [{ "t": "4코스트 챔피언" }, { "t": "3코스트 챔피언" }, { "t": "2코스트 챔피언" }, { "t": "1코스트 챔피언" }] },
+              { "p": 0.333, "r": [{ "g": 12 }] },
+              { "p": 0.333, "r": [{ "t": "5코스트 챔피언" }, { "g": 6 }] } ] }
+          ]
+        },
+        {
+          "title": "특수 패 (숫자가 작을수록 우선)",
+          "tiers": [
+            { "label": "1. 조커 한가득", "sub": "트위스티드 페이트 5장", "cu": ["DA_TwistedFate19"], "rows": [{ "r": [{ "u": "DA_TwistedFate19", "n": 27 }] }] },
+            { "label": "2. 완벽한 파이브카드", "sub": "같은 챔피언 5장 이상", "rows": [{ "r": [{ "t": "상점의 그 챔피언", "n": 9 }, { "t": "무작위 완성 아이템" }] }] },
+            { "label": "3. 공범", "sub": "그레이브즈 4~5장", "cu": ["DA_Graves19"], "rows": [{ "r": [{ "u": "DA_Graves19", "n": 3 }, { "i": "DA_Oceansong19_Emblem" }, { "i": "DA_Reforger" }, { "i": "DA_Artifact_EternalPact" }] }] },
+            { "label": "4. 넷!", "sub": "진 4장", "cu": ["DA_Jhin19"], "rows": [{ "r": [{ "i": "DA_Component_BFSword", "n": 4 }, { "t": "상점 새로고침", "n": 4 }, { "g": 4 }] }] },
+            { "label": "5. 행운의 7", "sub": "이 중 3장 이상이 상점에 나란히", "cu": ["DA_BaronNashor19", "DA_Rakan19", "DA_Sona19", "DA_Smeech19"], "rows": [{ "r": [{ "g": 40 }] }] },
+            { "label": "6. 로열 플러시", "sub": "이 중 서로 다른 5장", "cu": ["DA_BaronNashor19", "DA_Mel19", "DA_Viego19", "DA_Swain19", "DA_Ashe19", "DA_Elise19", "DA_Wukong19", "DA_Qiyana19"], "rows": [{ "r": [{ "i": "DA_TacticiansCrown" }] }] },
+            { "label": "7. 불길이 타오릅니다", "sub": "상점에 이 챔피언들", "cu": ["DA_19_Ahri", "DA_Akali_TrueDamage19", "DA_Evelynn19", "DA_Kaisa19"], "rows": [{ "r": [{ "i": "DA_Artifact_HellfireHatchet" }, { "i": "DA_Reforger" }] }] }
+          ]
+        }
+      ]
+    }
+  ]
+}

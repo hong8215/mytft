@@ -36,6 +36,8 @@ final class Widgets {
         final float base; float size; final boolean labels; int gap;
         /** true면 줄을 바꾸지 않고, 넘칠 때 아이콘을 줄여 한 줄에 모두 넣음 (덱 9개 등) */
         boolean oneLine = false;
+        /** true면 초상화(+아이템) 아래에 이름을 작게 한 줄로 (초상화 폭을 넘으면 …). labels 보다 작은 글씨·좁은 줄 */
+        boolean smallNames = false;
         private int cols = 1;
         private final RectF r = new RectF();
         private final Rect src = new Rect();
@@ -56,6 +58,7 @@ final class Widgets {
             if (anyStars()) h += Ui.dp(8);
             if (anyItems()) h += itemSize() + Ui.dp(2);
             if (labels) h += Ui.dp(13);
+            else if (smallNames) h += Ui.dp(11);
             if (anySub()) h += Ui.dp(13);
             return h + Ui.dp(4);
         }
@@ -138,6 +141,11 @@ final class Widgets {
                     txt.setColor(Ui.TX2); txt.setTextSize(Ui.dp(10.5f)); txt.setTextAlign(Paint.Align.CENTER);
                     CharSequence s = TextUtils.ellipsize(e.label, txt, size + gap, TextUtils.TruncateAt.END);
                     by += Ui.dp(12);
+                    c.drawText(s, 0, s.length(), x + size / 2, by, txt);
+                } else if (smallNames && e.label != null) {
+                    txt.setColor(Ui.TX2); txt.setTextSize(Math.min(Ui.dp(9), size * 0.3f)); txt.setTextAlign(Paint.Align.CENTER);
+                    CharSequence s = TextUtils.ellipsize(e.label, txt, size, TextUtils.TruncateAt.END);
+                    by += Ui.dp(10);
                     c.drawText(s, 0, s.length(), x + size / 2, by, txt);
                 }
                 if (e.sub != null) {
@@ -227,6 +235,15 @@ final class Widgets {
                     float d = (r.height() - r.width()) / 2;
                     r.inset(-d, 0);
                     c.drawBitmap(b, src, r, bmp);
+                }
+                // 이름: 육각형 아래쪽 안에 어두운 띠를 깔고 작게 (육각형 줄이 겹쳐 바깥 아래에는 자리가 없음)
+                if (du != null && du.name != null) {
+                    float nh = Math.min(Ui.dp(10), box[y].height() * 0.28f);
+                    fill.setColor(0xB0101114);
+                    c.drawRect(box[y].left, box[y].bottom - nh * 1.55f, box[y].right, box[y].bottom, fill);
+                    txt.setColor(0xFFFFFFFF); txt.setTextSize(nh); txt.setTextAlign(Paint.Align.CENTER);
+                    CharSequence s = TextUtils.ellipsize(du.name, txt, box[y].width() - Ui.dp(2), TextUtils.TruncateAt.END);
+                    c.drawText(s, 0, s.length(), box[y].centerX(), box[y].bottom - nh * 0.55f, txt);
                 }
                 c.restore();
                 stroke.setColor(du == null ? Ui.LN : Ui.costColor(du.cost));

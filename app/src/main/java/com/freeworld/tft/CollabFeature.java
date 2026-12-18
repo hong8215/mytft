@@ -22,7 +22,7 @@ import java.util.Set;
 /**
  * 시즌 전용 기능: 콜라보 (세트 19). 목록·상세·챔피언 고르기 화면.
  * data.json 의 season.features 에 "collab" 이 있고 콜라보 데이터가 있을 때만 탭이 보입니다.
- * Panel 은 available / renderList / hasDetail / renderDetail 만 부릅니다.
+ * Panel 은 available / renderList / hasDetail / renderDetail 만 부르고, Data 는 랭크를 바꿀 때 applyRanks 를 부릅니다.
  */
 final class CollabFeature {
     static final String ID = "collab";
@@ -36,6 +36,59 @@ final class CollabFeature {
 
     /** 이번 데이터에서 콜라보 탭을 보일지: 시즌 기능 목록에 있고 데이터도 있을 때만 */
     static boolean available(Data d) { return d != null && d.hasFeature(ID) && !d.collabs.isEmpty(); }
+
+    /** 묶음을 가리키는 키: 유닛 이름을 정렬해 이음 (수집기 set19.mjs 의 collabKey 와 같음) */
+    private static String key(String[] units) {
+        String[] u = units.clone();
+        Arrays.sort(u);
+        return String.join("|", u);
+    }
+
+    /** 처음 읽은 값 (랭크별 통계가 없는 묶음은 이 값으로 되돌림) */
+    private static final class Base { String tier; float avg, f; int n; float[] bpAvg, bpF, bpTop4; }
+
+    /**
+     * 고른 랭크들의 콜라보 통계를 더해 다시 계산 (Data.applyRanks 가 부름).
+     * 랭크별 원값: 묶음마다 [묶음이 있던 판, 활성 판, 활성 등수 합, [단계별 [판, 등수 합, 1등, 순방]...]]
+     */
+    static void applyRanks(Data d, List<String> tiers) {
+        for (Data.Collab c : d.collabs) {
+            if (c.base == null) {
+                Base b = new Base(); b.tier = c.tier; b.avg = c.avg; b.f = c.f; b.n = c.n;
+                b.bpAvg = c.bpAvg.clone(); b.bpF = c.bpF.clone(); b.bpTop4 = c.bpTop4.clone();
+                c.base = b;
+            }
+            String k = key(c.units);
+            long group = 0, n = 0, sum = 0;
+            int m = c.bpM.length;
+            long[] bc = new long[m], bs = new long[m], bt = new long[m];
+            for (String t : tiers) {
+                Data.RankPart p = d.rankParts.get(t);
+                org.json.JSONObject f = p == null || p.feat == null ? null : p.feat.optJSONObject(ID);
+                org.json.JSONArray a = f == null ? null : f.optJSONArray(k);
+                if (a == null) continue;
+                group += a.optLong(0); n += a.optLong(1); sum += a.optLong(2);
+                org.json.JSONArray bp = a.optJSONArray(3);
+                for (int i = 0; bp != null && i < m && i < bp.length(); i++) {
+                    org.json.JSONArray x = bp.optJSONArray(i);
+                    if (x == null) continue;
+                    bc[i] += x.optLong(0); bs[i] += x.optLong(1); bt[i] += x.optLong(3);
+                }
+            }
+            Base b = (Base) c.base;
+            if (n == 0 || group == 0) { // 고른 랭크에서 이 묶음 통계가 없음: 처음 값
+                c.tier = b.tier; c.avg = b.avg; c.f = b.f; c.n = 0;
+                c.bpAvg = b.bpAvg.clone(); c.bpF = b.bpF.clone(); c.bpTop4 = b.bpTop4.clone();
+                continue;
+            }
+            c.n = (int) n; c.avg = sum / (float) n; c.f = n / (float) group; c.tier = Data.tierOf(c.avg);
+            for (int i = 0; i < m; i++) {
+                c.bpAvg[i] = bc[i] > 0 ? bs[i] / (float) bc[i] : 0;
+                c.bpTop4[i] = bc[i] > 0 ? bt[i] / (float) bc[i] : 0;
+                c.bpF[i] = bc[i] / (float) group;
+            }
+        }
+    }
 
     /** 상세 화면을 그릴 수 있는지 (기능이 꺼졌거나 번호가 범위를 벗어나면 목록으로) */
     boolean hasDetail() { return available(p.data) && Prefs.collabIdx >= 0 && Prefs.collabIdx < p.data.collabs.size(); }
@@ -115,7 +168,10 @@ final class CollabFeature {
 
         List<Integer> rows = new ArrayList<>();
         for (int i = 0; i < data.collabs.size(); i++) if (Arrays.asList(data.collabs.get(i).units).containsAll(Prefs.collabPick)) rows.add(i);
-        TextView cnt = Ui.line(p.ctx, Prefs.collabPick.isEmpty() ? "콜라보 묶음 " + rows.size() + "개" : "고른 챔피언이 모두 들어간 묶음 " + rows.size() + "개", 11.5f, Ui.TX3, false);
+        // 고른 랭크 기준 평균 등수 순 (번호 「콜라보 N」은 그대로 둬서 상세와 맞음)
+        Collections.sort(rows, (x, y) -> Float.compare(data.collabs.get(x).avg, data.collabs.get(y).avg));
+        TextView cnt = Ui.line(p.ctx, (Prefs.collabPick.isEmpty() ? "콜라보 묶음 " + rows.size() + "개" : "고른 챔피언이 모두 들어간 묶음 " + rows.size() + "개")
+                + (data.multiRank() ? " · " + data.selLabel() + " 기준" : ""), 11.5f, Ui.TX3, false);
         cnt.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(2));
         top.addView(cnt);
 

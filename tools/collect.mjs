@@ -1,6 +1,9 @@
 // MyTFT - 통계 데이터 수집기 (원본: FreeWorld TFT)
-// 사용법: node tools/collect.mjs [--days 3] [--rank EMERALD+] [--skip-icons] [--no-rank-split]
+// 사용법: node tools/collect.mjs [--periods 3,1,7 | --days 3] [--rank EMERALD+] [--skip-icons] [--no-rank-split]
 // 결과: app/src/main/assets/data.json, app/src/main/assets/ranks.json(랭크별 통계), app/src/main/assets/icons/*, app/data.properties
+//  + 기간별 통계: tools/raw/periods/data-<N>d.json · ranks-<N>d.json (첫 기간 말고 나머지. 앱에 넣지 않고 publish.mjs 가 올림)
+//  - 기본은 3일(data.json·ranks.json, 예전 앱과 같은 모양) → 1일 → 7일 순서로 차례로 받음 (요청이 몰리지 않게)
+//  - --days N 을 주면 그 기간 하나만 받아 data.json 에 씀 (예전 방식)
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +17,16 @@ const RAW = path.join(ROOT, "tools", "raw");
 
 const args = process.argv.slice(2);
 const arg = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
-const DAYS = arg("--days", "3");
+// 받을 기간들: 첫 번째가 기본(data.json·ranks.json), 나머지는 기간별 파일
+const PERIODS = (args.includes("--days") ? arg("--days", "3") : arg("--periods", "3,1,7")).split(",").map((x) => +x).filter((x) => x > 0);
+const PERIOD_DIR = path.join(ROOT, "tools", "raw", "periods");
+// 같은 실행에서 만든 파일은 날짜·시각을 똑같이 적음 (앱이 기간 파일이 기본 파일과 짝인지 날짜+시각으로 확인)
+const RUN_NOW = new Date();
+const RUN_DATE = `${RUN_NOW.getFullYear()}-${String(RUN_NOW.getMonth() + 1).padStart(2, "0")}-${String(RUN_NOW.getDate()).padStart(2, "0")}`;
+const RUN_TIME = new Date(RUN_NOW.getTime() + 9 * 3600e3).toISOString().slice(11, 16);
+// 기간과 상관없는 자료는 한 번만 받아 다음 기간에 다시 씀 (조합 상세는 원본이 기간 인자를 받지 않음)
+const ONCE = {};
+const once = (k, fn) => (ONCE[k] ||= fn());
 const RANKS = {
   "ALL": "IRON,BRONZE,SILVER,GOLD,PLATINUM,EMERALD,DIAMOND,MASTER,GRANDMASTER,CHALLENGER",
   "PLATINUM+": "PLATINUM,EMERALD,DIAMOND,MASTER,GRANDMASTER,CHALLENGER",
@@ -112,30 +124,37 @@ const r2 = (x) => Math.round(x * 100) / 100;
 const r3 = (x) => Math.round(x * 1000) / 1000;
 const splitList = (s, sep) => (s ? s.split(sep).map((x) => x.trim()).filter(Boolean) : []);
 
-async function main() {
+/**
+ * 한 기간을 수집. overlay=false: data.json·ranks.json(앱에 들어가는 기본, 예전 모양 그대로)
+ * overlay=true: 기간에 따라 바뀌는 통계만 담은 data-<N>d.json(앱이 기본 data.json 위에 덧씌움) + ranks-<N>d.json
+ */
+async function main(DAYS, overlay = false) {
+  console.log(`\n===== 지난 ${DAYS}일 ${overlay ? "(기간별 파일)" : "(기본)"} =====`);
   console.log(`[1/5] 기본 데이터 받는 중 (랭크 ${RANK_LABEL}, 지난 ${DAYS}일)`);
   const API = `https://api-hc.${SRC}/tft-comps-api`;
   const STAT = `https://api-hc.${SRC}/tft-stat-api`;
   // 이번 시즌 전용 기능 (tools/season/config.mjs 의 features 중 시즌 파일에 있는 것만)
   const season = await loadSeason();
-  const seasonFeats = SEASON.features.filter((f) => season.features?.[f] || (console.warn(`  시즌 기능 ${f} 이(가) set${SEASON.set}.mjs 에 없어 건너뜀`), false));
+  const seasonFeats = SEASON.features.filter((f) => season.features?.[f] || (console.warn(`  시즌 기능 ${f} 이(가) set${SEASON.set}.mjs 에 없어 건너뜀`), false))
+    // 기간별 파일에는 랭크별 통계가 있는 기능(= 기간에 따라 숫자가 바뀌는 것, 예: 콜라보)만. 보상표 같은 고정 자료는 기본 파일에만
+    .filter((f) => !overlay || season.features[f].rank);
   KO_NAMES = season.koNames || {};
   // 추천 아이템에서 뺄 것 (시즌 파일의 notRecommended)
   const NOT_RECOMMENDED = new Set(season.notRecommended || []);
   const statQuery = `queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`;
   const [lookup, compsData, compsStats, patch, seasonRaw, augTiers, itemStats, unitItems] = await Promise.all([
-    getJson(`https://data.${SRC}/lookups/TFTSet${SEASON.set}_latest_ko_kr.json`).catch(async () => {
+    once("lookup", () => getJson(`https://data.${SRC}/lookups/TFTSet${SEASON.set}_latest_ko_kr.json`).catch(async () => {
       // 세트가 바뀌면 latest 파일 이름이 바뀌므로 comps_data의 세트명을 보고 다시 시도
       const cd = await getJson(`${API}/comps_data?queue=${QUEUE}`);
       return getJson(`https://data.${SRC}/lookups/${cd.tft_set}_latest_ko_kr.json`);
-    }),
-    getJson(`${API}/comps_data?queue=${QUEUE}`),
+    })),
+    once("compsData", () => getJson(`${API}/comps_data?queue=${QUEUE}`)),
     getJson(`${API}/comps_stats?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`),
-    getJson(`${STAT}/patch`).catch(() => null),
+    once("patch", () => getJson(`${STAT}/patch`).catch(() => null)),
     Promise.all(seasonFeats.map((f) => season.features[f].fetch({ getJson, STAT, statQuery }))),
-    getJson(`${STAT}/augments_tiers`).catch(() => null),
+    once("augTiers", () => getJson(`${STAT}/augments_tiers`).catch(() => null)),
     getJson(`${STAT}/items_matches?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`).catch(() => null),
-    getJson(`${API}/unit_items_processed`).catch(() => null),
+    once("unitItems", () => getJson(`${API}/unit_items_processed`).catch(() => null)),
   ]);
   // ---------- 랭크별 통계: 한 랭크씩 차례로 (몰리지 않게 쉬어 가며). 실패한 랭크는 빼고 계속 ----------
   const perRank = {};
@@ -175,9 +194,11 @@ async function main() {
     extraStats[r] = sumComps(RANKS[r].split(","))
       || await getJson(`${API}/comps_stats?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANKS[r]}&permit_filter_adjustment=true`).catch(() => null);
   }
-  saveRaw("items.json", itemStats); saveRaw("unit_items.json", unitItems);
-  seasonFeats.forEach((f, i) => saveRaw(`${f}.json`, seasonRaw[i])); saveRaw("augtiers.json", augTiers);
-  saveRaw("lookup.json", lookup); saveRaw("comps_data.json", compsData); saveRaw("comps_stats.json", compsStats); saveRaw("patch.json", patch);
+  if (!overlay) { // 원본 보관은 기본 기간만
+    saveRaw("items.json", itemStats); saveRaw("unit_items.json", unitItems);
+    seasonFeats.forEach((f, i) => saveRaw(`${f}.json`, seasonRaw[i])); saveRaw("augtiers.json", augTiers);
+    saveRaw("lookup.json", lookup); saveRaw("comps_data.json", compsData); saveRaw("comps_stats.json", compsStats); saveRaw("patch.json", patch);
+  }
 
   setGameTerms(lookup);
   const set = compsData.tft_set;
@@ -237,12 +258,14 @@ async function main() {
 
   // ---------- 조합 상세 ----------
   const ids = Object.keys(details);
-  console.log(`[2/5] 조합 상세 ${ids.length}개 받는 중`);
   const comps = [];
-  const dets = {};
+  // 조합 상세는 원본이 기간 인자를 받지 않아(1·3·7일 모두 같은 값) 처음 한 번만 받고 다음 기간에 다시 씀
+  const dets = (ONCE.dets ||= {});
+  console.log(`[2/5] 조합 상세 ${ids.filter((id) => !dets[id]).length}개 받는 중${overlay ? " (나머지는 앞 기간에서 받은 것)" : ""}`);
   let k = 0;
   for (const id of ids) {
     k++;
+    if (dets[id]) continue;
     try {
       dets[id] = (await getJson(`${API}/comp_details?comp=${id}&cluster_id=${clusterId}`)).results;
       saveRaw(`detail_${id}.json`, dets[id]);
@@ -527,8 +550,8 @@ async function main() {
   augTierOut.sort((x, y) => tierRank(x.t) - tierRank(y.t));
 
   // ---------- 정보 탭 (상점 확률·경험치·골드·증강 등급 등). 실패한 항목만 빠지고, 다 실패하면 info 칸 없이 계속 ----------
-  console.log("  정보 탭 자료 받는 중");
-  const infoOut = await collectInfo({ getJson, SRC, set: SEASON.set, days: DAYS, augBy, usedAugs, log: (m) => console.log(hide(m)) })
+  if (!overlay) console.log("  정보 탭 자료 받는 중");
+  const infoOut = overlay ? null : await collectInfo({ getJson, SRC, set: SEASON.set, days: DAYS, augBy, usedAugs, log: (m) => console.log(hide(m)) })
     .catch((e) => { console.warn("  정보 탭 실패 – 빼고 계속:", hide(e.message)); return null; });
   if (infoOut) console.log("  정보 탭: " + Object.entries(infoOut.src).map(([k, v]) => k + "(" + v + ")").join(", "));
 
@@ -553,9 +576,7 @@ async function main() {
   const augsOut = {};
   for (const a of usedAugs) if (augBy[a]) augsOut[a] = { n: (() => { let n = koName(augBy[a].name); const m = a.match(/(Plus)+$/i); if (m && !n.endsWith("+")) n += "+".repeat(m[0].length / 4); return n; })(), ic: (augBy[a].icon || "").toLowerCase(), t: augTier[a] || "", r: (augBy[a].rarity || "").toLowerCase() };
 
-  const now = new Date();
-  const pad = (x) => String(x).padStart(2, "0");
-  const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const date = RUN_DATE;
   const patchName = (() => {
     if (!patch) return "";
     const p = Array.isArray(patch) ? patch[0] : patch;
@@ -563,24 +584,37 @@ async function main() {
     return p?.name || p?.current || (typeof p === "string" ? p : "");
   })();
   const out = {
-    meta: { date, time: new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16), set, patch: String(patchName || ""), games: totalGames, days: +DAYS, rank: RANK_LABEL, ranks: Object.fromEntries([[RANK_LABEL, totalGames], ...Object.entries(rankStats).map(([r, v]) => [r, v.tg])]), updated: compsData.updated },
+    meta: { date, time: RUN_TIME, set, patch: String(patchName || ""), games: totalGames, days: +DAYS, rank: RANK_LABEL, ranks: Object.fromEntries([[RANK_LABEL, totalGames], ...Object.entries(rankStats).map(([r, v]) => [r, v.tg])]), updated: compsData.updated },
     season: { set: SEASON.set, features: seasonFeats },
     units: unitsOut, traits: traitsOut, items: itemsOut, augs: augsOut, uL, tL, comps, ...seasonOut, itemTier: itemTierOut, augTier: augTierOut, unitInfo,
     ...(infoOut ? { info: infoOut } : {}),
   };
   fs.writeFileSync(TR_FILE, JSON.stringify(trCache, null, 1));
-  fs.mkdirSync(ASSETS, { recursive: true });
-  fs.writeFileSync(path.join(ASSETS, "data.json"), JSON.stringify(out));
-  fs.writeFileSync(path.join(ROOT, "app", "data.properties"), `dataDate=${date}\n`);
-  console.log(`  조합 ${comps.length}개 (상황별 ${comps.filter((c) => c.situ).length}개), 유닛 ${usedUnits.size}, 특성 ${usedTraits.size}, 아이템 ${usedItems.size}, 증강 ${usedAugs.size}`);
-  console.log(`  data.json ${(fs.statSync(path.join(ASSETS, "data.json")).size / 1024).toFixed(0)} KB`);
+  const DATA_FILE = overlay ? path.join(PERIOD_DIR, `data-${DAYS}d.json`) : path.join(ASSETS, "data.json");
+  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+  if (overlay) {
+    // 기간별 파일: 기간에 따라 바뀌는 것만 (조합 요약 숫자·아이템 티어·콜라보, 사전은 새로 나온 이름이 있을 수 있어 같이).
+    // 조합 상세·유닛 정보·증강 티어·보상표·정보 탭은 기간과 무관하거나 기간 인자를 받지 않아 기본 data.json 것을 씀
+    const slim = {
+      meta: out.meta, units: unitsOut, traits: traitsOut, items: itemsOut, augs: augsOut,
+      comps: comps.map((c) => ({ id: c.id, tier: c.tier, avg: c.avg, pick: c.pick, win: c.win, top4: c.top4, n: c.n, rk: c.rk })),
+      itemTier: itemTierOut, ...seasonOut,
+    };
+    fs.writeFileSync(DATA_FILE, JSON.stringify(slim));
+  } else {
+    fs.writeFileSync(DATA_FILE, JSON.stringify(out));
+    fs.writeFileSync(path.join(ROOT, "app", "data.properties"), `dataDate=${date}\n`);
+  }
+  console.log(`  조합 ${comps.length}개 (상황별 ${comps.filter((c) => c.situ).length}개), 유닛 ${usedUnits.size}, 특성 ${usedTraits.size}, 아이템 ${usedItems.size}, 증강 ${usedAugs.size}, 판 수 ${totalGames.toLocaleString()}`);
+  console.log(`  ${path.basename(DATA_FILE)} ${(fs.statSync(DATA_FILE).size / 1024).toFixed(0)} KB`);
 
   // ---------- 랭크별 통계 (ranks.json): 앱이 고른 랭크끼리 더해 평균 등수·순방·승률·선택률을 다시 계산 ----------
   // 랭크마다 { g: 전체 판 수, gi: 아이템 통계의 판 수, c: 조합별 1~8등 횟수, i: 아이템별, u: 유닛별, f: 시즌 기능별 }
-  const RANKS_FILE = path.join(ASSETS, "ranks.json");
+  const RANKS_FILE = overlay ? path.join(PERIOD_DIR, `ranks-${DAYS}d.json`) : path.join(ASSETS, "ranks.json");
   if (Object.keys(perRank).length) {
     const compIds = new Set(comps.map((c) => c.id)), itemIds = new Set(itemTierOut.map((x) => x.i)), unitIds = new Set(Object.keys(unitInfo));
-    const ranksOut = { date, set, days: +DAYS, ranks: {} };
+    // 기간별 파일에는 시각도 적음 (기본 ranks.json 은 예전 모양 그대로)
+    const ranksOut = overlay ? { date, time: RUN_TIME, set, days: +DAYS, ranks: {} } : { date, set, days: +DAYS, ranks: {} };
     for (const t of TIERS) {
       const r = perRank[t]; if (!r) continue;
       const o = { g: 0, gi: (r.im?.games || [])[0]?.count || 0, c: {}, i: {}, u: {}, f: {} };
@@ -594,7 +628,7 @@ async function main() {
       ranksOut.ranks[t] = o;
     }
     fs.writeFileSync(RANKS_FILE, JSON.stringify(ranksOut));
-    console.log(`  ranks.json ${(fs.statSync(RANKS_FILE).size / 1024).toFixed(0)} KB (${Object.keys(ranksOut.ranks).length}개 랭크)`);
+    console.log(`  ${path.basename(RANKS_FILE)} ${(fs.statSync(RANKS_FILE).size / 1024).toFixed(0)} KB (${Object.keys(ranksOut.ranks).length}개 랭크)`);
     // 검산: 기준 티어를 이루는 랭크들을 더한 값이 한 번에 받은 기준 통계와 같은지
     const base = RANK.split(","), sum = sumComps(base);
     if (sum) {
@@ -640,7 +674,26 @@ async function main() {
     await Promise.all(Array.from({ length: 6 }, worker));
     console.log(`  새로 받음 ${ok}, 기존 ${skip}, 실패 ${fail.length}${fail.length ? " (" + fail.slice(0, 8).join(", ") + ")" : ""}`);
   }
-  console.log(`[5/5] 완료: 데이터 날짜 ${date}`);
+  console.log(`[5/5] 완료: 데이터 날짜 ${date} ${RUN_TIME} · 지난 ${DAYS}일`);
 }
 
-main().catch((e) => { console.error("수집 실패:", hide(e.message)); process.exit(1); });
+(async () => {
+  const t0 = Date.now();
+  const [base, ...rest] = PERIODS;
+  // 지난번 기간별 파일은 먼저 지움 (이번에 못 받은 기간이 옛 날짜로 올라가지 않게)
+  fs.rmSync(PERIOD_DIR, { recursive: true, force: true });
+  try { await main(base, false); } catch (e) { console.error("수집 실패:", hide(e.message)); process.exit(1); }
+  console.log(`  (지난 ${base}일: ${((Date.now() - t0) / 1000).toFixed(0)}초)`);
+  // 나머지 기간: 하나씩 차례로. 실패한 기간만 빼고 계속 (기본 파일은 이미 저장됨)
+  const done = [base];
+  for (const d of rest) {
+    const t1 = Date.now();
+    try { await main(d, true); done.push(d); }
+    catch (e) {
+      console.warn(`  지난 ${d}일 실패 – 이 기간만 빼고 계속:`, hide(e.message));
+      for (const f of [`data-${d}d.json`, `ranks-${d}d.json`]) fs.rmSync(path.join(PERIOD_DIR, f), { force: true });
+    }
+    console.log(`  (지난 ${d}일: ${((Date.now() - t1) / 1000).toFixed(0)}초)`);
+  }
+  console.log(`\n수집 끝: 기간 ${done.join("·")}일 · 전체 ${((Date.now() - t0) / 1000).toFixed(0)}초`);
+})();

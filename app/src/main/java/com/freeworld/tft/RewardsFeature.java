@@ -77,34 +77,44 @@ final class RewardsFeature {
             v.addView(top);
         }
 
+        // 메뉴: 원래 앱처럼 위에 고정된 가로 한 줄 (묶음 이름 + 항목 알약). 본문만 아래에서 스크롤 —
+        // 내려가 있어도 다른 항목을 바로 누를 수 있고, 고른 항목은 파란 테두리로 늘 보임
+        LinearLayout strip = Ui.row(p.ctx);
+        strip.setGravity(Gravity.CENTER_VERTICAL);
+        View[] sel = new View[1];
+        boolean firstGroup = true;
+        for (Map.Entry<String, List<JSONObject>> e : groups.entrySet()) {
+            TextView gt = Ui.line(p.ctx, e.getKey(), 11.5f, Ui.TX2, true);
+            gt.setPadding(Ui.dp(firstGroup ? 0 : 8), 0, Ui.dp(6), 0);
+            firstGroup = false;
+            strip.addView(gt);
+            for (JSONObject pg : e.getValue()) {
+                boolean on = pg.optString("id").equals(curId);
+                View pl = pill(pg.optString("id"), pg.optString("name"), pg.optJSONObject("icon"), on);
+                if (on) sel[0] = pl;
+                strip.addView(pl, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+            }
+        }
+        android.widget.HorizontalScrollView hs = p.hscroll(strip);
+        hs.setHorizontalFadingEdgeEnabled(true); // 오른쪽에 더 있다는 것이 보이게
+        hs.setFadingEdgeLength(Ui.dp(24));
+        hs.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(6));
+        hs.setClipToPadding(false);
+        v.addView(hs);
+        // 고른 항목이 화면 밖이면 보이는 곳으로 (왼쪽에 앞 항목 조금 남김)
+        hs.post(() -> { if (sel[0] != null) hs.scrollTo(Math.max(0, sel[0].getLeft() - Ui.dp(60)), 0); });
+        View divider = Ui.divider(p.ctx);
+        v.addView(divider, Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(1))), 10, 0, 10, 0));
+
         ScrollView sv = new ScrollView(p.ctx);
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout body = Ui.col(p.ctx);
         body.setPadding(Ui.dp(10), Ui.dp(2), Ui.dp(10), Ui.dp(14));
         sv.addView(body);
-        // 메뉴: 묶음 이름 + 항목 알약 (넘치면 다음 줄)
-        for (Map.Entry<String, List<JSONObject>> e : groups.entrySet()) {
-            TextView gt = Ui.line(p.ctx, e.getKey(), 11.5f, Ui.TX2, true);
-            gt.setPadding(Ui.dp(2), Ui.dp(6), 0, Ui.dp(4));
-            body.addView(gt);
-            Widgets.Flow pick = new Widgets.Flow(p.ctx, 6, 6);
-            for (JSONObject pg : e.getValue()) pick.addView(pill(pg.optString("id"), pg.optString("name"), pg.optJSONObject("icon"), pg.optString("id").equals(curId)));
-            body.addView(pick);
-        }
-        View divider = Ui.divider(p.ctx);
-        body.addView(divider, Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(1))), 0, 10, 0, 2));
-        // 본문 맨 위에 고른 항목 이름: 내려가서 메뉴가 안 보여도 무엇을 보는지 알 수 있게
-        TextView now = Ui.line(p.ctx, cur.optString("name"), 13.5f, Ui.TX, true);
-        now.setPadding(Ui.dp(2), Ui.dp(8), 0, Ui.dp(4));
-        body.addView(now);
         renderPage(cur, body);
-        // 항목을 눌러 들어왔으면 본문이 보이게 내려 줌
-        if (jumpToBody) { jumpToBody = false; sv.post(() -> sv.scrollTo(0, divider.getTop())); }
         v.addView(sv, Ui.lpw(-1, 0, 1));
         p.setContent(v);
     }
-
-    private boolean jumpToBody = false;
 
     /** 항목 알약: 아이콘(있으면) + 이름 — 옛 보상표의 표 고르기 버튼과 같은 모양 */
     private View pill(String id, String name, JSONObject icn, boolean on) {
@@ -133,7 +143,7 @@ final class RewardsFeature {
             }
         }
         b.addView(n);
-        b.setOnClickListener(x -> { Prefs.rewardTab = id; jumpToBody = true; p.render(); });
+        b.setOnClickListener(x -> { Prefs.rewardTab = id; p.render(); });
         return b;
     }
 

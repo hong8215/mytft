@@ -815,7 +815,7 @@ final class Panel {
             t.setOnClickListener(x -> { Prefs.chips.remove(c); refreshChips(); refreshList(); });
             chipBox.addView(t);
         }
-        edit.setHint(Prefs.chips.isEmpty() ? "유닛·특성·아이템 검색 (초성 OK)" : "조건 추가");
+        edit.setHint(Prefs.chips.isEmpty() ? "유닛·특성·아이템 검색" : "조건 추가");
         chipBox.addView(edit);
     }
 
@@ -1163,7 +1163,7 @@ final class Panel {
     private void renderItemTiers(LinearLayout v) {
         LinearLayout top = Ui.col(ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
-        top.addView(nameFilter("아이템 이름 검색 (초성 OK)"));
+        top.addView(nameFilter("아이템 이름 검색"));
         String[][] cats = {{"all", "전체"}, {"craft", "완성"}, {"radiant", "찬란"}, {"artifact", "유물"}, {"emblem", "상징"}, {"support", "서포트"}, {"component", "재료"}, {"etc", "기타"}};
         top.addView(hscroll(chipRow(cats, Prefs.itemCat, i -> Prefs.itemCat = cats[i][0])), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         TextView info = Ui.line(ctx, "평균 등수 순 · 등급은 종류별 순위 (상위 15% S) · " + (data.multiRank() ? data.selLabel() : Data.rankName(data.rank)) + " 최근 " + data.days + "일", 11, Ui.TX3, false);
@@ -1267,7 +1267,7 @@ final class Panel {
     private void renderAugTiers(LinearLayout v) {
         LinearLayout top = Ui.col(ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
-        top.addView(nameFilter("증강 이름 검색 (초성 OK)"));
+        top.addView(nameFilter("증강 이름 검색"));
         String[][] rar = {{"all", "전체 등급"}, {"silver", "실버"}, {"gold", "골드"}, {"prismatic", "프리즘"}};
         String[][] rnd = {{"all", "전체 라운드"}, {"2-1", "2-1"}, {"3-2", "3-2"}, {"4-2", "4-2"}};
         String[][] tg = {{"all", "전체 유형"}, {"combat", "전투"}, {"econ", "경제"}, {"items", "아이템"}, {"scaling", "성장"}};
@@ -1345,7 +1345,7 @@ final class Panel {
     private void renderUnits(LinearLayout v) {
         LinearLayout top = Ui.col(ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
-        top.addView(nameFilter("챔피언 이름 검색 (초성 OK)"));
+        top.addView(nameFilter("챔피언 이름 검색"));
         String[][] costs = {{"0", "전체"}, {"1", "1코"}, {"2", "2코"}, {"3", "3코"}, {"4", "4코"}, {"5", "5코"}};
         top.addView(hscroll(chipRow(costs, String.valueOf(Prefs.unitCost), i -> Prefs.unitCost = Integer.parseInt(costs[i][0]))), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         v.addView(top);
@@ -2150,7 +2150,7 @@ final class Panel {
         int oi = 3;
         for (int i = 0; i < ops.length; i++) if (ops[i] == Prefs.opacity) oi = i;
         look.addView(settingRow("불투명도", new String[]{"80%", "88%", "94%", "100%"}, oi, i -> Prefs.opacity = ops[i]));
-        look.addView(settingRow("버블 크기", new String[]{"작게", "보통", "크게"}, Prefs.bubbleSize, i -> { Prefs.bubbleSize = i; svc.resizeBubble(); relayout(); }));
+        look.addView(settingRow("버블 크기", new String[]{"아주 작게", "작게", "보통", "크게"}, Prefs.bubbleSize, i -> { Prefs.bubbleSize = i; svc.resizeBubble(); relayout(); }));
         look.addView(settingRow("외부 화면 클릭 시", new String[]{"패널 닫기", "패널 유지"}, Prefs.keepOpen ? 1 : 0, i -> { Prefs.keepOpen = i == 1; Prefs.save(); }));
         look.addView(rowHint("패널 유지: 게임을 조작해도 패널이 열려 있음 (폴더블 추천)"));
         LinearLayout pr = Ui.row(ctx);
@@ -2221,13 +2221,6 @@ final class Panel {
         // 제작자 한마디: 데이터 갱신 때 서버(creator.json)에서 바뀜. 나중에 후원 안내 등을 넣을 자리
         String cm = usp.getString("creatorText", "");
         if (cm.isEmpty()) cm = "개인용 앱입니다. 원본 FreeWorld TFT(github.com/freeworldtft) 소스를 고쳐 만들었습니다.";
-        LinearLayout fq = card(b, "자주 묻는 질문", null);
-        fq.addView(faq("데이터는 언제 바뀌나요?", "매일 자정(한국 시간)에 새 통계가 만들어지고, 앱을 켤 때 새 데이터가 있으면 자동으로 받아 옵니다. 바로 받고 싶으면 위의 '지금 확인'을 누르세요."));
-        fq.addView(faq("게임 중에 데이터를 쓰나요?", "아니요. 앱을 켤 때만 통계 파일을 받고, 게임 중에는 통신하지 않습니다."));
-        fq.addView(faq("어떤 권한을 쓰나요?", "'다른 앱 위에 표시'(버블과 패널)와 알림(앱이 꺼지지 않게 유지)만 씁니다. 연락처·사진 등은 보지 않습니다."));
-        fq.addView(faq("상황별 조합이 뭔가요?", "특정 증강·상징·아이템이 나왔을 때만 노려 볼 만한 조합입니다. 조합 목록의 체크로 켜고 끌 수 있습니다."));
-        if (data.multiRank()) fq.addView(faq("랭크를 여러 개 고르면?", "고른 랭크들의 판을 모두 더해 평균 등수·순방·승률·선택률과 티어를 다시 계산합니다. 판이 적은 랭크만 고르면 숫자가 크게 흔들릴 수 있습니다. 증강 티어와 조합 상세의 아이템·배치는 랭크와 무관합니다."));
-        fq.addView(faq("아이폰은 안 되나요?", "iOS는 다른 앱 위에 화면을 띄우는 기능을 막아 두어서 같은 방식으로 만들 수 없습니다."));
         LinearLayout cc = card(b, "앱 정보", null);
         TextView ct = Ui.text(ctx, cm, 13.5f, Ui.TX, false);
         ct.setLineSpacing(0, 1.4f);

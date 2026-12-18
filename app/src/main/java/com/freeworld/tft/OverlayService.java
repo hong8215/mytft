@@ -169,7 +169,7 @@ public class OverlayService extends Service {
     /** 오버레이 창 좌표로 쓸 수 있는 영역 (상태바/내비게이션바 제외) */
     Point usable() { Point p = screen(); int[] b = verticalBars(); p.y -= b[0] + b[1]; return p; }
 
-    int bubblePx() { return Ui.rawDp(Prefs.bubbleSize == 0 ? 42 : Prefs.bubbleSize == 2 ? 62 : 52); }
+    int bubblePx() { return Ui.rawDp(new int[]{32, 42, 52, 62}[Math.max(0, Math.min(3, Prefs.bubbleSize))]); }
 
     // ---------------- 버블 ----------------
 

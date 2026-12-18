@@ -18,7 +18,7 @@ final class Prefs {
     static int opacity = 100;    // 패널 불투명도 %
     static boolean keepOpen = false; // 게임(패널 바깥)을 눌러도 패널을 닫지 않음 (폴더블 등 넓은 화면용)
     static int panelSize = 1;    // 0 소, 1 중, 2 대
-    static int bubbleSize = 1;   // 0 소, 1 중, 2 대
+    static int bubbleSize = 2;   // 0 아주 작게, 1 소, 2 중, 3 대
     static boolean situ = true;  // 상황별 조합 표시
     static int uiScale = 0;      // 0 보통, 1 크게, 2 아주 크게
     static int bubbleX = -1, bubbleY = -1;
@@ -65,7 +65,7 @@ final class Prefs {
         opacity = sp.getInt("opacity", 100);
         keepOpen = sp.getBoolean("keepOpen", false);
         panelSize = sp.getInt("panelSize", 1);
-        bubbleSize = sp.getInt("bubbleSize", 1);
+        bubbleSize = sp.contains("bubbleSize2") ? sp.getInt("bubbleSize2", 2) : sp.getInt("bubbleSize", 1) + 1; // 예전 3칸 값은 한 칸 밀어 읽음
         situ = sp.getBoolean("situ", true);
         uiScale = sp.getInt("uiScale2", 0);
         rank = sp.getString("rank", "");
@@ -88,7 +88,7 @@ final class Prefs {
         if (sp == null) return;
         sp.edit()
                 .putBoolean("dark", dark).putInt("opacity", opacity).putBoolean("keepOpen", keepOpen).putInt("panelSize", panelSize)
-                .putInt("bubbleSize", bubbleSize).putBoolean("situ", situ).putInt("uiScale2", uiScale).putString("rank", rank)
+                .putInt("bubbleSize2", bubbleSize).putBoolean("situ", situ).putInt("uiScale2", uiScale).putString("rank", rank)
                 .putString("rankSel", String.join(",", rankSel))
                 .putInt("bfx", bubbleX).putInt("bfy", bubbleY)
                 .putString("pins", String.join(",", pins))

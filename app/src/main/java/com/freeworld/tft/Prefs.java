@@ -60,6 +60,7 @@ final class Prefs {
     static String sort = "avg";           // avg / top4 / win / pick
     static String rank = "";              // 통계 티어 ("" = 기본) — 랭크별 통계가 없는 데이터일 때
     static final LinkedHashSet<String> rankSel = new LinkedHashSet<>(); // 고른 랭크들 (비면 기본: 에메랄드~챌린저)
+    static int period = 3;                // 통계 기간(일): 3 = 기본(data.json), 1·7 = 기간별 파일을 받아 덧씌움
     static int listPos = 0, listTop = 0;
 
     static void load(Context c) {
@@ -75,6 +76,7 @@ final class Prefs {
         rankSel.clear();
         String rs = sp.getString("rankSel", "");
         if (!rs.isEmpty()) rankSel.addAll(Arrays.asList(rs.split(",")));
+        period = sp.getInt("period", 3);
         bubbleX = sp.getInt("bfx", -1);   // 화면 비율 ×10000
         bubbleY = sp.getInt("bfy", -1);
         pins.clear();
@@ -92,7 +94,7 @@ final class Prefs {
         sp.edit()
                 .putBoolean("dark", dark).putInt("opacity", opacity).putBoolean("keepOpen", keepOpen).putInt("panelSize", panelSize)
                 .putInt("bubbleSize2", bubbleSize).putBoolean("situ", situ).putInt("uiScale2", uiScale).putString("rank", rank)
-                .putString("rankSel", String.join(",", rankSel))
+                .putString("rankSel", String.join(",", rankSel)).putInt("period", period)
                 .putInt("bfx", bubbleX).putInt("bfy", bubbleY)
                 .putString("pins", String.join(",", pins))
                 .putString("recent", String.join("\n", recent))

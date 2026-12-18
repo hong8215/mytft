@@ -66,6 +66,137 @@ final class Updater {
         }
     }
 
+    // ---------- 통계 기간 (1·3·7일) ----------
+    // 기본 기간(3일)은 data.json·ranks.json. 다른 기간은 data-<N>d.json(기간에 따라 바뀌는 숫자만)·ranks-<N>d.json 을
+    // 고른 기간 것만 받아 두고, Data 가 기본 data.json 위에 덧씌움. 기본 파일과 날짜+시각이 같을 때만 씀
+
+    static File periodDataFile(Context c, int days) { return new File(c.getFilesDir(), "data-" + days + "d.json"); }
+
+    static File periodRanksFile(Context c, int days) { return new File(c.getFilesDir(), "ranks-" + days + "d.json"); }
+
+    /** 고를 수 있는 기간 (version.json 의 periods). 옛 version.json 이라 없으면 빈 목록 → 기간 고르기를 숨김 */
+    static java.util.List<Integer> periods(Context c) {
+        java.util.List<Integer> r = new java.util.ArrayList<>();
+        for (String s : sp(c).getString("periods", "").split(",")) {
+            try { if (!s.isEmpty()) r.add(Integer.parseInt(s)); } catch (NumberFormatException ignored) {}
+        }
+        return r;
+    }
+
+    /** version.json 의 기간 목록을 저장. 고른 기간이 목록에 없으면 기본(3일)으로 */
+    private static void savePeriods(SharedPreferences sp, JSONObject ver) {
+        JSONArray ps = ver.optJSONArray("periods");
+        StringBuilder b = new StringBuilder();
+        boolean has = false;
+        int want = sp.getInt("period", 3);
+        for (int i = 0; ps != null && i < ps.length(); i++) {
+            int d = ps.optInt(i);
+            if (d <= 0) continue;
+            b.append(b.length() > 0 ? "," : "").append(d);
+            if (d == want) has = true;
+        }
+        SharedPreferences.Editor e = sp.edit().putString("periods", ps != null && ps.length() > 1 ? b.toString() : "");
+        if (!has && want != 3) e.putInt("period", 3);
+        e.apply();
+    }
+
+    /** 파일 앞부분(meta)의 날짜·시각이 맞는지 */
+    private static boolean headMatches(File f, String date, String time) {
+        if (!f.exists()) return false;
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            byte[] head = new byte[160];
+            int n = in.read(head);
+            String h = n > 0 ? new String(head, 0, n, StandardCharsets.UTF_8) : "";
+            return h.contains("\"date\":\"" + date + "\"") && (time == null || time.isEmpty() || h.contains("\"time\":\"" + time + "\""));
+        } catch (Exception e) { return false; }
+    }
+
+    /** 이 기간의 파일이 지금 데이터(날짜+시각)와 짝이 맞게 받아져 있는지. ranks 가 필요 없으면 data 파일만 봄 */
+    static boolean periodFresh(Context c, int days, String date, String time, boolean needRanks) {
+        return headMatches(periodDataFile(c, days), date, time) && (!needRanks || headMatches(periodRanksFile(c, days), date, time));
+    }
+
+    /** 고른 기간 것만 남기고 다른 기간 파일은 지움 (용량이 늘지 않게) */
+    private static void cleanPeriods(Context app, int keep) {
+        File[] fs = app.getFilesDir().listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            String n = f.getName();
+            if ((n.startsWith("data-") || n.startsWith("ranks-")) && n.endsWith("d.json") && !n.endsWith("-" + keep + "d.json")) f.delete();
+        }
+    }
+
+    /** 한 기간의 data·ranks 파일을 받아 저장. 날짜+시각이 기본 데이터와 같을 때만. 실패하면 둘 다 지우고 false */
+    private static boolean fetchPeriodFiles(Context app, int days, String date, String time, boolean withRanks) {
+        File df = periodDataFile(app, days), rf = periodRanksFile(app, days);
+        try {
+            byte[] body = get(BASE + "data-" + days + "d.json");
+            JSONObject m = new JSONObject(new String(body, StandardCharsets.UTF_8)).getJSONObject("meta");
+            if (!date.equals(m.optString("date")) || (!time.isEmpty() && !time.equals(m.optString("time")))) throw new Exception("기간 데이터 날짜 불일치");
+            byte[] rbody = null;
+            if (withRanks) {
+                rbody = get(BASE + "ranks-" + days + "d.json");
+                JSONObject r = new JSONObject(new String(rbody, StandardCharsets.UTF_8));
+                if (!date.equals(r.optString("date")) || (!time.isEmpty() && !time.equals(r.optString("time")))) throw new Exception("기간 랭크 통계 날짜 불일치");
+            }
+            File tmp = new File(app.getFilesDir(), "period.tmp");
+            write(tmp, body);
+            if (df.exists()) df.delete();
+            if (!tmp.renameTo(df)) throw new Exception("저장 실패");
+            if (rbody != null) {
+                write(tmp, rbody);
+                if (rf.exists()) rf.delete();
+                if (!tmp.renameTo(rf)) throw new Exception("저장 실패");
+            } else rf.delete();
+            return true;
+        } catch (Exception e) {
+            log("period " + days + " fail " + e);
+            df.delete(); rf.delete();
+            return false;
+        }
+    }
+
+    interface PeriodDone { void run(boolean ok, String msg); }
+
+    /**
+     * 기간을 고를 때 그 기간 파일을 받음 (패널에서 부름). 서버 데이터가 더 새로우면 기본 데이터부터 새로 받음.
+     * 성공하면 ok=true (Data.reset 은 부르는 쪽에서), 실패하면 ok=false 와 짧은 문구
+     */
+    static void fetchPeriod(Context c, int days, PeriodDone done) {
+        Context app = c.getApplicationContext();
+        SharedPreferences sp = sp(app);
+        Handler main = new Handler(Looper.getMainLooper());
+        if (running) { main.post(() -> done.run(false, "데이터를 받는 중입니다. 잠시 후 다시 골라 주세요")); return; }
+        running = true;
+        new Thread(() -> {
+            boolean ok = false; String msg;
+            try {
+                JSONObject ver = new JSONObject(new String(get(BASE + "version.json"), StandardCharsets.UTF_8));
+                savePeriods(sp, ver);
+                if (!periods(app).contains(days)) throw new Exception("이 기간 없음");
+                String remote = ver.optString("date"), remoteTime = ver.optString("time");
+                boolean dl = useDownloaded(app);
+                String local = dl ? sp.getString("fileDate", "") : bundledDate(app);
+                String localTime = dl ? sp.getString("fileTime", "") : bundledTime(app);
+                if (newer(remote, remoteTime, local, localTime)) {
+                    // 서버에 더 새 데이터가 있음: 기본 데이터부터 받고 고른 기간 것도 같이 받음
+                    downloadBase(app, sp, ver, remote, remoteTime, days);
+                    ok = periodFresh(app, days, remote, remoteTime, ver.optBoolean("ranks"));
+                } else if (remote.equals(local) && (remoteTime.isEmpty() || localTime.isEmpty() || remoteTime.equals(localTime))) {
+                    ok = fetchPeriodFiles(app, days, remote, remoteTime, ver.optBoolean("ranks"));
+                    if (ok) cleanPeriods(app, days);
+                }
+                msg = ok ? "" : days + "일 통계를 받지 못해 3일 통계로 봅니다";
+            } catch (Exception e) {
+                log("fetchPeriod fail " + e);
+                msg = days + "일 통계를 받지 못해 3일 통계로 봅니다 (인터넷 연결 확인)";
+            }
+            running = false;
+            final boolean o = ok; final String m = msg;
+            main.post(() -> done.run(o, m));
+        }, "fw-period").start();
+    }
+
     /** 지금 쓰는 내려받은 데이터에 맞는 랭크별 통계가 있는지 */
     private static boolean ranksFresh(Context app, String date) {
         File f = ranksFile(app);
@@ -150,6 +281,7 @@ final class Updater {
             try {
                 JSONObject ver = new JSONObject(new String(get(BASE + "version.json"), StandardCharsets.UTF_8));
                 JSONObject ap = ver.optJSONObject("app");
+                savePeriods(sp, ver); // 기간 목록도 같이 (기간 고르기 단추를 보일지)
                 long code = ap == null ? 0 : ap.optLong("code");
                 if (code == sp.getLong("appCode", 0)) return;
                 sp.edit().putLong("appCode", code).putString("appUrl", ap == null ? "" : ap.optString("url"))
@@ -191,6 +323,8 @@ final class Updater {
                         .putString("creatorLink", ver.optJSONObject("creator") == null ? "" : ver.optJSONObject("creator").optString("link"))
                         .apply();
                 log("app=" + ap + " notice=" + (nt == null ? null : nt.optString("id")));
+                savePeriods(sp, ver);
+                int period = sp.getInt("period", 3);
                 boolean dl = useDownloaded(app);
                 String local = dl ? sp.getString("fileDate", "") : bundledDate(app);
                 String localTime = dl ? sp.getString("fileTime", "") : bundledTime(app);
@@ -203,42 +337,17 @@ final class Updater {
                         changed = true;
                         msg += " · 랭크별 통계 받음";
                     }
-                } else {
-                    // 1) 데이터: 임시 파일로 받고 내용이 정상일 때만 교체
-                    byte[] body = get(BASE + "data.json");
-                    JSONObject test = new JSONObject(new String(body, StandardCharsets.UTF_8));
-                    if (!remote.equals(test.getJSONObject("meta").optString("date"))) throw new Exception("데이터 날짜 불일치");
-                    String gotTime = test.getJSONObject("meta").optString("time", remoteTime);
-                    test = null;
-                    // 2) 아이콘: 앱에 없고 아직 안 받은 것만 받음. 더 이상 안 쓰는 아이콘은 지움
-                    JSONArray icons = ver.optJSONArray("icons");
-                    Set<String> need = new HashSet<>();
-                    AssetManager am = app.getAssets();
-                    int got = 0;
-                    for (int i = 0; icons != null && i < icons.length(); i++) {
-                        String p = icons.getString(i); // 예: u/da_ashe19
-                        need.add(p);
-                        File f = new File(iconDir(app), p + ".webp");
-                        if (f.exists() || inAssets(am, p)) continue;
-                        f.getParentFile().mkdirs();
-                        write(f, get(BASE + "icons/" + p + ".webp"));
-                        got++;
+                    // 고른 기간(1·7일 등) 파일이 이 데이터와 짝이 안 맞으면 그것만 받음. 못 받으면 3일로
+                    if (period != 3 && remote.equals(local) && (remoteTime.isEmpty() || localTime.isEmpty() || remoteTime.equals(localTime))
+                            && !periodFresh(app, period, remote, remoteTime, ver.optBoolean("ranks"))) {
+                        if (fetchPeriodFiles(app, period, remote, remoteTime, ver.optBoolean("ranks"))) { cleanPeriods(app, period); msg += " · " + period + "일 통계 받음"; }
+                        else { sp.edit().putInt("period", 3).apply(); msg += " · " + period + "일 통계를 받지 못해 3일로 바꿈"; }
+                        Data.reset();
+                        changed = true;
                     }
-                    clean(iconDir(app), iconDir(app), need);
-                    File tmp = new File(app.getFilesDir(), "data.tmp");
-                    write(tmp, body);
-                    File dst = dataFile(app);
-                    if (dst.exists()) dst.delete();
-                    if (!tmp.renameTo(dst)) throw new Exception("저장 실패");
-                    // 3) 랭크별 통계 (없거나 실패해도 데이터는 그대로 씀)
-                    boolean rk = false;
-                    if (ver.optBoolean("ranks")) rk = fetchRanks(app, remote);
-                    else ranksFile(app).delete(); // 이번 데이터에 랭크별 통계가 없음: 예전 날짜 파일은 지움
-                    log("ranks=" + rk);
-                    sp.edit().putString("fileDate", remote).putString("fileTime", gotTime).apply();
-                    Data.reset();
+                } else {
+                    msg = downloadBase(app, sp, ver, remote, remoteTime, period);
                     changed = true;
-                    msg = "데이터를 최신으로 바꿨습니다 (" + ver.optString("patch") + " 패치 · " + remote + (gotTime.isEmpty() ? "" : " " + gotTime) + (got > 0 ? " · 새 아이콘 " + got + "개" : "") + ")";
                 }
                 sp.edit().putLong("lastCheckMs", System.currentTimeMillis()).apply();
             } catch (Exception e) {
@@ -251,6 +360,55 @@ final class Updater {
             final String m = msg; final boolean ch = changed;
             if (done != null) main.post(() -> done.run(m, ch));
         }, "fw-update").start();
+    }
+
+    /**
+     * 새 기본 데이터(data.json)·아이콘·랭크별 통계를 받아 교체하고, 고른 기간(period)이 기본이 아니면 그 기간 파일도 받음.
+     * 기간 파일을 못 받으면 기간을 3일로 돌림. 돌려주는 값은 사용자에게 보일 문구
+     */
+    private static String downloadBase(Context app, SharedPreferences sp, JSONObject ver, String remote, String remoteTime, int period) throws Exception {
+        String msg;
+        // 1) 데이터: 임시 파일로 받고 내용이 정상일 때만 교체
+        byte[] body = get(BASE + "data.json");
+        JSONObject test = new JSONObject(new String(body, StandardCharsets.UTF_8));
+        if (!remote.equals(test.getJSONObject("meta").optString("date"))) throw new Exception("데이터 날짜 불일치");
+        String gotTime = test.getJSONObject("meta").optString("time", remoteTime);
+        test = null;
+        // 2) 아이콘: 앱에 없고 아직 안 받은 것만 받음. 더 이상 안 쓰는 아이콘은 지움
+        JSONArray icons = ver.optJSONArray("icons");
+        Set<String> need = new HashSet<>();
+        AssetManager am = app.getAssets();
+        int got = 0;
+        for (int i = 0; icons != null && i < icons.length(); i++) {
+            String p = icons.getString(i); // 예: u/da_ashe19
+            need.add(p);
+            File f = new File(iconDir(app), p + ".webp");
+            if (f.exists() || inAssets(am, p)) continue;
+            f.getParentFile().mkdirs();
+            write(f, get(BASE + "icons/" + p + ".webp"));
+            got++;
+        }
+        clean(iconDir(app), iconDir(app), need);
+        File tmp = new File(app.getFilesDir(), "data.tmp");
+        write(tmp, body);
+        File dst = dataFile(app);
+        if (dst.exists()) dst.delete();
+        if (!tmp.renameTo(dst)) throw new Exception("저장 실패");
+        // 3) 랭크별 통계 (없거나 실패해도 데이터는 그대로 씀)
+        boolean rk = false;
+        if (ver.optBoolean("ranks")) rk = fetchRanks(app, remote);
+        else ranksFile(app).delete(); // 이번 데이터에 랭크별 통계가 없음: 예전 날짜 파일은 지움
+        log("ranks=" + rk);
+        // 4) 고른 기간 파일 (기본 3일이 아니면). 예전 날짜의 기간 파일은 지움
+        String pmsg = "";
+        if (period != 3) {
+            if (fetchPeriodFiles(app, period, remote, gotTime, rk)) cleanPeriods(app, period);
+            else { cleanPeriods(app, -1); sp.edit().putInt("period", 3).apply(); pmsg = " · " + period + "일 통계를 받지 못해 3일로 바꿈"; }
+        } else cleanPeriods(app, -1);
+        sp.edit().putString("fileDate", remote).putString("fileTime", gotTime).apply();
+        Data.reset();
+        msg = "데이터를 최신으로 바꿨습니다 (" + ver.optString("patch") + " 패치 · " + remote + (gotTime.isEmpty() ? "" : " " + gotTime) + (got > 0 ? " · 새 아이콘 " + got + "개" : "") + ")" + pmsg;
+        return msg;
     }
 
     private static Set<String> assetIndex;

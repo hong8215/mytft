@@ -68,6 +68,8 @@ final class Data {
     }
 
     String date = "", set = "", patch = "", rank = ""; int days; long games;
+    /** 기본 파일(data.json)의 기간. days 와 다르면 기간별 파일을 덧씌운 것 */
+    int baseDays;
     String time = "";
     /** 갱신일 + 시간: 2026-12-18 (00:00) */
     String dateTime() { return time == null || time.isEmpty() ? date : date + " (" + time + ")"; }
@@ -296,6 +298,15 @@ final class Data {
         bo = null;
         Data d = new Data();
 
+        // 고른 기간(1·7일 등)이 기본과 다르면 그 기간 파일을 덧씌움. 없거나 날짜+시각이 안 맞으면 기본 기간으로 되돌림
+        JSONObject meta0 = root.getJSONObject("meta");
+        d.baseDays = meta0.optInt("days", 3);
+        int want = Updater.sp(c).getInt("period", 3);
+        if (want != d.baseDays && !overlayPeriod(c, root, want)) {
+            Updater.sp(c).edit().putInt("period", d.baseDays).apply();
+            Prefs.period = d.baseDays;
+        }
+
         JSONObject meta = root.getJSONObject("meta");
         d.date = meta.optString("date"); d.time = meta.optString("time"); d.set = meta.optString("set"); d.patch = meta.optString("patch");
         d.rank = meta.optString("rank"); d.days = meta.optInt("days"); d.games = meta.optLong("games");
@@ -523,11 +534,52 @@ final class Data {
         return d;
     }
 
+    /**
+     * 기간별 파일(data-<N>d.json)을 기본 data.json(root) 위에 덧씌움: meta(판 수·기간)·사전에 없는 이름·조합 요약 숫자·아이템 티어·콜라보.
+     * 조합 상세·유닛 정보·증강 티어·보상표·정보 탭은 기본 것을 그대로 씀. 날짜+시각이 기본과 같을 때만, 성공하면 true
+     */
+    private static boolean overlayPeriod(Context c, JSONObject root, int days) {
+        java.io.File f = Updater.periodDataFile(c, days);
+        if (!f.exists()) return false;
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(1 << 18);
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            JSONObject ov = new JSONObject(new String(bo.toByteArray(), StandardCharsets.UTF_8));
+            JSONObject bm = root.getJSONObject("meta"), om = ov.getJSONObject("meta");
+            if (!bm.optString("date").equals(om.optString("date")) || !bm.optString("time").equals(om.optString("time"))) return false;
+            root.put("meta", om);
+            for (String k : new String[]{"units", "traits", "items", "augs"}) {
+                JSONObject b = root.optJSONObject(k), o = ov.optJSONObject(k);
+                if (b == null || o == null) continue;
+                for (Iterator<String> it = o.keys(); it.hasNext(); ) { String key = it.next(); if (!b.has(key)) b.put(key, o.get(key)); }
+            }
+            Map<String, JSONObject> oc = new HashMap<>();
+            JSONArray ocs = ov.optJSONArray("comps");
+            for (int i = 0; ocs != null && i < ocs.length(); i++) { JSONObject x = ocs.getJSONObject(i); oc.put(x.optString("id"), x); }
+            JSONArray cs = root.getJSONArray("comps");
+            for (int i = 0; i < cs.length(); i++) {
+                JSONObject b = cs.getJSONObject(i), x = oc.get(b.optString("id"));
+                if (x == null) continue;
+                for (String k : new String[]{"tier", "avg", "pick", "win", "top4", "n", "rk"}) if (x.has(k)) b.put(k, x.get(k));
+            }
+            if (ov.has("itemTier")) root.put("itemTier", ov.get("itemTier"));
+            if (ov.has("collab")) root.put("collab", ov.get("collab"));
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
     /** 랭크별 통계 파일(ranks.json)을 읽음. 내려받은 데이터를 쓰면 내려받은 것, 아니면 앱에 든 것. 날짜가 다르면 쓰지 않음 */
     private void loadRanks(Context c) {
         try {
             InputStream in;
-            if (Updater.useDownloaded(c)) {
+            if (days != baseDays) {
+                // 기간별 파일을 덧씌운 경우: 그 기간의 랭크별 통계 (날짜+시각이 같을 때만, 아래에서 확인)
+                java.io.File f = Updater.periodRanksFile(c, days);
+                if (!f.exists()) return;
+                in = new java.io.FileInputStream(f);
+            } else if (Updater.useDownloaded(c)) {
                 java.io.File f = Updater.ranksFile(c);
                 if (!f.exists()) return;
                 in = new java.io.FileInputStream(f);
@@ -541,6 +593,7 @@ final class Data {
             in.close();
             JSONObject root = new JSONObject(new String(bo.toByteArray(), StandardCharsets.UTF_8));
             if (!date.equals(root.optString("date"))) return;
+            if (root.has("time") && !time.equals(root.optString("time"))) return;
             JSONObject rs = root.optJSONObject("ranks");
             if (rs == null) return;
             LinkedHashMap<String, RankPart> out = new LinkedHashMap<>();

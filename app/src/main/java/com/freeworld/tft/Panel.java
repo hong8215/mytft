@@ -487,20 +487,41 @@ final class Panel {
         LinearLayout h = header();
         LinearLayout tt = Ui.col(ctx);
         tt.addView(Ui.line(ctx, "MyTFT", 16, Ui.TX, true));
-        String sub = (data.patch.isEmpty() ? "" : data.patch + " 패치 · ") + data.dateTime() + " 갱신";
+        boolean roomy = widthDp >= 560 || (shortH() && widthDp >= 470); // 전환 버튼이 4~6개라 넉넉할 때만 머리줄에
+        // 판 수: 고른 랭크·기간의 전체 판 수 (탭마다 같은 값, 「48만 판」처럼 짧게).
+        // 좁은 화면에서는 한 줄 안에 판 수까지 보이게 날짜를 「12-18 15:44」로 줄임
+        String when = roomy || data.date.length() < 10 ? data.dateTime() : data.date.substring(5) + (data.time == null || data.time.isEmpty() ? "" : " " + data.time);
+        String sub = (data.patch.isEmpty() ? "" : data.patch + " 패치 · ") + when + " 갱신 · " + gameCount(data.selCount()) + " 판";
         TextView st = Ui.line(ctx, sub, 11.5f, Ui.TX2, false);
         st.setPadding(0, Ui.dp(3), 0, 0);
         tt.addView(st);
-        boolean roomy = widthDp >= 560 || (shortH() && widthDp >= 470); // 전환 버튼이 4~6개라 넉넉할 때만 머리줄에
         if (roomy && shortH()) st.setVisibility(View.GONE); // 낮은 화면: 패치·갱신일은 설정에서
         h.addView(tt, roomy ? Ui.lp(-2, -2) : Ui.lpw(0, -2, 1));
         // 넓으면 전환 버튼을 머리줄에 넣어 세로 공간을 아낌
         if (roomy) h.addView(modeSwitch(), Ui.margins(Ui.lpw(0, -2, 1), 12, 0, 8, 0));
-        // 랭크 고르기 (랭크별 통계가 있는 데이터일 때만): 모든 탭에 같이 적용
-        if (data.multiRank()) {
-            TextView rb = Ui.button(ctx, "랭크: " + data.selLabel() + (rankOpen ? " ▴" : " ▾"));
+        // 랭크·기간 고르기 (랭크별 통계 / 기간별 통계가 있는 데이터일 때만): 모든 탭에 같이 적용. 둘 다 같은 고르기 판을 엶
+        boolean periodsOn = periodsOn();
+        String arrow = rankOpen ? " ▴" : " ▾";
+        if (periodLoading > 0) {
+            TextView lb = Ui.button(ctx, periodLoading + "일 통계 불러오는 중…");
+            lb.setEnabled(false);
+            h.addView(lb, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+        } else if (data.multiRank() && periodsOn && (widthDp < 460 || roomy)) {
+            // 좁은 화면·탭 전환이 머리줄에 들어가는 넓은 화면: 단추 하나로 합침 「에메랄드+ · 3일 ▾」 (같은 고르기 판)
+            TextView rb = Ui.button(ctx, data.selLabel() + " · " + data.days + "일" + arrow);
             rb.setOnClickListener(x -> toggleRankPicker());
             h.addView(rb, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+        } else {
+            if (data.multiRank()) {
+                TextView rb = Ui.button(ctx, "랭크: " + data.selLabel() + arrow);
+                rb.setOnClickListener(x -> toggleRankPicker());
+                h.addView(rb, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+            }
+            if (periodsOn) {
+                TextView pb = Ui.button(ctx, "기간: " + data.days + "일" + arrow);
+                pb.setOnClickListener(x -> toggleRankPicker());
+                h.addView(pb, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+            }
         }
         h.addView(circleBtn("⚙", x -> { Prefs.screen = "settings"; render(); }), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 6, 0));
         h.addView(circleBtn("✕", x -> svc.closePanel()));
@@ -512,7 +533,7 @@ final class Panel {
             mw.addView(modeSwitch());
             v.addView(mw);
         }
-        if (rankOpen && data.multiRank()) v.addView(rankPicker(), Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 8));
+        if (rankOpen && (data.multiRank() || periodsOn)) v.addView(rankPicker(), Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 8));
 
         // 새 버전 알림 / 공지 (하루 한 번 받아 오는 작은 파일에 들어 있음)
         android.content.SharedPreferences usp = Updater.sp(ctx);
@@ -674,8 +695,10 @@ final class Panel {
             v.addView(help, Ui.margins(Ui.lp(-1, -2), 10, 6, 10, 0));
         }
 
+        // 조건 검색 결과 안내 (조건 칩이 있을 때만 보임 — 평소 「N개 조합 · 판 수」 줄은 없앰, 판 수는 머리줄에)
         countLine = Ui.line(ctx, "", 11.5f, Ui.TX3, false);
         countLine.setPadding(Ui.dp(12), Ui.dp(6), Ui.dp(12), Ui.dp(4));
+        countLine.setVisibility(View.GONE);
         if (!shortH()) v.addView(countLine); // 낮은 화면에서는 목록 머리에 넣어 함께 스크롤
 
         list = new ListView(ctx);
@@ -686,7 +709,13 @@ final class Panel {
         list.setPadding(Ui.dp(8), 0, Ui.dp(8), Ui.dp(8));
         list.setClipToPadding(false);
         adapter = new CompAdapter();
-        if (shortH()) { countLine.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4)); list.addHeaderView(countLine, null, false); }
+        if (shortH()) {
+            // 목록 머리는 숨겨도 자리를 차지하므로 틀(FrameLayout)에 넣어 안의 글만 숨김 → 빈 여백 없음
+            countLine.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
+            FrameLayout hw = new FrameLayout(ctx);
+            hw.addView(countLine);
+            list.addHeaderView(hw, null, false);
+        }
         list.setAdapter(adapter);
         list.setOnItemClickListener((p, x, pos, id) -> { int i = pos - list.getHeaderViewsCount(); if (i >= 0 && i < shown.size()) openComp(shown.get(i).id); });
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
@@ -853,9 +882,8 @@ final class Panel {
             if (pa != pb) return pa ? -1 : 1;
             return Float.compare(sortKey(a), sortKey(b));
         });
-        countLine.setText(Prefs.chips.isEmpty()
-                ? shown.size() + "개 조합 · " + data.selLabel() + " " + String.format(Locale.ROOT, "%,d", data.selCount()) + "판 · 최근 " + data.days + "일"
-                : "조건 " + Prefs.chips.size() + "개를 모두 포함하는 조합 " + shown.size() + "개");
+        countLine.setVisibility(Prefs.chips.isEmpty() ? View.GONE : View.VISIBLE);
+        if (!Prefs.chips.isEmpty()) countLine.setText("조건 " + Prefs.chips.size() + "개를 모두 포함하는 조합 " + shown.size() + "개");
         adapter.notifyDataSetChanged();
     }
 
@@ -906,6 +934,8 @@ final class Panel {
                 h.stat.setPadding(0, Ui.dp(2), 0, 0);
                 st.addView(h.avg); st.addView(h.stat);
                 r.addView(st, Ui.margins(Ui.lp(Ui.dp(66), -2), 6, 0, 0, 0));
+                h.pin = pinSlot();
+                r.addView(h.pin, Ui.margins(Ui.lp(Ui.dp(40), -1), 2, 0, -6, 0)); // 숫자 칸 오른쪽, 카드 안쪽 여백까지 써서 누르는 폭 40dp
                 FrameLayout wrap = new FrameLayout(ctx);
                 wrap.setPadding(0, 0, 0, Ui.dp(5));
                 wrap.addView(r);
@@ -939,6 +969,8 @@ final class Panel {
                 h.stat.setPadding(0, Ui.dp(3), 0, 0);
                 st.addView(h.avg); st.addView(h.stat);
                 top.addView(st);
+                h.pin = pinSlot();
+                top.addView(h.pin, Ui.margins(Ui.lp(Ui.dp(40), -1), 4, 0, -6, 0)); // 숫자 칸 오른쪽, 이름·숫자 줄 높이 안에서 누르는 폭 40dp
                 cardV.addView(top);
                 h.units = new Widgets.IconRow(ctx, 36, false);
                 h.units.oneLine = true;
@@ -955,8 +987,8 @@ final class Panel {
             h.badge.setText(c.tier);
             h.badge.setBackground(Ui.round(Ui.tierColor(c.tier), 7));
             h.name.setText(c.name);
-            h.tags.removeAllViews();
-            if (pinned) h.tags.addView(Ui.tag(ctx, "📌 고정", Ui.AC), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
+            h.tags.removeAllViews(); // 고정 여부는 오른쪽 📌 단추가 보여 주므로 「📌 고정」 태그는 뺌
+            bindPin(h.pin, c.id, pinned);
             h.tags.addView(Ui.tag(ctx, Ui.levelling(c.lvl), Ui.AC), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
             h.tags.addView(Ui.tag(ctx, Ui.diff(c.diff), Ui.diffColor(c.diff)), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
             while (h.nameRow.getChildCount() > 1) h.nameRow.removeViewAt(0); // 이름은 늘 마지막
@@ -1022,7 +1054,79 @@ final class Panel {
         return r;
     }
 
-    private static final class Holder { TextView badge, name, avg, stat; LinearLayout tags, nameRow; Widgets.IconRow units; }
+    private static final class Holder { TextView badge, name, avg, stat; LinearLayout tags, nameRow; Widgets.IconRow units; FrameLayout pin; }
+
+    /** 목록 줄 오른쪽의 고정 단추 자리: 줄 높이만큼 세로로 늘어나 누르기 쉬움 (줄 높이는 늘리지 않음) */
+    private FrameLayout pinSlot() {
+        FrameLayout f = new FrameLayout(ctx);
+        f.setFocusable(false); // 목록 줄 누르기(상세 열기)가 막히지 않게
+        f.setContentDescription("고정");
+        return f;
+    }
+
+    /** 고정 단추: 상세 화면 📌 단추와 같은 값(Prefs.pins)·같은 동작. 고정이면 꽉 찬 단추, 아니면 흐린 테두리 단추. 눌러도 상세는 안 열림 */
+    private void bindPin(FrameLayout slot, String id, boolean pinned) {
+        slot.removeAllViews();
+        TextView b = pinned ? Ui.primary(ctx, "📌") : Ui.button(ctx, "📌");
+        b.setPadding(Ui.dp(6), b.getPaddingTop(), Ui.dp(6), b.getPaddingBottom());
+        if (!pinned) b.setAlpha(0.45f);
+        b.setClickable(false); b.setFocusable(false); // 누름은 자리(slot) 전체가 받음
+        slot.addView(b, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        slot.setOnClickListener(x -> {
+            Prefs.togglePin(id);
+            refreshList(); // 고정 조합이 위로, 「고정됨」 필터도 바로 반영
+        });
+        slot.setFocusable(false);
+    }
+
+    // ================= 기간 고르기 (1·3·7일) =================
+
+    private int periodLoading = 0;  // 받는 중인 기간 (0 = 아님)
+    private int periodDraft = 3;    // 고르기 판에서 고른 기간 (적용 전)
+
+    /** 기간을 고를 수 있는지: version.json 에 기간 목록이 있을 때만 (옛 데이터면 숨김) */
+    private boolean periodsOn() { return Updater.periods(ctx).size() > 1; }
+
+    /** 판 수를 머리줄용으로 짧게: 48만, 1.2만, 9,876 */
+    private static String gameCount(long n) {
+        if (n >= 100_000) return Math.round(n / 10_000.0) + "만";
+        return shortCount(n);
+    }
+
+    /** 기간 바꾸기: 받아 둔 파일이 맞으면 바로 다시 읽고, 없으면 받은 뒤 다시 읽음. 실패하면 3일로 돌아가고 짧게 알림 */
+    private void changePeriod(int p) {
+        if (p == data.days) { render(); return; }
+        Context app = ctx.getApplicationContext();
+        if (p == data.baseDays || Updater.periodFresh(app, p, data.date, data.time, data.multiRank())) { applyPeriod(p); return; }
+        periodLoading = p;
+        render();
+        Updater.fetchPeriod(app, p, (ok, msg) -> {
+            periodLoading = 0;
+            if (ok) { applyPeriod(p); return; }
+            toast(msg);
+            if (data.days != data.baseDays) applyPeriod(data.baseDays); else { Prefs.period = data.baseDays; Prefs.save(); render(); }
+        });
+    }
+
+    /** 고른 기간으로 데이터를 다시 읽음 (읽는 동안 머리줄 단추에 「불러오는 중」) */
+    private void applyPeriod(int p) {
+        Prefs.period = p;
+        Prefs.save();
+        Prefs.listPos = 0; Prefs.listTop = 0;
+        Data.reset();
+        if (root == null) return; // 패널이 닫혔으면 다음에 열 때 읽음
+        periodLoading = p;
+        render();
+        new Thread(() -> {
+            Data d = Data.get(ctx.getApplicationContext());
+            main.post(() -> {
+                periodLoading = 0;
+                if (root == null) return;
+                if (d.days != p) toast(p + "일 통계를 읽지 못해 " + d.days + "일 통계로 봅니다");
+                data = d; dict = null; render();
+            });
+        }).start();
+    }
 
     // ================= 랭크 고르기 (여러 개 골라 합친 통계) =================
 
@@ -1031,7 +1135,7 @@ final class Panel {
 
     private void toggleRankPicker() {
         rankOpen = !rankOpen;
-        if (rankOpen) { rankDraft.clear(); rankDraft.addAll(data.selTiers); }
+        if (rankOpen) { rankDraft.clear(); rankDraft.addAll(data.selTiers); periodDraft = data.days; }
         render();
     }
 
@@ -1040,53 +1144,75 @@ final class Panel {
         LinearLayout box = Ui.col(ctx);
         box.setBackground(Ui.roundStroke(Ui.POP, Ui.LN, 10));
         box.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
-        long sum = 0;
-        for (String t : rankDraft) { Data.RankPart p = data.rankParts.get(t); if (p != null) sum += p.g; }
-        TextView hd = Ui.line(ctx, "통계에 넣을 랭크 · 고른 판 수 " + String.format(Locale.ROOT, "%,d", sum), 11.5f, Ui.TX2, true);
-        hd.setPadding(Ui.dp(2), 0, 0, Ui.dp(4));
-        box.addView(hd);
+        // 기간 (기간별 통계가 있을 때만): 칩 하나만 고름, 적용을 눌러야 바뀜
+        java.util.List<Integer> pds = Updater.periods(ctx);
+        if (pds.size() > 1) {
+            LinearLayout pr = Ui.row(ctx);
+            pr.setGravity(Gravity.CENTER_VERTICAL);
+            pr.setPadding(0, 0, 0, Ui.dp(6));
+            pr.addView(Ui.line(ctx, "통계 기간", 11.5f, Ui.TX2, true), Ui.margins(Ui.lp(-2, -2), 2, 0, 8, 0));
+            for (int pd : pds) {
+                TextView c = Ui.chip(ctx, "최근 " + pd + "일", pd == periodDraft);
+                c.setOnClickListener(x -> { periodDraft = pd; render(); });
+                pr.addView(c, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+            }
+            box.addView(pr);
+        }
         int cols = Math.max(2, Math.min(5, widthDp / 125));
         LinearLayout rowL = null;
         int i = 0;
-        for (String t : Data.TIERS) {
-            Data.RankPart p = data.rankParts.get(t);
-            if (p == null) continue; // 받지 못한 랭크는 고를 수 없음
-            if (i % cols == 0) { rowL = Ui.row(ctx); box.addView(rowL); }
-            boolean on = rankDraft.contains(t);
-            LinearLayout cell = Ui.row(ctx);
-            cell.setGravity(Gravity.CENTER_VERTICAL);
-            cell.setPadding(Ui.dp(4), Ui.dp(5), Ui.dp(4), Ui.dp(5));
-            if (on) cell.setBackground(Ui.round(Ui.AC_SOFT, 6));
-            cell.addView(Ui.line(ctx, (on ? "☑ " : "☐ ") + Data.tierName(t), 12, on ? Ui.AC : Ui.TX, on));
-            TextView n = Ui.line(ctx, " " + shortCount(p.g), 10.5f, Ui.TX3, false);
-            cell.addView(n);
-            cell.setOnClickListener(x -> { if (!rankDraft.remove(t)) rankDraft.add(t); render(); });
-            rowL.addView(cell, Ui.lpw(0, -2, 1));
-            i++;
+        if (data.multiRank()) {
+            long sum = 0;
+            for (String t : rankDraft) { Data.RankPart p = data.rankParts.get(t); if (p != null) sum += p.g; }
+            // 판 수는 지금 기간 기준 (기간을 바꾸면 적용 뒤 머리줄에 새 판 수)
+            TextView hd = Ui.line(ctx, "통계에 넣을 랭크 · 고른 판 수 " + String.format(Locale.ROOT, "%,d", sum) + (periodDraft != data.days ? " (최근 " + data.days + "일 기준)" : ""), 11.5f, Ui.TX2, true);
+            hd.setPadding(Ui.dp(2), 0, 0, Ui.dp(4));
+            box.addView(hd);
+            for (String t : Data.TIERS) {
+                Data.RankPart p = data.rankParts.get(t);
+                if (p == null) continue; // 받지 못한 랭크는 고를 수 없음
+                if (i % cols == 0) { rowL = Ui.row(ctx); box.addView(rowL); }
+                boolean on = rankDraft.contains(t);
+                LinearLayout cell = Ui.row(ctx);
+                cell.setGravity(Gravity.CENTER_VERTICAL);
+                cell.setPadding(Ui.dp(4), Ui.dp(5), Ui.dp(4), Ui.dp(5));
+                if (on) cell.setBackground(Ui.round(Ui.AC_SOFT, 6));
+                cell.addView(Ui.line(ctx, (on ? "☑ " : "☐ ") + Data.tierName(t), 12, on ? Ui.AC : Ui.TX, on));
+                TextView n = Ui.line(ctx, " " + shortCount(p.g), 10.5f, Ui.TX3, false);
+                cell.addView(n);
+                cell.setOnClickListener(x -> { if (!rankDraft.remove(t)) rankDraft.add(t); render(); });
+                rowL.addView(cell, Ui.lpw(0, -2, 1));
+                i++;
+            }
+            if (rowL != null) for (int k = i % cols; k > 0 && k < cols; k++) rowL.addView(new View(ctx), Ui.lpw(0, 1, 1));
         }
-        if (rowL != null) for (int k = i % cols; k > 0 && k < cols; k++) rowL.addView(new View(ctx), Ui.lpw(0, 1, 1));
         LinearLayout bt = Ui.row(ctx);
         bt.setGravity(Gravity.CENTER_VERTICAL);
         bt.setPadding(0, Ui.dp(6), 0, 0);
-        TextView all = Ui.chip(ctx, "전체", false);
-        all.setOnClickListener(x -> { rankDraft.clear(); rankDraft.addAll(data.rankParts.keySet()); render(); });
-        bt.addView(all, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
-        TextView def = Ui.chip(ctx, "기본 (에메랄드+)", false);
-        def.setOnClickListener(x -> { rankDraft.clear(); rankDraft.addAll(java.util.Arrays.asList(Data.DEFAULT_TIERS)); render(); });
-        bt.addView(def, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        if (data.multiRank()) {
+            TextView all = Ui.chip(ctx, "전체", false);
+            all.setOnClickListener(x -> { rankDraft.clear(); rankDraft.addAll(data.rankParts.keySet()); render(); });
+            bt.addView(all, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+            TextView def = Ui.chip(ctx, "기본 (에메랄드+)", false);
+            def.setOnClickListener(x -> { rankDraft.clear(); rankDraft.addAll(java.util.Arrays.asList(Data.DEFAULT_TIERS)); render(); });
+            bt.addView(def, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        }
         bt.addView(new View(ctx), Ui.lpw(0, 1, 1));
         TextView cancel = Ui.button(ctx, "취소");
         cancel.setOnClickListener(x -> { rankOpen = false; render(); });
         bt.addView(cancel, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
         TextView ok = Ui.primary(ctx, "적용");
         ok.setOnClickListener(x -> {
-            if (rankDraft.isEmpty()) { toast("랭크를 하나 이상 고르세요"); return; }
-            Prefs.rankSel.clear();
-            for (String t : Data.TIERS) if (rankDraft.contains(t)) Prefs.rankSel.add(t);
+            if (data.multiRank()) {
+                if (rankDraft.isEmpty()) { toast("랭크를 하나 이상 고르세요"); return; }
+                Prefs.rankSel.clear();
+                for (String t : Data.TIERS) if (rankDraft.contains(t)) Prefs.rankSel.add(t);
+            }
             Prefs.save();
             rankOpen = false;
             Prefs.listPos = 0; Prefs.listTop = 0;
-            render();
+            // 기간이 바뀌었으면 그 기간 통계를 (필요하면 받아서) 다시 읽음. 고른 랭크는 새 기간에도 그대로 적용됨
+            if (periodDraft != data.days) changePeriod(periodDraft); else render();
         });
         bt.addView(ok);
         box.addView(bt);

@@ -2182,7 +2182,7 @@ final class Panel {
         }
         dc.addView(infoRow("조합 수", "메타 " + data.comps.size() + "개" + (CollabFeature.available(data) ? " · " + CollabFeature.LABEL + " " + data.collabs.size() + "개" : "")
                 + (RewardsFeature.available(data) ? " · " + RewardsFeature.LABEL + " " + data.rewardTables.length() + "개" : "")));
-        int bt = ctx.getResources().getIdentifier("build_time", "string", ctx.getPackageName());
+        int bt = ctx.getResources().getIdentifier("build_time", "string", Panel.class.getPackage().getName());
         dc.addView(infoRow("앱 버전", bt != 0 ? ctx.getString(bt) : String.valueOf(Updater.myVersionCode(ctx))));
         dc.addView(bullets("매일 자정에 통계 데이터가 새로 만들어집니다",
                 "앱을 켤 때 새 데이터가 있으면 받아 옵니다 (1시간에 한 번 확인)",

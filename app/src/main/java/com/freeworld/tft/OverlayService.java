@@ -352,7 +352,7 @@ public class OverlayService extends Service {
                 android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeFile(cf.getAbsolutePath());
                 if (bm != null) return bm;
             }
-            int id = getResources().getIdentifier("bubble", "drawable", getPackageName());
+            int id = getResources().getIdentifier("bubble", "drawable", OverlayService.class.getPackage().getName()); // 그림은 원래 이름(com.freeworld.tft) 아래에 있음 — 설치 이름(getPackageName)으로 찾으면 못 찾음
             o.inJustDecodeBounds = true;
             android.graphics.BitmapFactory.decodeResource(getResources(), id, o);
             int ss = 1;
@@ -371,6 +371,10 @@ public class OverlayService extends Service {
             // 기본 그림은 MyTFT 아이콘(금색 테두리 원) — 흰 바탕·파란 테두리 없이 원에 꽉 채움. 고른 사진만 예전처럼
             boolean custom = customBubble(getContext()).exists();
             if (custom) { p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFFFFF); c.drawCircle(r, r, r - Ui.rawDp(1), p); }
+            if (src == null && !custom) { // 그림을 못 찾아도 버튼이 투명해지지 않게 금색 원을 그림
+                p.setStyle(Paint.Style.FILL); p.setColor(0xFF0B1330); c.drawCircle(r, r, r, p);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r * 0.16f); p.setColor(0xFFE0A93A); c.drawCircle(r, r, r * 0.9f, p);
+            }
             if (src != null) {
                 c.save();
                 android.graphics.Path clip = new android.graphics.Path();

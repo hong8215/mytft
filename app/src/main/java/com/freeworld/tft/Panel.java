@@ -55,13 +55,15 @@ final class Panel {
     int widthDp = 420;
     private int heightDp = 700;
     /** 세로가 낮은 패널 (가로로 든 휴대폰, 폴더블 바깥 화면): 위쪽 조작부를 줄여 내용이 보이게 */
-    private boolean shortH() { return heightDp < 540; }
+    boolean shortH() { return heightDp < 540; }
 
     /** 시즌 전용 기능 화면 (세트 19: 콜라보). 데이터의 season.features 에 있을 때만 탭이 보임 */
     private final CollabFeature collab = new CollabFeature(this);
     /** 시즌 전용 기능: 보상표 (세트 19). 데이터의 season.features 에 "rewards" 가 있을 때만 탭이 보임 */
     private final RewardsFeature rewards = new RewardsFeature(this);
     private final InfoFeature info = new InfoFeature(this);
+    /** 빌더: 챔피언·별·아이템을 담아 특성 단계와 비슷한 통계 조합을 봄 (늘 보임) */
+    private final BuilderFeature builder = new BuilderFeature(this);
 
     Panel(OverlayService s) { svc = s; ctx = s; wm = s.wm; }
 
@@ -448,10 +450,11 @@ final class Panel {
         dict.add(e);
     }
 
-    /** 목록 탭: 조합 / (시즌 기능) / 유닛 / 아이템 / 증강 / (시즌 기능) */
+    /** 목록 탭: 조합 / 빌더 / (시즌 기능) / 유닛 / 아이템 / 증강 / (시즌 기능) */
     private List<String[]> modeTabs() {
         List<String[]> ms = new ArrayList<>();
         ms.add(new String[]{"meta", "조합"});
+        ms.add(new String[]{BuilderFeature.ID, BuilderFeature.LABEL});
         if (CollabFeature.available(data)) ms.add(new String[]{CollabFeature.ID, CollabFeature.LABEL}); // 시즌 기능: 데이터에 있을 때만
         ms.add(new String[]{"units", "유닛"});
         ms.add(new String[]{"items", "아이템"});
@@ -463,20 +466,33 @@ final class Panel {
 
     /** 목록 탭 전환 */
     private View modeSwitch() {
+        List<String[]> ms = modeTabs();
         LinearLayout seg = Ui.row(ctx);
         seg.setBackground(Ui.round(Ui.BG2, 10));
         seg.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
-        for (String[] m : modeTabs()) {
+        // 칸마다 가장 긴 탭 이름이 들어가는 최소 폭을 줌: 자리가 넉넉하면 예전처럼 같은 폭으로 꽉 채우고,
+        // 모자라면 (탭이 8개 이상이거나 글자를 크게 한 좁은 화면) 글자가 잘리지 않고 같은 모양 그대로 가로로 넘김
+        int minW = 0;
+        for (String[] m : ms) minW = Math.max(minW, (int) Ui.line(ctx, m[1], 12.5f, Ui.TX, true).getPaint().measureText(m[1]));
+        minW += Ui.dp(12);
+        TextView onTab = null;
+        for (String[] m : ms) {
             boolean on = m[0].equals(Prefs.mode);
             TextView t = Ui.line(ctx, m[1], 12.5f, on ? Ui.TX : Ui.TX2, on);
             t.setGravity(Gravity.CENTER);
             t.setPadding(Ui.dp(4), Ui.dp(7), Ui.dp(4), Ui.dp(7));
+            t.setMinWidth(minW);
             if (on) t.setBackground(Ui.round(Ui.AC, 8));
             if (on) t.setTextColor(Ui.ON_AC);
+            if (on) onTab = t;
             t.setOnClickListener(x -> { Prefs.mode = m[0]; Prefs.listPos = 0; Prefs.listTop = 0; Prefs.tierQuery = ""; render(); });
-            seg.addView(t, Ui.lpw(0, -2, 1));
+            seg.addView(t, Ui.lpw(-2, -2, 1));
         }
-        return seg;
+        HorizontalScrollView hs = hscroll(seg);
+        hs.setFillViewport(true); // 자리가 남으면 칸을 늘려 꽉 채움
+        TextView sel = onTab;
+        if (sel != null) hs.post(() -> { if (sel.getRight() > hs.getWidth()) hs.scrollTo(sel.getLeft() - Ui.dp(24), 0); }); // 고른 탭이 가려졌으면 보이게
+        return hs;
     }
 
     private void renderList() {
@@ -557,6 +573,7 @@ final class Panel {
             bn.setOnClickListener(x -> { Prefs.banner = null; render(); });
             v.addView(bn, Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 6));
         }
+        if (BuilderFeature.ID.equals(Prefs.mode)) { builder.renderList(v); return; }
         if (CollabFeature.ID.equals(Prefs.mode)) { collab.renderList(v); return; }
         if ("items".equals(Prefs.mode)) { renderItemTiers(v); return; }
         if ("units".equals(Prefs.mode)) { renderUnits(v); return; }
@@ -731,6 +748,9 @@ final class Panel {
         list.setSelectionFromTop(Prefs.listPos, Prefs.listTop);
     }
 
+    /** 이 검색칸으로 입력 시작 (한 화면에 검색칸이 여럿일 때) */
+    void startTyping(EditText e) { edit = e; startTyping(); }
+
     private void startTyping() {
         main.removeCallbacks(unfocus);
         setFocusable(true);
@@ -900,113 +920,120 @@ final class Panel {
         public long getItemId(int i) { return i; }
 
         public View getView(int i, View conv, ViewGroup parent) {
-            Data.Comp c = shown.get(i);
-            Holder h;
-            boolean wideRow = widthDp >= 520;
-            if (conv == null && wideRow) {
-                // 넓으면 한 줄: [티어] 이름/태그 | 유닛 | 평균·순방·승률
-                h = new Holder();
-                LinearLayout r = Ui.row(ctx);
-                r.setBackground(Ui.round(Ui.CARD, 10));
-                r.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(10), Ui.dp(5));
-                h.badge = Ui.badge(ctx, "S");
-                r.addView(h.badge);
-                LinearLayout nameCol = Ui.col(ctx);
-                nameCol.setPadding(Ui.dp(8), 0, Ui.dp(6), 0);
-                h.name = Ui.line(ctx, "", 13, Ui.TX, true);
-                h.nameRow = Ui.row(ctx); h.nameRow.setGravity(Gravity.CENTER_VERTICAL);
-                h.nameRow.addView(h.name);
-                nameCol.addView(h.nameRow);
-                h.tags = Ui.row(ctx);
-                h.tags.setPadding(0, Ui.dp(3), 0, 0);
-                nameCol.addView(h.tags);
-                r.addView(nameCol, Ui.lp(Ui.dp(118), -2));
-                h.units = new Widgets.IconRow(ctx, 28, false);
-                h.units.oneLine = true;
-                h.units.smallNames = true; // 초상화·아이템 아래 이름
-                r.addView(h.units, Ui.lpw(0, -2, 1));
-                LinearLayout st = Ui.col(ctx);
-                st.setGravity(Gravity.END);
-                h.avg = Ui.line(ctx, "", 16, Ui.GOOD, true);
-                h.avg.setGravity(Gravity.END);
-                h.stat = Ui.text(ctx, "", 10.5f, Ui.TX2, false);
-                h.stat.setGravity(Gravity.END);
-                h.stat.setPadding(0, Ui.dp(2), 0, 0);
-                st.addView(h.avg); st.addView(h.stat);
-                r.addView(st, Ui.margins(Ui.lp(Ui.dp(66), -2), 6, 0, 0, 0));
-                h.pin = pinSlot();
-                r.addView(h.pin, Ui.margins(Ui.lp(Ui.dp(40), -1), 2, 0, -6, 0)); // 숫자 칸 오른쪽, 카드 안쪽 여백까지 써서 누르는 폭 40dp
-                FrameLayout wrap = new FrameLayout(ctx);
-                wrap.setPadding(0, 0, 0, Ui.dp(5));
-                wrap.addView(r);
-                wrap.setTag(h);
-                conv = wrap;
-            } else if (conv == null) {
-                h = new Holder();
-                LinearLayout cardV = Ui.col(ctx);
-                cardV.setBackground(Ui.round(Ui.CARD, 12));
-                cardV.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(8));
-                LinearLayout top = Ui.row(ctx);
-                h.badge = Ui.badge(ctx, "S");
-                top.addView(h.badge);
-                LinearLayout nameCol = Ui.col(ctx);
-                nameCol.setPadding(Ui.dp(9), 0, Ui.dp(6), 0);
-                h.name = Ui.line(ctx, "", 15, Ui.TX, true);
-                h.nameRow = Ui.row(ctx); h.nameRow.setGravity(Gravity.CENTER_VERTICAL);
-                h.nameRow.addView(h.name);
-                nameCol.addView(h.nameRow);
-                h.tags = Ui.row(ctx);
-                h.tags.setPadding(0, Ui.dp(4), 0, 0);
-                nameCol.addView(h.tags);
-                top.addView(nameCol, Ui.lpw(0, -2, 1));
-                LinearLayout st = Ui.col(ctx);
-                st.setGravity(Gravity.END);
-                h.avg = Ui.line(ctx, "", 18, Ui.GOOD, true);
-                h.avg.setGravity(Gravity.END);
-                h.stat = Ui.line(ctx, "", 11, Ui.TX2, false);
-                h.stat.setGravity(Gravity.END);
-                h.stat.setEllipsize(null); // 목록 재사용 시 글자 길이가 바뀌어도 잘리지 않게
-                h.stat.setPadding(0, Ui.dp(3), 0, 0);
-                st.addView(h.avg); st.addView(h.stat);
-                top.addView(st);
-                h.pin = pinSlot();
-                top.addView(h.pin, Ui.margins(Ui.lp(Ui.dp(40), -1), 4, 0, -6, 0)); // 숫자 칸 오른쪽, 이름·숫자 줄 높이 안에서 누르는 폭 40dp
-                cardV.addView(top);
-                h.units = new Widgets.IconRow(ctx, 36, false);
-                h.units.oneLine = true;
-                h.units.smallNames = true; // 초상화·아이템 아래 이름
-                cardV.addView(h.units, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
-                FrameLayout wrap = new FrameLayout(ctx);
-                wrap.setPadding(0, 0, 0, Ui.dp(8));
-                wrap.addView(cardV);
-                wrap.setTag(h);
-                conv = wrap;
-            } else h = (Holder) conv.getTag();
-
-            boolean pinned = Prefs.pins.contains(c.id);
-            h.badge.setText(c.tier);
-            h.badge.setBackground(Ui.round(Ui.tierColor(c.tier), 7));
-            h.name.setText(c.name);
-            h.tags.removeAllViews(); // 고정 여부는 오른쪽 📌 단추가 보여 주므로 「📌 고정」 태그는 뺌
-            bindPin(h.pin, c.id, pinned);
-            h.tags.addView(Ui.tag(ctx, Ui.levelling(c.lvl), Ui.AC), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
-            h.tags.addView(Ui.tag(ctx, Ui.diff(c.diff), Ui.diffColor(c.diff)), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
-            while (h.nameRow.getChildCount() > 1) h.nameRow.removeViewAt(0); // 이름은 늘 마지막
-            View key = c.situ ? situKey(c, 18, false) : null;
-            if (key != null) h.nameRow.addView(key, 0, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
-            else if (c.situ && !wideRow) h.tags.addView(Ui.tag(ctx, "상황별", Ui.TX2));
-            h.units.es.clear();
-            Set<String> stars = starSet(c), hl = chipUnits();
-            for (String u : c.units) h.units.es.add(Widgets.unitEntry(data, u, stars, c, hl));
-            h.units.requestLayout();
-            h.units.invalidate();
-            h.avg.setText(Ui.f2(c.avg));
-            h.avg.setTextColor(Ui.avgColor(c.avg));
-            // 통계 사이트와 같은 순서: 평균 등수(위 큰 숫자) → 픽률 → 승률 → 순방률
-            h.stat.setText(wideRow ? "픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + "\n순방률 " + Ui.pct0(c.top4)
-                    : "픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + " · 순방률 " + Ui.pct0(c.top4));
-            return conv;
+            return compRow(shown.get(i), conv, chipUnits(), Panel.this::refreshList); // 고정 조합이 위로, 「고정됨」 필터도 바로 반영
         }
+    }
+
+    /**
+     * 조합 목록 한 줄 (목록과 빌더의 「비슷한 통계 조합」이 같이 씀). conv 가 있으면 다시 씀.
+     * hl = 파란 테두리로 강조할 유닛, afterPin = 📌 를 누른 뒤 할 일
+     */
+    View compRow(Data.Comp c, View conv, Set<String> hlUnits, Runnable afterPin) {
+        Holder h;
+        boolean wideRow = widthDp >= 520;
+        if (conv == null && wideRow) {
+            // 넓으면 한 줄: [티어] 이름/태그 | 유닛 | 평균·순방·승률
+            h = new Holder();
+            LinearLayout r = Ui.row(ctx);
+            r.setBackground(Ui.round(Ui.CARD, 10));
+            r.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(10), Ui.dp(5));
+            h.badge = Ui.badge(ctx, "S");
+            r.addView(h.badge);
+            LinearLayout nameCol = Ui.col(ctx);
+            nameCol.setPadding(Ui.dp(8), 0, Ui.dp(6), 0);
+            h.name = Ui.line(ctx, "", 13, Ui.TX, true);
+            h.nameRow = Ui.row(ctx); h.nameRow.setGravity(Gravity.CENTER_VERTICAL);
+            h.nameRow.addView(h.name);
+            nameCol.addView(h.nameRow);
+            h.tags = Ui.row(ctx);
+            h.tags.setPadding(0, Ui.dp(3), 0, 0);
+            nameCol.addView(h.tags);
+            r.addView(nameCol, Ui.lp(Ui.dp(118), -2));
+            h.units = new Widgets.IconRow(ctx, 28, false);
+            h.units.oneLine = true;
+            h.units.smallNames = true; // 초상화·아이템 아래 이름
+            r.addView(h.units, Ui.lpw(0, -2, 1));
+            LinearLayout st = Ui.col(ctx);
+            st.setGravity(Gravity.END);
+            h.avg = Ui.line(ctx, "", 16, Ui.GOOD, true);
+            h.avg.setGravity(Gravity.END);
+            h.stat = Ui.text(ctx, "", 10.5f, Ui.TX2, false);
+            h.stat.setGravity(Gravity.END);
+            h.stat.setPadding(0, Ui.dp(2), 0, 0);
+            st.addView(h.avg); st.addView(h.stat);
+            r.addView(st, Ui.margins(Ui.lp(Ui.dp(66), -2), 6, 0, 0, 0));
+            h.pin = pinSlot();
+            r.addView(h.pin, Ui.margins(Ui.lp(Ui.dp(40), -1), 2, 0, -6, 0)); // 숫자 칸 오른쪽, 카드 안쪽 여백까지 써서 누르는 폭 40dp
+            FrameLayout wrap = new FrameLayout(ctx);
+            wrap.setPadding(0, 0, 0, Ui.dp(5));
+            wrap.addView(r);
+            wrap.setTag(h);
+            conv = wrap;
+        } else if (conv == null) {
+            h = new Holder();
+            LinearLayout cardV = Ui.col(ctx);
+            cardV.setBackground(Ui.round(Ui.CARD, 12));
+            cardV.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(8));
+            LinearLayout top = Ui.row(ctx);
+            h.badge = Ui.badge(ctx, "S");
+            top.addView(h.badge);
+            LinearLayout nameCol = Ui.col(ctx);
+            nameCol.setPadding(Ui.dp(9), 0, Ui.dp(6), 0);
+            h.name = Ui.line(ctx, "", 15, Ui.TX, true);
+            h.nameRow = Ui.row(ctx); h.nameRow.setGravity(Gravity.CENTER_VERTICAL);
+            h.nameRow.addView(h.name);
+            nameCol.addView(h.nameRow);
+            h.tags = Ui.row(ctx);
+            h.tags.setPadding(0, Ui.dp(4), 0, 0);
+            nameCol.addView(h.tags);
+            top.addView(nameCol, Ui.lpw(0, -2, 1));
+            LinearLayout st = Ui.col(ctx);
+            st.setGravity(Gravity.END);
+            h.avg = Ui.line(ctx, "", 18, Ui.GOOD, true);
+            h.avg.setGravity(Gravity.END);
+            h.stat = Ui.line(ctx, "", 11, Ui.TX2, false);
+            h.stat.setGravity(Gravity.END);
+            h.stat.setEllipsize(null); // 목록 재사용 시 글자 길이가 바뀌어도 잘리지 않게
+            h.stat.setPadding(0, Ui.dp(3), 0, 0);
+            st.addView(h.avg); st.addView(h.stat);
+            top.addView(st);
+            h.pin = pinSlot();
+            top.addView(h.pin, Ui.margins(Ui.lp(Ui.dp(40), -1), 4, 0, -6, 0)); // 숫자 칸 오른쪽, 이름·숫자 줄 높이 안에서 누르는 폭 40dp
+            cardV.addView(top);
+            h.units = new Widgets.IconRow(ctx, 36, false);
+            h.units.oneLine = true;
+            h.units.smallNames = true; // 초상화·아이템 아래 이름
+            cardV.addView(h.units, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+            FrameLayout wrap = new FrameLayout(ctx);
+            wrap.setPadding(0, 0, 0, Ui.dp(8));
+            wrap.addView(cardV);
+            wrap.setTag(h);
+            conv = wrap;
+        } else h = (Holder) conv.getTag();
+
+        boolean pinned = Prefs.pins.contains(c.id);
+        h.badge.setText(c.tier);
+        h.badge.setBackground(Ui.round(Ui.tierColor(c.tier), 7));
+        h.name.setText(c.name);
+        h.tags.removeAllViews(); // 고정 여부는 오른쪽 📌 단추가 보여 주므로 「📌 고정」 태그는 뺌
+        bindPin(h.pin, c.id, pinned, afterPin);
+        h.tags.addView(Ui.tag(ctx, Ui.levelling(c.lvl), Ui.AC), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
+        h.tags.addView(Ui.tag(ctx, Ui.diff(c.diff), Ui.diffColor(c.diff)), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
+        while (h.nameRow.getChildCount() > 1) h.nameRow.removeViewAt(0); // 이름은 늘 마지막
+        View key = c.situ ? situKey(c, 18, false) : null;
+        if (key != null) h.nameRow.addView(key, 0, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        else if (c.situ && !wideRow) h.tags.addView(Ui.tag(ctx, "상황별", Ui.TX2));
+        h.units.es.clear();
+        Set<String> stars = starSet(c), hl = hlUnits;
+        for (String u : c.units) h.units.es.add(Widgets.unitEntry(data, u, stars, c, hl));
+        h.units.requestLayout();
+        h.units.invalidate();
+        h.avg.setText(Ui.f2(c.avg));
+        h.avg.setTextColor(Ui.avgColor(c.avg));
+        // 통계 사이트와 같은 순서: 평균 등수(위 큰 숫자) → 픽률 → 승률 → 순방률
+        h.stat.setText(wideRow ? "픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + "\n순방률 " + Ui.pct0(c.top4)
+                : "픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + " · 순방률 " + Ui.pct0(c.top4));
+        return conv;
     }
 
     /**
@@ -1065,7 +1092,7 @@ final class Panel {
     }
 
     /** 고정 단추: 상세 화면 📌 단추와 같은 값(Prefs.pins)·같은 동작. 고정이면 꽉 찬 단추, 아니면 흐린 테두리 단추. 눌러도 상세는 안 열림 */
-    private void bindPin(FrameLayout slot, String id, boolean pinned) {
+    private void bindPin(FrameLayout slot, String id, boolean pinned, Runnable afterPin) {
         slot.removeAllViews();
         TextView b = pinned ? Ui.primary(ctx, "📌") : Ui.button(ctx, "📌");
         b.setPadding(Ui.dp(6), b.getPaddingTop(), Ui.dp(6), b.getPaddingBottom());
@@ -1074,7 +1101,7 @@ final class Panel {
         slot.addView(b, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         slot.setOnClickListener(x -> {
             Prefs.togglePin(id);
-            refreshList(); // 고정 조합이 위로, 「고정됨」 필터도 바로 반영
+            afterPin.run();
         });
         slot.setFocusable(false);
     }
@@ -1229,10 +1256,10 @@ final class Panel {
 
     // ================= 아이템 / 증강 티어 =================
 
-    private Runnable tierRefresh;
+    Runnable tierRefresh;
 
-    /** 이름 검색칸 (초성 가능). 글자가 바뀌면 목록만 다시 그림 */
-    private View nameFilter(String hint) {
+    /** 이름 검색칸 (초성 가능). 글자가 바뀌면 목록만 다시 그림 (tierRefresh) */
+    View nameFilter(String hint) {
         LinearLayout sb = Ui.row(ctx);
         sb.setBackground(Ui.round(Ui.BG2, 10));
         sb.setPadding(Ui.dp(10), Ui.dp(2), Ui.dp(4), Ui.dp(2));
@@ -1266,7 +1293,7 @@ final class Panel {
         return sb;
     }
 
-    private boolean nameMatch(String name) {
+    boolean nameMatch(String name) {
         String q = Prefs.tierQuery.replace(" ", "");
         if (q.isEmpty()) return true;
         String n = name.replace(" ", "");
@@ -1609,7 +1636,7 @@ final class Panel {
 
     // ================= 상세 화면 =================
 
-    private void openComp(String id) {
+    void openComp(String id) {
         if (!id.equals(Prefs.compId)) { Prefs.level = "early"; Prefs.tab = "options"; Prefs.boardPick = -1; Prefs.embPick = null; }
         Prefs.compId = id;
         Prefs.screen = "detail";
@@ -1664,6 +1691,10 @@ final class Panel {
             toast("팀 코드를 복사했습니다. 게임 팀 플래너에 붙여넣으세요");
         });
         h.addView(code, Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
+        // 빌더로 가져오기: 최종 덱(별·아이템)을 빌더에 담음. 낮은 화면은 덱 줄이 없어 머리줄에
+        TextView toBuilder = Ui.button(ctx, "빌더로");
+        toBuilder.setOnClickListener(x -> { BuilderFeature.importComp(ctx, data, c); toast("빌더로 가져왔습니다"); render(); });
+        if (shortH()) h.addView(toBuilder, Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
         h.addView(circleBtn("✕", x -> svc.closePanel()));
         v.addView(h);
 
@@ -1676,6 +1707,7 @@ final class Panel {
         st.addView(statMini(Ui.f2(c.pick), "픽률", Ui.TX));
         st.addView(statMini(Ui.pct(c.win), "승률", Ui.TX));
         st.addView(statMini(Ui.pct(c.top4), "순방률", Ui.TX));
+        if (!shortH()) st.addView(toBuilder, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
         deck.addView(st, wide ? Ui.lp(-2, -2) : Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 0));
         if (!shortH()) v.addView(deck); // 낮은 화면: 덱은 배치판·유닛 탭에서 보이므로 생략
 
@@ -2452,5 +2484,5 @@ final class Panel {
         } catch (Exception e) { toast("브라우저를 열 수 없습니다"); }
     }
 
-    private void toast(String s) { Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show(); }
+    void toast(String s) { Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show(); }
 }

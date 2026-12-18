@@ -81,11 +81,14 @@ export function cellLabel(c) {
 /** 보상 칸 html → 조각 배열: 보상은 { key, n, label }, 그 사이 글자(「OR」 등)는 { s } */
 export function rewardParts(cellHtml) {
   const parts = [];
-  const re = /<div[^>]*data-reward-key="([^"]*)"[^>]*>([\s\S]*?)<\/div><\/div>/g;
+  // 보상 칸 두 가지: data-reward-key 가 있는 것(아이템·챔피언·골드 등)과
+  // 그림+이름만 있는 「PortraitReward」(예: 8비트 125,000 「5단계 챔피언」 「4단계 챔피언」 — 키 없이 하나씩 따로)
+  const re = /<div[^>]*data-reward-key="([^"]*)"[^>]*>([\s\S]*?)<\/div><\/div>|<div[^>]*class="[^"]*\bPortraitReward\b[^"]*"[^>]*>[\s\S]*?<span[^>]*class="name"[^>]*>([^<]*)<\/span>\s*<\/div>/g;
   let last = 0, m;
   const pushText = (h) => { const t = text(h); if (t) parts.push({ s: t }); };
   while ((m = re.exec(cellHtml))) {
     pushText(cellHtml.slice(last, m.index));
+    if (m[1] === undefined) { parts.push({ key: "", n: 1, label: text(m[3]) }); last = re.lastIndex; continue; }
     const inner = m[2];
     const cnt = (inner.match(/<span[^>]*>\s*x(\d+)\s*<\/span>/) || [])[1];
     const label = text(inner.replace(/<span[^>]*>\s*x\d+\s*<\/span>/, ""));

@@ -109,9 +109,9 @@ final class RewardsFeature {
         b.setGravity(Gravity.CENTER_VERTICAL);
         b.setPadding(Ui.dp(icn == null ? 12 : 6), Ui.dp(5), Ui.dp(12), Ui.dp(5));
         b.setBackground(on ? Ui.round(Ui.AC_SOFT, 999) : Ui.round(Ui.BG2, 999));
-        b.setMinimumHeight(Ui.dp(24 + 5 + 5)); // 아이콘 없는 알약(해금 조건 등)도 아이콘 있는 것과 같은 높이
         if (icn != null) {
-            Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 24, false);
+            // 아이콘을 글자 높이 정도로 작게: 아이콘 있는 알약도 글자만 있는 알약(해금 조건 등)과 같은 얇은 높이
+            Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 17, false);
             if (!icn.optString("t").isEmpty()) { Widgets.IconRow.E e = new Widgets.IconRow.E(); e.b = Icons.get('t', icn.optString("t")); ic.es.add(e); }
             else if (!icn.optString("u").isEmpty()) ic.es.add(Widgets.unitEntry(data, icn.optString("u"), null, null, null));
             else if (!icn.optString("a").isEmpty()) {

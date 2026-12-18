@@ -77,7 +77,20 @@ final class Panel {
                 svc.closePanel();
                 return true;
             }
+            // 입력 중 패널 안의 검색칸 밖을 누르면 키보드를 닫음 (누른 곳의 동작은 그대로 실행)
+            if (focusable && e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                View f = findFocus();
+                View box = f != null && f.getParent() instanceof View ? (View) f.getParent() : f;
+                if (box == null || !hit(box, e)) hideKeyboard();
+            }
             return super.dispatchTouchEvent(e);
+        }
+
+        private boolean hit(View v, MotionEvent e) {
+            int[] p = new int[2];
+            v.getLocationOnScreen(p);
+            float x = e.getRawX(), y = e.getRawY();
+            return x >= p[0] && x < p[0] + v.getWidth() && y >= p[1] && y < p[1] + v.getHeight();
         }
 
         @Override public boolean dispatchKeyEvent(KeyEvent e) {
@@ -191,11 +204,20 @@ final class Panel {
         wm.updateViewLayout(root, lp);
     }
 
+    // 키보드 닫기: 닫으라는 요청은 나중에 처리되는데, 그 전에 창을 「입력 안 받음」으로 바꾸면
+    // 안드로이드가 「포커스 없는 창의 요청」이라며 무시해 키보드가 남는다. 그래서 닫은 뒤 조금 있다가 바꾼다.
+    private final Runnable unfocus = () -> setFocusable(false);
+
     private void hideKeyboard() {
         if (root == null) return;
+        main.removeCallbacks(unfocus);
         InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
-        imm.hideSoftInputFromWindow(root.getWindowToken(), 0);
-        setFocusable(false);
+        View f = root.findFocus();
+        imm.hideSoftInputFromWindow(f != null ? f.getWindowToken() : root.getWindowToken(), 0);
+        if (Build.VERSION.SDK_INT >= 30 && root.getWindowInsetsController() != null)
+            root.getWindowInsetsController().hide(android.view.WindowInsets.Type.ime());
+        if (f != null) f.clearFocus();
+        if (focusable) main.postDelayed(unfocus, 250);
     }
 
     void setContent(View v) {
@@ -528,7 +550,7 @@ final class Panel {
         edit.setOnEditorActionListener((x, a, e) -> {
             if (a == EditorInfo.IME_ACTION_DONE || (e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER && e.getAction() == KeyEvent.ACTION_DOWN)) {
                 if (!sugs.isEmpty()) pick(sugs.get(Math.min(sel, sugs.size() - 1)));
-                else hideKeyboard();
+                hideKeyboard(); // 완료 = 추천을 넣고 키보드도 닫음
                 return true;
             }
             return false;
@@ -659,6 +681,7 @@ final class Panel {
     }
 
     private void startTyping() {
+        main.removeCallbacks(unfocus);
         setFocusable(true);
         main.post(() -> {
             if (edit == null) return;

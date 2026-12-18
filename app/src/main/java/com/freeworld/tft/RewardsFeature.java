@@ -107,23 +107,27 @@ final class RewardsFeature {
         Data data = p.data;
         LinearLayout b = Ui.row(p.ctx);
         b.setGravity(Gravity.CENTER_VERTICAL);
-        b.setPadding(Ui.dp(icn == null ? 12 : 6), Ui.dp(5), Ui.dp(12), Ui.dp(5));
+        b.setPadding(Ui.dp(icn == null ? 12 : 8), Ui.dp(5), Ui.dp(12), Ui.dp(5));
         b.setBackground(on ? Ui.round(Ui.AC_SOFT, 999) : Ui.round(Ui.BG2, 999));
-        if (icn != null) {
-            // 아이콘을 글자 높이 정도로 작게: 아이콘 있는 알약도 글자만 있는 알약(해금 조건 등)과 같은 얇은 높이
-            Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 17, false);
-            if (!icn.optString("t").isEmpty()) { Widgets.IconRow.E e = new Widgets.IconRow.E(); e.b = Icons.get('t', icn.optString("t")); ic.es.add(e); }
-            else if (!icn.optString("u").isEmpty()) ic.es.add(Widgets.unitEntry(data, icn.optString("u"), null, null, null));
-            else if (!icn.optString("a").isEmpty()) {
-                Widgets.IconRow.E e = new Widgets.IconRow.E(); e.b = p.augIcon(icn.optString("a"));
-                Data.Aug da = data.augs.get(icn.optString("a"));
-                if (da != null) e.border = Panel.rarityColor(da.rarity);
-                ic.es.add(e);
-            }
-            b.addView(ic);
-        }
         TextView n = Ui.line(p.ctx, name, 13, on ? Ui.AC : Ui.TX2, on);
-        if (icn != null) n.setPadding(Ui.dp(6), 0, 0, 0);
+        if (icn != null) {
+            // 아이콘은 그림 한 장을 글자 줄 높이 그대로: 아이콘 있는 알약과 글자만 있는 알약(해금 조건 등)의 높이가 같음
+            // (IconRow 는 위아래 여백·별 자리를 더해 알약이 두꺼워져서 쓰지 않음)
+            android.graphics.Bitmap bm = null;
+            if (!icn.optString("t").isEmpty()) bm = Icons.get('t', icn.optString("t"));
+            else if (!icn.optString("u").isEmpty()) bm = Icons.get('u', icn.optString("u"));
+            else if (!icn.optString("a").isEmpty()) bm = p.augIcon(icn.optString("a"));
+            if (bm != null) {
+                android.widget.ImageView iv = new android.widget.ImageView(p.ctx);
+                iv.setImageBitmap(bm);
+                iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                iv.setClipToOutline(true);
+                iv.setBackground(Ui.round(Ui.BG2, 4));
+                int lh = n.getLineHeight();
+                b.addView(iv, new LinearLayout.LayoutParams(lh, lh));
+                n.setPadding(Ui.dp(6), 0, 0, 0);
+            }
+        }
         b.addView(n);
         b.setOnClickListener(x -> { Prefs.rewardTab = id; jumpToBody = true; p.render(); });
         return b;

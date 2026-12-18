@@ -202,7 +202,19 @@ export async function fetchRewards(set, log = console.log) {
   let names = {};
   try {
     const j = await dakJson(`/data/champions?hl=ko&season=set${set}`);
-    if (j.season === `set${set}`) for (const c of j.champions || []) if (c.key && c.name) names[c.key] = c.name;
+    if (j.season === `set${set}`) {
+      const cs = (j.champions || []).filter((c) => c.key && c.name);
+      const dup = {}; for (const c of cs) dup[c.name] = (dup[c.name] || 0) + 1;
+      const tag = { KDA: "K/DA", TrueDamage: "True Damage" }; // 같은 이름 챔피언 구분 (예: K/DA 아칼리 · True Damage 아칼리)
+      for (const c of cs) {
+        // 원본 표는 자료 서버 키(KaiSa) 또는 게임 이름(DA_Kaisa19 → Kaisa, DA_AkaliKDA19 → AkaliKDA) 어느 쪽으로든 적혀 있음
+        const game = String(c.ingameKey || "").replace(/^DA_(\d+_)?/, "").replace(new RegExp(`_?${set}$`), "");
+        let nm = c.name;
+        if (dup[c.name] > 1) { const suf = game.replace(/^[A-Za-z]+?(?=(KDA|_?TrueDamage)$)/, "").replace(/^_/, ""); if (tag[suf]) nm = `${c.name}(${tag[suf]})`; }
+        names[c.key] = nm;
+        if (game && !names[game]) names[game] = nm;
+      }
+    }
   } catch (e) { log("  보상표: 챔피언 이름 사전 실패 – " + e.message); }
   for (const g of menu) for (const it of g.items) {
     if (pages[it.slug]) continue;

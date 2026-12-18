@@ -198,6 +198,12 @@ export async function fetchRewards(set, log = console.log) {
   if (!menu.length) throw new Error("보상표 메뉴를 못 읽음");
   const pages = {};
   let unlock = null;
+  // 원본 표에 챔피언이 영어 키(예: 「TwistedFate 5장」「BaronNashor」)로 적힌 곳이 있어 한글 이름으로 바꾸는 데 씀
+  let names = {};
+  try {
+    const j = await dakJson(`/data/champions?hl=ko&season=set${set}`);
+    if (j.season === `set${set}`) for (const c of j.champions || []) if (c.key && c.name) names[c.key] = c.name;
+  } catch (e) { log("  보상표: 챔피언 이름 사전 실패 – " + e.message); }
   for (const g of menu) for (const it of g.items) {
     if (pages[it.slug]) continue;
     try {
@@ -216,7 +222,7 @@ export async function fetchRewards(set, log = console.log) {
       pages[it.slug] = rewardPage(html);
     } catch (e) { pages[it.slug] = { err: e.message }; }
   }
-  return { menu, pages, unlock };
+  return { menu, pages, unlock, names };
 }
 
 const pctOf = (s) => { const m = String(s).match(/^\s*(\d+(?:\.\d+)?)\s*%/); return m ? +m[1] / 100 : null; };
@@ -320,6 +326,20 @@ export function convertRewards(raw, ctx) {
     if (!blocks.length) { problems.push(`${it.name}: 내용 없음 → 뺌`); continue; }
     pagesOut.push({ ...base, up: pg.updated, b: blocks });
     stats.push({ name: it.name, tables, rows, heads });
+  }
+  const names = raw.names || {};
+  const keys = Object.keys(names).sort((a, b) => b.length - a.length);
+  if (keys.length) {
+    const re = new RegExp(`(?<![A-Za-z])(${keys.join("|")})(?![A-Za-z])`, "g");
+    const fix = (v) => v.replace(re, (k) => names[k]);
+    const walk = (o) => {
+      if (Array.isArray(o)) return o.forEach(walk);
+      if (o && typeof o === "object") for (const k of Object.keys(o)) {
+        if (typeof o[k] === "string" && (k === "s" || k === "t" || k === "p" || k === "d" || k === "v")) o[k] = fix(o[k]);
+        else walk(o[k]);
+      }
+    };
+    walk(pagesOut);
   }
   return { pages: pagesOut, problems, stats };
 }

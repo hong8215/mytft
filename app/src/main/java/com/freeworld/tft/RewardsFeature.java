@@ -35,8 +35,8 @@ final class RewardsFeature {
         for (int i = 0; i < tables.length(); i++) if (tables.optJSONObject(i).optString("id").equals(Prefs.rewardTab)) cur = tables.optJSONObject(i);
         final String curId = cur.optString("id");
 
-        // 표 고르기: 아이콘 + 이름
-        LinearLayout pick = Ui.row(p.ctx);
+        // 표 고르기: 아이콘 + 이름 (넘치면 다음 줄로 — 한 줄 가로 밀기면 폭에 따라 뒤쪽 표가 잘려 안 보임)
+        Widgets.Flow pick = new Widgets.Flow(p.ctx, 6, 6);
         pick.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(6));
         for (int i = 0; i < tables.length(); i++) {
             JSONObject t = tables.optJSONObject(i);
@@ -56,9 +56,9 @@ final class RewardsFeature {
             n.setPadding(Ui.dp(6), 0, 0, 0);
             b.addView(n);
             b.setOnClickListener(x -> { Prefs.rewardTab = id; p.render(); });
-            pick.addView(b, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+            pick.addView(b);
         }
-        v.addView(p.hscroll(pick));
+        v.addView(pick);
 
         ScrollView sv = new ScrollView(p.ctx);
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);

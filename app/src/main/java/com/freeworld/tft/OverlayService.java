@@ -352,7 +352,7 @@ public class OverlayService extends Service {
                 android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeFile(cf.getAbsolutePath());
                 if (bm != null) return bm;
             }
-            int id = getResources().getIdentifier("dog", "drawable", getPackageName());
+            int id = getResources().getIdentifier("bubble", "drawable", getPackageName());
             o.inJustDecodeBounds = true;
             android.graphics.BitmapFactory.decodeResource(getResources(), id, o);
             int ss = 1;
@@ -368,23 +368,23 @@ public class OverlayService extends Service {
             face = android.graphics.Bitmap.createBitmap(w, w, android.graphics.Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(face);
             float r = w / 2f;
-            p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFFFFF);
-            c.drawCircle(r, r, r - Ui.rawDp(1), p);
+            // 기본 그림은 MyTFT 아이콘(금색 테두리 원) — 흰 바탕·파란 테두리 없이 원에 꽉 채움. 고른 사진만 예전처럼
+            boolean custom = customBubble(getContext()).exists();
+            if (custom) { p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFFFFF); c.drawCircle(r, r, r - Ui.rawDp(1), p); }
             if (src != null) {
                 c.save();
                 android.graphics.Path clip = new android.graphics.Path();
-                clip.addCircle(r, r, r - Ui.rawDp(2.5f), android.graphics.Path.Direction.CW);
+                clip.addCircle(r, r, custom ? r - Ui.rawDp(2.5f) : r, android.graphics.Path.Direction.CW);
                 c.clipPath(clip);
-                int iw = src.getWidth(), ih = src.getHeight();
-                android.graphics.Rect sr = new android.graphics.Rect();
-                if (customBubble(getContext()).exists()) sr.set(0, 0, iw, ih);
-                else { int cut = (int) (iw * 0.09f); sr.set(cut, (int) (ih * 0.08f), iw - cut, ih - (int) (ih * 0.10f)); } // 스티커 테두리 잘라내기
+                android.graphics.Rect sr = new android.graphics.Rect(0, 0, src.getWidth(), src.getHeight());
                 c.drawBitmap(src, sr, new android.graphics.RectF(0, 0, w, w), p);
                 c.restore();
                 src.recycle();
             }
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Ui.rawDp(2)); p.setColor(0xFF5B9BFF);
-            c.drawCircle(r, r, r - Ui.rawDp(1.5f), p);
+            if (custom) {
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Ui.rawDp(2)); p.setColor(0xFF5B9BFF);
+                c.drawCircle(r, r, r - Ui.rawDp(1.5f), p);
+            }
         }
 
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) { face = null; }

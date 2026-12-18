@@ -247,7 +247,7 @@ final class CollabFeature {
 
         LinearLayout b = p.bodyCol();
         float t4 = c.bpTop4.length > 0 ? c.bpTop4[0] : 0;
-        b.addView(p.statStrip(new String[][]{{Ui.f2(c.avg), "평균 등수"}, {Ui.pct0(t4), "순방 확률"}, {Ui.pct(c.f), "활성 비율"}},
+        b.addView(p.statStrip(new String[][]{{Ui.f2(c.avg), "평균 등수"}, {Ui.pct0(t4), "순방률"}, {Ui.pct(c.f), "활성 비율"}},
                 new int[]{Ui.avgColor(c.avg), Ui.TX, Ui.TX}), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
 
         LinearLayout cu = p.card(b, "콜라보 유닛", "이 묶음의 유닛이 콜라보 특성을 얻음 (분홍 테두리)");

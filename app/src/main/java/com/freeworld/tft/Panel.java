@@ -634,7 +634,7 @@ final class Panel {
         sq.setBackground(Ui.round(showSituHelp ? Ui.AC : Ui.BG2, 14));
         sq.setOnClickListener(x -> { showSituHelp = !showSituHelp; render(); });
         fr.addView(sq, Ui.margins(Ui.lp(Ui.dp(26), Ui.dp(26)), 0, 0, 8, 0));
-        String[][] sorts = {{"avg", "평균 등수"}, {"top4", "순방 확률"}, {"win", "승률"}, {"pick", "선택률"}};
+        String[][] sorts = {{"avg", "평균 등수"}, {"pick", "픽률"}, {"win", "승률"}, {"top4", "순방률"}};
         String sortLabel = "평균 등수";
         for (String[] s : sorts) if (s[0].equals(Prefs.sort)) sortLabel = s[1];
         TextView sort = Ui.button(ctx, "정렬: " + sortLabel + " ⇅");
@@ -685,14 +685,6 @@ final class Panel {
         if (shortH()) { countLine.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4)); list.addHeaderView(countLine, null, false); }
         list.setAdapter(adapter);
         list.setOnItemClickListener((p, x, pos, id) -> { int i = pos - list.getHeaderViewsCount(); if (i >= 0 && i < shown.size()) openComp(shown.get(i).id); });
-        list.setOnItemLongClickListener((p, x, pos, id) -> {
-            int i = pos - list.getHeaderViewsCount();
-            if (i < 0 || i >= shown.size()) return false;
-            boolean on = Prefs.togglePin(shown.get(i).id);
-            toast(on ? "상단에 고정했습니다" : "고정을 풀었습니다");
-            refreshList();
-            return true;
-        });
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             public void onScrollStateChanged(AbsListView a, int s) {}
             public void onScroll(AbsListView a, int first, int vis, int total) {
@@ -858,7 +850,7 @@ final class Panel {
             return Float.compare(sortKey(a), sortKey(b));
         });
         countLine.setText(Prefs.chips.isEmpty()
-                ? shown.size() + "개 조합 · " + data.selLabel() + " " + String.format(Locale.ROOT, "%,d", data.selCount()) + "판 · 최근 " + data.days + "일 · 길게 눌러 고정"
+                ? shown.size() + "개 조합 · " + data.selLabel() + " " + String.format(Locale.ROOT, "%,d", data.selCount()) + "판 · 최근 " + data.days + "일"
                 : "조건 " + Prefs.chips.size() + "개를 모두 포함하는 조합 " + shown.size() + "개");
         adapter.notifyDataSetChanged();
     }
@@ -974,7 +966,9 @@ final class Panel {
             h.units.invalidate();
             h.avg.setText(Ui.f2(c.avg));
             h.avg.setTextColor(Ui.avgColor(c.avg));
-            h.stat.setText(wideRow ? "순방 " + Ui.pct0(c.top4) + "\n승률 " + Ui.pct(c.win) : "순방 " + Ui.pct0(c.top4) + " · 1등 " + Ui.pct(c.win));
+            // MetaTFT 순서: 평균 등수(위 큰 숫자) → 픽률 → 승률 → 순방률
+            h.stat.setText(wideRow ? "픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + "\n순방률 " + Ui.pct0(c.top4)
+                    : "픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + " · 순방률 " + Ui.pct0(c.top4));
             return conv;
         }
     }
@@ -1209,7 +1203,7 @@ final class Panel {
                 TextView a = Ui.line(ctx, Ui.f2(t.avg), 15, Ui.avgColor(t.avg), true);
                 a.setGravity(Gravity.END);
                 st.addView(a);
-                TextView s2 = Ui.line(ctx, "순방 " + Ui.pct0(t.top4) + " · 1등 " + Ui.pct0(t.win), 10.5f, Ui.TX2, false);
+                TextView s2 = Ui.line(ctx, "승률 " + Ui.pct0(t.win) + " · 순방률 " + Ui.pct0(t.top4), 10.5f, Ui.TX2, false);
                 s2.setGravity(Gravity.END);
                 st.addView(s2);
                 TextView s3 = Ui.line(ctx, String.format(Locale.ROOT, "%,d회", t.n), 10, Ui.TX3, false);
@@ -1523,7 +1517,7 @@ final class Panel {
         tags.addView(Ui.tag(ctx, Ui.diff(c.diff), Ui.diffColor(c.diff)), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
         if (c.situ) { View key = situKey(c, 18, true); tags.addView(key != null ? key : Ui.tag(ctx, "상황별", Ui.TX2)); }
         if (shortH()) {
-            TextView sm = Ui.line(ctx, "평균 " + Ui.f2(c.avg) + " · 순방 " + Ui.pct0(c.top4) + " · 1등 " + Ui.pct(c.win), 11.5f, Ui.TX2, false);
+            TextView sm = Ui.line(ctx, "평균 " + Ui.f2(c.avg) + " · 픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + " · 순방률 " + Ui.pct0(c.top4), 11.5f, Ui.TX2, false);
             tags.addView(sm, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
         }
         nc.addView(hscroll(tags));
@@ -1549,9 +1543,9 @@ final class Panel {
         deck.addView(Widgets.units(ctx, data, c.units, 30, true, stars, c, null), wide ? Ui.lpw(0, -2, 1) : Ui.lp(-1, -2));
         LinearLayout st = Ui.row(ctx);
         st.addView(statMini(Ui.f2(c.avg), "평균 등수", Ui.avgColor(c.avg)));
-        st.addView(statMini(Ui.f2(c.pick), "선택률", Ui.TX));
+        st.addView(statMini(Ui.f2(c.pick), "픽률", Ui.TX));
         st.addView(statMini(Ui.pct(c.win), "승률", Ui.TX));
-        st.addView(statMini(Ui.pct(c.top4), "순방 확률", Ui.TX));
+        st.addView(statMini(Ui.pct(c.top4), "순방률", Ui.TX));
         deck.addView(st, wide ? Ui.lp(-2, -2) : Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 0));
         if (!shortH()) v.addView(deck); // 낮은 화면: 덱은 배치판·유닛 탭에서 보이므로 생략
 

@@ -33,6 +33,8 @@ $strings = "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<resources>`n    <string
 # (예전 yyMMddHH 방식은 같은 시간대에 두 번 배포하면 번호가 같아져 「새 버전」 띠가 안 떠서 바꿈)
 $now = Get-Date
 $versionCode = [int]($now.ToString("yyMMdd")) * 100 + $now.Hour * 4 + [math]::Floor($now.Minute / 15)
+# 같은 15분 안에 또 배포해도 겹치지 않게: 마지막 배포 번호(app.json code)보다 작거나 같으면 +1
+try { $last = [int]((Get-Content (Join-Path $PSScriptRoot "..\app.json") -Raw | ConvertFrom-Json).code); if ($versionCode -le $last) { $versionCode = $last + 1 } } catch {}
 
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$out\classes", "$out\dex" | Out-Null

@@ -31,7 +31,7 @@ import java.util.Set;
  * - 받은 데이터는 이전 것을 덮어써서 용량이 늘지 않음. 실패하면 기존 데이터를 그대로 씀
  */
 final class Updater {
-    static final String BASE = "https://raw.githubusercontent.com/freeworldtft/freeworld-tft/data/";
+    static final String BASE = "https://raw.githubusercontent.com/hong8215/mytft/data/";
 
     interface Done { void run(String msg, boolean changed); }
 

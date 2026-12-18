@@ -1,10 +1,10 @@
-﻿# FreeWorld TFT 서명 키 비밀번호 바꾸기
+﻿# MyTFT 서명 키 비밀번호 바꾸기
 # 사용법: PowerShell에서  powershell -ExecutionPolicy Bypass -File tools\change-key-password.ps1
 # - 키(서명) 자체는 바뀌지 않으므로 기존 사용자 업데이트에는 영향이 없습니다
 # - 새 비밀번호는 tools\keystore.local 에 저장되고 git에는 올라가지 않습니다
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
-$ks = Join-Path $root "tools\freeworld.keystore"
+$ks = Join-Path $root "tools\mytft.keystore"
 $pwFile = Join-Path $root "tools\keystore.local"
 $jdk = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { (Get-ChildItem "C:\Program Files\Microsoft" -Directory -Filter "jdk-17*" | Select-Object -First 1).FullName }
 $keytool = Join-Path $jdk "bin\keytool.exe"

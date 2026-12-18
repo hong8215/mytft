@@ -1,24 +1,20 @@
-# FreeWorld TFT
+# MyTFT
 
-전략적 팀 전투(TFT) 모바일용 **오버레이 앱**입니다. 게임 화면 위에 작은 버블이 떠 있고, 누르면 라이엇 통계 기준 메타 조합·배치·아이템·증강 정보를 바로 볼 수 있습니다.
+롤토체스(TFT) 모바일 **오버레이 앱**의 개인용 판입니다. 원본 [FreeWorld TFT](https://github.com/freeworldtft/freeworld-tft) 소스를 고쳐 만든 비영리 개인 판입니다. 원본 제작자가 원하면 내립니다.
 
-**📥 설치: [FreeWorldTFT.apk 받기](https://github.com/freeworldtft/freeworld-tft/releases/latest/download/FreeWorldTFT.apk)** (휴대폰에서 누르면 바로 받아집니다)
+**📥 설치: [MyTFT.apk 받기](https://github.com/hong8215/mytft/releases/latest/download/MyTFT.apk)** (휴대폰에서 누르면 바로 받아집니다)
 
 - 안드로이드 전용 (다른 앱 위에 표시 권한 사용)
-- 가벼움: 데이터를 앱 안에 저장해 두고 보는 방식이라 게임 중 통신이 없습니다
-- 자동 업데이트: 매일 자정(한국 시간) 이 저장소에서 데이터를 새로 만들고, 앱을 켤 때 새 데이터가 있으면 받아 갑니다
-- 개인 프로젝트이며 Riot Games와 관계가 없습니다
+- 통계: 이 저장소의 자동 실행이 매일 자정(한국 시간) MetaTFT 통계를 모아 `data` 가지에 덮어씀. 앱은 켤 때 받아 감
+- 데이터 출처 도메인은 저장소 비밀값 `FW_SOURCE` 에만 있음
 
-## 데이터
+## 앱 만들기
 
-| 위치 | 내용 |
-| --- | --- |
-| `data` 브랜치 | 앱이 받아 가는 최신 데이터 하나 (매일 덮어씀) |
-| Releases (`data-날짜`) | 날짜별 보관본 (data.json + 아이콘 전체) |
+1. `tools\mytft.keystore` · `tools\keystore.local` 에 서명 키·비밀번호가 있어야 함 (git 에 안 올림)
+2. `app/src/main/assets/data.json` · `app/data.properties` 는 `data` 가지에서 받거나 `node tools/collect.mjs` 로 만듦
+3. `powershell -File tools/build.ps1` → `MyTFT-날짜.apk`
+4. 배포: Releases 에 `MyTFT.apk` 이름으로 올리고 `app.json` 의 `code` 를 그 판 번호로 바꾸면 앱에 「새 버전」 띠가 뜸
 
-## 직접 만들기
+## 원본 새 기능 가져오기
 
-```
-node tools/collect.mjs     # 데이터 수집
-powershell -File tools/build.ps1   # APK 빌드 (JDK 17, Android SDK 필요)
-```
+`git fetch upstream` 뒤 `upstream/main` 을 합침.

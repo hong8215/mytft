@@ -1,6 +1,5 @@
 # 매일 자정(한국 시간) 통계 데이터를 모아서
 #  1) data 브랜치에 최신본만 올림 → 앱이 하루 한 번 받아 감 (항상 덮어써서 용량이 늘지 않음)
-#  2) Releases에 날짜별 묶음으로 보관 → 과거 패치 데이터/아이콘을 나중에 꺼내 볼 수 있음
 name: 매일 데이터 수집
 
 on:
@@ -40,26 +39,16 @@ jobs:
         run: |
           cd out
           git init -q -b data
-          git config user.name "FreeWorld TFT"
-          git config user.email "369734102+freeworldtft@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -q -m "데이터 $(jq -r .date version.json) · $(jq -r .patch version.json) 패치"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
 
-      - name: 날짜별 보관 (Releases)
-        run: |
-          D=$(jq -r .date out/version.json); P=$(jq -r .patch out/version.json)
-          (cd out && zip -qr "../freeworld-data-$D.zip" .)
-          if gh release view "data-$D" >/dev/null 2>&1; then
-            gh release upload "data-$D" "freeworld-data-$D.zip" --clobber
-          else
-            gh release create "data-$D" "freeworld-data-$D.zip" --title "데이터 $D ($P 패치)" --notes "$D 수집본. data.json과 아이콘 전체가 들어 있습니다." --latest=false
-          fi
-
       - name: 새 아이콘·번역 저장 (main)
         run: |
-          git config user.name "FreeWorld TFT"
-          git config user.email "369734102+freeworldtft@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add app/src/main/assets/icons tools/translations.json
           if git diff --cached --quiet; then echo "변경 없음"; else git commit -q -m "아이콘·번역 갱신 $(jq -r .date out/version.json)" && git push -q; fi
 

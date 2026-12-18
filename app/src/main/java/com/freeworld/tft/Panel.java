@@ -441,7 +441,7 @@ final class Panel {
         // 머리줄: 이름 + 패치/갱신일
         LinearLayout h = header();
         LinearLayout tt = Ui.col(ctx);
-        tt.addView(Ui.line(ctx, "FreeWorld TFT", 16, Ui.TX, true));
+        tt.addView(Ui.line(ctx, "MyTFT", 16, Ui.TX, true));
         String sub = (data.patch.isEmpty() ? "" : data.patch + " 패치 · ") + data.date + " 갱신";
         TextView st = Ui.line(ctx, sub, 11.5f, Ui.TX2, false);
         st.setPadding(0, Ui.dp(3), 0, 0);
@@ -2184,8 +2184,8 @@ final class Panel {
 
         // 제작자 한마디: 데이터 갱신 때 서버(creator.json)에서 바뀜. 나중에 후원 안내 등을 넣을 자리
         String cm = usp.getString("creatorText", "");
-        if (cm.isEmpty()) cm = "FreeWorld TFT를 써 주셔서 고맙습니다.\n불편한 점이나 바라는 기능은 커뮤니티 글 댓글로 알려 주세요.";
-        LinearLayout cc = card(b, "제작자 한마디", null);
+        if (cm.isEmpty()) cm = "개인용 앱입니다. 원본 FreeWorld TFT(github.com/freeworldtft) 소스를 고쳐 만들었습니다.";
+        LinearLayout cc = card(b, "앱 정보", null);
         TextView ct = Ui.text(ctx, cm, 13.5f, Ui.TX, false);
         ct.setLineSpacing(0, 1.4f);
         ct.setTextIsSelectable(false);

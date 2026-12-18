@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
         l.setGravity(Gravity.CENTER);
         l.setBackgroundColor(Ui.BG);
         l.setPadding(Ui.dp(32), Ui.dp(32), Ui.dp(32), Ui.dp(32));
-        TextView t1 = Ui.text(this, "FreeWorld TFT", 22, Ui.TX, true);
+        TextView t1 = Ui.text(this, "MyTFT", 22, Ui.TX, true);
         TextView t2 = Ui.text(this, "게임 위에 추천 메타를 띄우려면\n'다른 앱 위에 표시' 권한이 한 번 필요합니다.", 15, Ui.TX2, false);
         t1.setGravity(Gravity.CENTER);
         t2.setGravity(Gravity.CENTER);

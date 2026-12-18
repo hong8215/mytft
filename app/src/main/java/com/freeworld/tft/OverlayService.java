@@ -62,7 +62,7 @@ public class OverlayService extends Service {
     void autoUpdate() {
         Updater.check(this, false, (msg, changed) -> {
             if (!changed) return;
-            android.widget.Toast.makeText(this, "FreeWorld TFT: " + msg, android.widget.Toast.LENGTH_LONG).show();
+            android.widget.Toast.makeText(this, "MyTFT: " + msg, android.widget.Toast.LENGTH_LONG).show();
             Prefs.banner = msg;
             startAsForeground(); // 알림 문구에 새 데이터 날짜 표시
             if (panel != null) panel.reloadData();
@@ -78,7 +78,7 @@ public class OverlayService extends Service {
         PendingIntent open = PendingIntent.getService(this, 2, new Intent(this, OverlayService.class).setAction(ACTION_OPEN), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, "fw")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
-                .setContentTitle("FreeWorld TFT 실행 중")
+                .setContentTitle("MyTFT 실행 중")
                 .setContentText("데이터 " + Updater.currentLabel(this) + " · 버블을 눌러 확인하세요")
                 .setContentIntent(open)
                 .addAction(new Notification.Action.Builder(null, "종료", stop).build())

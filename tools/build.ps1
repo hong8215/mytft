@@ -29,7 +29,10 @@ $valuesDir = Join-Path $app "src\main\res\values"
 $buildTime = Get-Date -Format "yyMMdd_HHmm"   # 앱 안 설정에 보이는 빌드 시각 (예: 261217_1301)
 $strings = "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<resources>`n    <string name=`"app_name`">MyTFT</string>`n    <string name=`"build_time`">$buildTime</string>`n</resources>`n"
 [IO.File]::WriteAllText((Join-Path $valuesDir "strings.xml"), $strings, (New-Object Text.UTF8Encoding $false))
-$versionCode = [int](Get-Date -Format "yyMMddHH")   # 앱 버전 번호 (예: 26121715). 배포할 때마다 커져야 함
+# 앱 버전 번호: yyMMdd*100 + 시*4 + 15분 칸 (예: 12/18 14:20 → 26121857). 배포할 때마다 커져야 함
+# (예전 yyMMddHH 방식은 같은 시간대에 두 번 배포하면 번호가 같아져 「새 버전」 띠가 안 떠서 바꿈)
+$now = Get-Date
+$versionCode = [int]($now.ToString("yyMMdd")) * 100 + $now.Hour * 4 + [math]::Floor($now.Minute / 15)
 
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$out\classes", "$out\dex" | Out-Null

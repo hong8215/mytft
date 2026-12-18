@@ -1,4 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@drawable/dog"
-    android:inset="17%" />
+<!-- MyTFT 앱 아이콘: 금색 테두리 원 안에 칼 모양 T (108x108, 가운데 66 안쪽이 보이는 곳) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- 금색 테두리 -->
+    <path android:pathData="M54,22a32,32 0,1 1,0 64a32,32 0,1 1,0 -64z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="30" android:startY="24" android:endX="80" android:endY="86">
+                <item android:offset="0" android:color="#FFFFE7A3"/>
+                <item android:offset="0.45" android:color="#FFE0A93A"/>
+                <item android:offset="1" android:color="#FF8A5A16"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 안쪽 어두운 원 -->
+    <path android:pathData="M54,27a27,27 0,1 1,0 54a27,27 0,1 1,0 -54z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="44" android:gradientRadius="34">
+                <item android:offset="0" android:color="#FF2C4A86"/>
+                <item android:offset="1" android:color="#FF0B1330"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 안쪽 가는 금선 -->
+    <path android:pathData="M54,29.5a24.5,24.5 0,1 1,0 49a24.5,24.5 0,1 1,0 -49z"
+        android:strokeColor="#80E0A93A" android:strokeWidth="0.8" android:fillColor="#00000000"/>
+    <!-- T 그림자 -->
+    <path android:fillColor="#99000000"
+        android:pathData="M37.5,38.5 L72.5,38.5 L69.5,48.5 L60,48.5 L60,73 L55,79 L50,73 L50,48.5 L40.5,48.5 Z"/>
+    <!-- 칼 모양 T -->
+    <path android:strokeColor="#FF5A3A0C" android:strokeWidth="1.2"
+        android:pathData="M36,36 L72,36 L69,46 L59,46 L59,71 L54,77 L49,71 L49,46 L39,46 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="36" android:endX="54" android:endY="77">
+                <item android:offset="0" android:color="#FFFFF3C4"/>
+                <item android:offset="0.35" android:color="#FFF2C45A"/>
+                <item android:offset="1" android:color="#FFB07A20"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- T 가운데 빛 줄 -->
+    <path android:fillColor="#66FFFFFF" android:pathData="M53,47 L55,47 L55,70 L54,72 L53,70 Z"/>
+    <!-- 반짝임 -->
+    <path android:fillColor="#FFFFF6D8"
+        android:pathData="M71,31 L72.2,34.8 L76,36 L72.2,37.2 L71,41 L69.8,37.2 L66,36 L69.8,34.8 Z"/>
+</vector>

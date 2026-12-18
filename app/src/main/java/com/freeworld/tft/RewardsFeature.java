@@ -93,6 +93,10 @@ final class RewardsFeature {
         }
         View divider = Ui.divider(p.ctx);
         body.addView(divider, Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(1))), 0, 10, 0, 2));
+        // 본문 맨 위에 고른 항목 이름: 내려가서 메뉴가 안 보여도 무엇을 보는지 알 수 있게
+        TextView now = Ui.line(p.ctx, cur.optString("name"), 13.5f, Ui.TX, true);
+        now.setPadding(Ui.dp(2), Ui.dp(8), 0, Ui.dp(4));
+        body.addView(now);
         renderPage(cur, body);
         // 항목을 눌러 들어왔으면 본문이 보이게 내려 줌
         if (jumpToBody) { jumpToBody = false; sv.post(() -> sv.scrollTo(0, divider.getTop())); }
@@ -108,7 +112,7 @@ final class RewardsFeature {
         LinearLayout b = Ui.row(p.ctx);
         b.setGravity(Gravity.CENTER_VERTICAL);
         b.setPadding(Ui.dp(icn == null ? 12 : 8), Ui.dp(5), Ui.dp(12), Ui.dp(5));
-        b.setBackground(on ? Ui.round(Ui.AC_SOFT, 999) : Ui.round(Ui.BG2, 999));
+        b.setBackground(on ? Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 999) : Ui.roundStroke(Ui.BG2, Ui.BG2, 999)); // 고른 것은 「시즌 보상표」 칩처럼 파란 테두리(두께 같아 크기 그대로)
         TextView n = Ui.line(p.ctx, name, 13, on ? Ui.AC : Ui.TX2, on);
         if (icn != null) {
             // 아이콘은 그림 한 장을 글자 줄 높이 그대로: 아이콘 있는 알약과 글자만 있는 알약(해금 조건 등)의 높이가 같음
@@ -342,7 +346,7 @@ final class RewardsFeature {
             LinearLayout b = Ui.row(p.ctx);
             b.setGravity(Gravity.CENTER_VERTICAL);
             b.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(12), Ui.dp(5));
-            b.setBackground(on ? Ui.round(Ui.AC_SOFT, 999) : Ui.round(Ui.BG2, 999));
+            b.setBackground(on ? Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 999) : Ui.roundStroke(Ui.BG2, Ui.BG2, 999)); // 고른 것은 「시즌 보상표」 칩처럼 파란 테두리(두께 같아 크기 그대로)
             Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 24, false);
             JSONObject icn = t.optJSONObject("icon");
             if (icn != null && !icn.optString("t").isEmpty()) {

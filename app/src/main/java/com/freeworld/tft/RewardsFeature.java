@@ -9,12 +9,19 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeSet;
 
 /**
- * 시즌 전용 기능: 보상표 (세트 19 — 특성·기물별 무작위 보상). 위에서 표를 고르면 단계별 확률과 보상이 보임.
+ * 시즌 전용 기능: 보상표 (특성·챔피언·조우자·증강별 무작위 보상).
  * data.json 의 season.features 에 "rewards" 가 있고 표 자료가 있을 때만 탭이 보입니다.
- * 자료는 수집기가 tools/season/set19-rewards.json(손으로 관리)을 게임 데이터와 맞춰 넣습니다.
+ * - 새 형식(rewards.pages): lolchess 보상표 그대로 — 시즌 보상표/증강 보상표 → 메뉴 묶음 → 항목 → 본문(제목·글·표)
+ * - 옛 형식(rewards.tables): 손으로 관리하던 tools/season/set19-rewards.json — 지금처럼 단계별 카드
+ * 모양은 기존 것을 그대로: 위 고르기 = 아이템 탭 chipRow, 항목 = 지금 보상표의 알약 버튼(Flow), 단계 = 지금 보상표 카드.
  * 랭크와 무관한 고정 자료라 랭크 선택의 영향을 받지 않습니다.
  */
 final class RewardsFeature {
@@ -26,9 +33,294 @@ final class RewardsFeature {
     RewardsFeature(Panel p) { this.p = p; }
 
     /** 이번 데이터에서 보상표 탭을 보일지: 시즌 기능 목록에 있고 표 자료도 있을 때만 */
-    static boolean available(Data d) { return d != null && d.hasFeature(ID) && d.rewardTables != null && d.rewardTables.length() > 0; }
+    static boolean available(Data d) { return d != null && d.hasFeature(ID) && (has(d.rewardPages) || has(d.rewardTables)); }
+
+    private static boolean has(JSONArray a) { return a != null && a.length() > 0; }
+
+    /** 설정 화면 「조합 수」 줄에 쓰는 표 개수 */
+    static int count(Data d) { return has(d.rewardPages) ? d.rewardPages.length() : has(d.rewardTables) ? d.rewardTables.length() : 0; }
 
     void renderList(LinearLayout v) {
+        if (has(p.data.rewardPages)) { renderPages(v); return; }
+        renderTables(v);
+    }
+
+    // ================= 새 형식: lolchess 보상표 =================
+
+    private static String sideName(String s) { return "augment".equals(s) ? "증강 보상표" : "시즌 보상표"; }
+
+    private void renderPages(LinearLayout v) {
+        JSONArray pages = p.data.rewardPages;
+        // 쪽(시즌/증강) → 묶음 → 항목, 메뉴 순서 그대로
+        Map<String, Map<String, List<JSONObject>>> sides = new LinkedHashMap<>();
+        for (int i = 0; i < pages.length(); i++) {
+            JSONObject pg = pages.optJSONObject(i);
+            sides.computeIfAbsent(pg.optString("side", "season"), k -> new LinkedHashMap<>())
+                    .computeIfAbsent(pg.optString("grp"), k -> new ArrayList<>()).add(pg);
+        }
+        if (!sides.containsKey(Prefs.rewardSide)) Prefs.rewardSide = sides.keySet().iterator().next();
+        Map<String, List<JSONObject>> groups = sides.get(Prefs.rewardSide);
+        JSONObject cur = null;
+        for (List<JSONObject> l : groups.values()) for (JSONObject pg : l) {
+            if (cur == null) cur = pg;
+            if (pg.optString("id").equals(Prefs.rewardTab)) cur = pg;
+        }
+        final String curId = cur.optString("id");
+
+        if (sides.size() > 1) {
+            String[][] opts = new String[sides.size()][];
+            int k = 0;
+            for (String s : sides.keySet()) opts[k++] = new String[]{s, sideName(s)};
+            LinearLayout top = Ui.col(p.ctx);
+            top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
+            top.addView(p.hscroll(p.chipRow(opts, Prefs.rewardSide, i -> { Prefs.rewardSide = opts[i][0]; Prefs.rewardTab = ""; })));
+            v.addView(top);
+        }
+
+        ScrollView sv = new ScrollView(p.ctx);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout body = Ui.col(p.ctx);
+        body.setPadding(Ui.dp(10), Ui.dp(2), Ui.dp(10), Ui.dp(14));
+        sv.addView(body);
+        // 메뉴: 묶음 이름 + 항목 알약 (넘치면 다음 줄)
+        for (Map.Entry<String, List<JSONObject>> e : groups.entrySet()) {
+            TextView gt = Ui.line(p.ctx, e.getKey(), 11.5f, Ui.TX2, true);
+            gt.setPadding(Ui.dp(2), Ui.dp(6), 0, Ui.dp(4));
+            body.addView(gt);
+            Widgets.Flow pick = new Widgets.Flow(p.ctx, 6, 6);
+            for (JSONObject pg : e.getValue()) pick.addView(pill(pg.optString("id"), pg.optString("name"), pg.optJSONObject("icon"), pg.optString("id").equals(curId)));
+            body.addView(pick);
+        }
+        View divider = Ui.divider(p.ctx);
+        body.addView(divider, Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(1))), 0, 10, 0, 2));
+        renderPage(cur, body);
+        // 항목을 눌러 들어왔으면 본문이 보이게 내려 줌
+        if (jumpToBody) { jumpToBody = false; sv.post(() -> sv.scrollTo(0, divider.getTop())); }
+        v.addView(sv, Ui.lpw(-1, 0, 1));
+        p.setContent(v);
+    }
+
+    private boolean jumpToBody = false;
+
+    /** 항목 알약: 아이콘(있으면) + 이름 — 옛 보상표의 표 고르기 버튼과 같은 모양 */
+    private View pill(String id, String name, JSONObject icn, boolean on) {
+        Data data = p.data;
+        LinearLayout b = Ui.row(p.ctx);
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        b.setPadding(Ui.dp(icn == null ? 12 : 6), Ui.dp(5), Ui.dp(12), Ui.dp(5));
+        b.setBackground(on ? Ui.round(Ui.AC_SOFT, 999) : Ui.round(Ui.BG2, 999));
+        if (icn != null) {
+            Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 24, false);
+            if (!icn.optString("t").isEmpty()) { Widgets.IconRow.E e = new Widgets.IconRow.E(); e.b = Icons.get('t', icn.optString("t")); ic.es.add(e); }
+            else if (!icn.optString("u").isEmpty()) ic.es.add(Widgets.unitEntry(data, icn.optString("u"), null, null, null));
+            else if (!icn.optString("a").isEmpty()) {
+                Widgets.IconRow.E e = new Widgets.IconRow.E(); e.b = p.augIcon(icn.optString("a"));
+                Data.Aug da = data.augs.get(icn.optString("a"));
+                if (da != null) e.border = Panel.rarityColor(da.rarity);
+                ic.es.add(e);
+            }
+            b.addView(ic);
+        }
+        TextView n = Ui.line(p.ctx, name, 13, on ? Ui.AC : Ui.TX2, on);
+        if (icn != null) n.setPadding(Ui.dp(6), 0, 0, 0);
+        b.addView(n);
+        b.setOnClickListener(x -> { Prefs.rewardTab = id; jumpToBody = true; p.render(); });
+        return b;
+    }
+
+    /** 한 항목의 본문 */
+    private void renderPage(JSONObject pg, LinearLayout body) {
+        if (pg.has("hand")) { // lolchess 를 못 받아 손 json 표로 대신한 항목
+            handTable(pg.optJSONObject("hand"), body);
+            body.addView(footer("손으로 정리한 표 (lolchess 를 못 받아 대신)"));
+            return;
+        }
+        if ("aug".equals(pg.optString("info"))) { // 증강 등급 확률은 정보 탭 자료로
+            if (!new InfoFeature(p).augCards(body)) body.addView(p.note("자료가 없습니다."));
+            body.addView(footer("정보 탭 「증강 등급」과 같은 자료"));
+            return;
+        }
+        if (pg.has("unlock")) { unlock(pg.optJSONArray("unlock"), body); body.addView(footer("lolchess")); return; }
+        JSONArray bl = pg.optJSONArray("b");
+        for (int i = 0; bl != null && i < bl.length(); i++) {
+            JSONObject b = bl.optJSONObject(i);
+            if (b.has("h")) {
+                int h = b.optInt("h");
+                TextView t = Ui.line(p.ctx, b.optString("t"), h <= 3 ? 13.5f : 12.5f, h <= 3 ? Ui.TX : Ui.TX2, true);
+                t.setPadding(Ui.dp(2), Ui.dp(h <= 3 ? 12 : 8), 0, Ui.dp(h <= 3 ? 6 : 4));
+                body.addView(t);
+            } else if (b.has("p")) {
+                if (b.has("li")) body.addView(liRow(b), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+                else body.addView(p.note(b.optString("p")), Ui.margins(Ui.lp(-1, -2), 2, 0, 2, 4));
+            } else if (b.has("li")) body.addView(liRow(b), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+            else if (b.has("rw")) {
+                LinearLayout card = Ui.row(p.ctx);
+                card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+                card.setBackground(Ui.round(Ui.CARD, 10));
+                card.addView(parts(b.optJSONArray("rw"), false), Ui.lpw(0, -2, 1));
+                body.addView(card, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+            } else if (b.has("tb")) body.addView(table(b.optJSONObject("tb")), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+        }
+        String up = pg.optString("up");
+        body.addView(footer((up.isEmpty() ? "" : "최근 업데이트 " + up + " · ") + "lolchess"));
+    }
+
+    private View footer(String s) {
+        TextView n = p.note("출처: " + s);
+        n.setPadding(Ui.dp(2), Ui.dp(8), 0, 0);
+        return n;
+    }
+
+    /** 목록 항목 (시작 조우자 등): 값 태그 + 이름 + 설명 — 보상표 카드 모양 */
+    private View liRow(JSONObject b) {
+        LinearLayout card = Ui.col(p.ctx);
+        card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+        card.setBackground(Ui.round(Ui.CARD, 10));
+        LinearLayout top = Ui.row(p.ctx);
+        top.addView(Ui.text(p.ctx, b.optString("li"), 13.5f, Ui.TX, true), Ui.lpw(0, -2, 1));
+        if (!b.optString("v").isEmpty()) top.addView(Ui.line(p.ctx, b.optString("v"), 12, Ui.AC, true));
+        card.addView(top);
+        if (!b.optString("p").isEmpty()) { TextView d = p.note(b.optString("p")); d.setPadding(0, Ui.dp(3), 0, 0); card.addView(d); }
+        return card;
+    }
+
+    /** 보상 칸 조각들: 보상은 칩, 사이 글자(「OR」 등)는 글자 그대로 */
+    private View parts(JSONArray a, boolean end) {
+        Widgets.Flow f = new Widgets.Flow(p.ctx, 5, 4);
+        if (a == null) return f;
+        if (a.length() == 1 && a.optJSONObject(0).has("s")) { // 글자 하나뿐인 칸 (숫자 등)
+            TextView t = Ui.text(p.ctx, a.optJSONObject(0).optString("s"), 12.5f, Ui.TX, false);
+            if (end) t.setGravity(Gravity.END);
+            return t;
+        }
+        for (int j = 0; j < a.length(); j++) {
+            JSONObject o = a.optJSONObject(j);
+            if (o.has("s")) { TextView t = Ui.line(p.ctx, o.optString("s"), 12, Ui.TX2, false); t.setPadding(0, Ui.dp(4), 0, 0); f.addView(t); }
+            else f.addView(chip(o));
+        }
+        return f;
+    }
+
+    /** 표: 「확률 | 보상」 두 칸이면 지금 보상표의 단계 카드 줄 모양, 그 밖은 머리줄 + 칸 (넓으면 가로로 밀기) */
+    private View table(JSONObject tb) {
+        JSONArray head = tb.optJSONArray("head"), rows = tb.optJSONArray("rows");
+        int n = head == null ? 0 : head.length();
+        for (int i = 0; rows != null && i < rows.length(); i++) n = Math.max(n, rows.optJSONArray(i).length());
+        LinearLayout card = Ui.col(p.ctx);
+        card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+        card.setBackground(Ui.round(Ui.CARD, 10));
+        boolean probTable = n == 2 && head != null && head.length() == 2 && "확률".equals(head.optString(0));
+        if (probTable) {
+            for (int i = 0; i < rows.length(); i++) {
+                JSONArray r = rows.optJSONArray(i);
+                LinearLayout line = Ui.row(p.ctx);
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                TextView h = Ui.line(p.ctx, cellText(r.optJSONArray(0)), 12, Ui.AC, true);
+                h.setMinWidth(Ui.dp(46));
+                h.setPadding(0, 0, Ui.dp(6), 0);
+                line.addView(h);
+                line.addView(parts(r.optJSONArray(1), false), Ui.lpw(0, -2, 1));
+                card.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 4, 0, 0));
+            }
+            return card;
+        }
+        int avail = p.widthDp - 44;
+        int colW = Math.max(64, avail / Math.max(1, n));
+        boolean wide = colW * n > avail;
+        if (wide) colW = 72;
+        LinearLayout grid = Ui.col(p.ctx);
+        if (head != null && head.length() > 0) {
+            LinearLayout hr = Ui.row(p.ctx);
+            hr.setPadding(0, 0, 0, Ui.dp(6));
+            for (int k = 0; k < n; k++) {
+                TextView t = Ui.text(p.ctx, head.optString(k), 11, Ui.TX3, false);
+                if (k > 0) t.setGravity(Gravity.END);
+                hr.addView(t, Ui.lp(Ui.dp(colW), -2));
+            }
+            grid.addView(hr);
+        }
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONArray r = rows.optJSONArray(i);
+            if (i > 0) grid.addView(Ui.divider(p.ctx));
+            LinearLayout line = Ui.row(p.ctx);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setPadding(0, Ui.dp(5), 0, Ui.dp(5));
+            for (int k = 0; k < n; k++) {
+                JSONArray c = r.optJSONArray(k);
+                View cell;
+                if (c == null) cell = new View(p.ctx); // 위 칸과 합친 칸
+                else if (k == 0 && c.length() == 1 && c.optJSONObject(0).has("s")) cell = Ui.text(p.ctx, c.optJSONObject(0).optString("s"), 12.5f, Ui.TX2, true);
+                else cell = parts(c, k > 0);
+                line.addView(cell, Ui.lp(Ui.dp(colW), -2));
+            }
+            grid.addView(line);
+        }
+        if (wide) card.addView(p.hscroll(grid)); else card.addView(grid);
+        return card;
+    }
+
+    private static String cellText(JSONArray c) {
+        if (c == null) return "";
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < c.length(); i++) { JSONObject o = c.optJSONObject(i); String t = o.has("s") ? o.optString("s") : o.optString("t"); if (!t.isEmpty()) b.append(b.length() > 0 ? " " : "").append(t); }
+        return b.toString();
+    }
+
+    /** 챔피언 해금 조건: 코스트 고르기 → 챔피언별 조건 */
+    private void unlock(JSONArray list, LinearLayout body) {
+        TreeSet<Integer> costs = new TreeSet<>();
+        for (int i = 0; i < list.length(); i++) costs.add(list.optJSONObject(i).optInt("c"));
+        if (!costs.contains(Prefs.rewardCost)) Prefs.rewardCost = costs.first();
+        String[][] opts = new String[costs.size()][];
+        int k = 0;
+        for (int c : costs) opts[k++] = new String[]{String.valueOf(c), c + "코스트"};
+        body.addView(p.hscroll(p.chipRow(opts, String.valueOf(Prefs.rewardCost), i -> Prefs.rewardCost = Integer.parseInt(opts[i][0]))), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+        LinearLayout card = Ui.col(p.ctx);
+        card.setPadding(Ui.dp(12), Ui.dp(6), Ui.dp(10), Ui.dp(6));
+        card.setBackground(Ui.round(Ui.CARD, 10));
+        boolean first = true;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject o = list.optJSONObject(i);
+            if (o.optInt("c") != Prefs.rewardCost) continue;
+            if (!first) card.addView(Ui.divider(p.ctx));
+            first = false;
+            LinearLayout r = Ui.row(p.ctx);
+            r.setGravity(Gravity.TOP);
+            r.setPadding(0, Ui.dp(7), 0, Ui.dp(7));
+            if (!o.optString("u").isEmpty()) {
+                Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 32, false);
+                ic.es.add(Widgets.unitEntry(p.data, o.optString("u"), null, null, null));
+                r.addView(ic, Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
+            }
+            LinearLayout col = Ui.col(p.ctx);
+            col.addView(Ui.line(p.ctx, o.optString("n"), 13.5f, Ui.costColor(o.optInt("c")), true));
+            TextView d = p.note(o.optString("d"));
+            d.setPadding(0, Ui.dp(2), 0, 0);
+            col.addView(d);
+            r.addView(col, Ui.lpw(0, -2, 1));
+            card.addView(r);
+        }
+        body.addView(card);
+    }
+
+    // ================= 옛 형식: 손으로 관리하던 표 =================
+
+    /** 손 json 표 하나 (설명 + 묶음별 단계 카드) */
+    private void handTable(JSONObject cur, LinearLayout body) {
+        JSONArray desc = cur.optJSONArray("desc");
+        if (desc != null) for (int i = 0; i < desc.length(); i++) body.addView(p.note("· " + desc.optString(i)), Ui.margins(Ui.lp(-1, -2), 2, 0, 2, 2));
+        JSONArray groups = cur.optJSONArray("groups");
+        for (int g = 0; groups != null && g < groups.length(); g++) {
+            JSONObject grp = groups.optJSONObject(g);
+            TextView gt = Ui.line(p.ctx, grp.optString("title"), 13.5f, Ui.TX, true);
+            gt.setPadding(Ui.dp(2), Ui.dp(12), 0, Ui.dp(6));
+            body.addView(gt);
+            JSONArray tiers = grp.optJSONArray("tiers");
+            for (int k = 0; tiers != null && k < tiers.length(); k++) body.addView(tier(tiers.optJSONObject(k)), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+        }
+    }
+
+    private void renderTables(LinearLayout v) {
         Data data = p.data;
         JSONArray tables = data.rewardTables;
         JSONObject cur = tables.optJSONObject(0);
@@ -65,17 +357,7 @@ final class RewardsFeature {
         LinearLayout body = Ui.col(p.ctx);
         body.setPadding(Ui.dp(10), Ui.dp(2), Ui.dp(10), Ui.dp(14));
         sv.addView(body);
-        JSONArray desc = cur.optJSONArray("desc");
-        if (desc != null) for (int i = 0; i < desc.length(); i++) body.addView(p.note("· " + desc.optString(i)), Ui.margins(Ui.lp(-1, -2), 2, 0, 2, 2));
-        JSONArray groups = cur.optJSONArray("groups");
-        for (int g = 0; groups != null && g < groups.length(); g++) {
-            JSONObject grp = groups.optJSONObject(g);
-            TextView gt = Ui.line(p.ctx, grp.optString("title"), 13.5f, Ui.TX, true);
-            gt.setPadding(Ui.dp(2), Ui.dp(12), 0, Ui.dp(6));
-            body.addView(gt);
-            JSONArray tiers = grp.optJSONArray("tiers");
-            for (int k = 0; tiers != null && k < tiers.length(); k++) body.addView(tier(tiers.optJSONObject(k)), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
-        }
+        handTable(cur, body);
         v.addView(sv, Ui.lpw(-1, 0, 1));
         p.setContent(v);
     }
@@ -145,7 +427,7 @@ final class RewardsFeature {
         int n = o.optInt("n", 1);
         String name;
         if (o.has("g")) {
-            name = o.optInt("g") + " 골드";
+            name = o.has("t") ? o.optString("t") : o.optInt("g") + " 골드";
             TextView t = Ui.line(p.ctx, "● " + name, 12, Ui.MID, true);
             t.setPadding(Ui.dp(5), Ui.dp(2), 0, Ui.dp(2));
             c.addView(t);
@@ -154,10 +436,10 @@ final class RewardsFeature {
         Widgets.IconRow ic = null;
         if (o.has("i")) {
             ic = new Widgets.IconRow(p.ctx, 22, false); ic.es.add(Widgets.itemEntry(data, o.optString("i"), null));
-            name = p.itemName(o.optString("i"));
+            name = o.has("t") ? o.optString("t") : p.itemName(o.optString("i"));
         } else if (o.has("u")) {
             ic = new Widgets.IconRow(p.ctx, 22, false); ic.es.add(Widgets.unitEntry(data, o.optString("u"), null, null, null));
-            name = p.unitName(o.optString("u"));
+            name = o.has("t") ? o.optString("t") : p.unitName(o.optString("u"));
         } else name = o.optString("t");
         if (ic != null) c.addView(ic);
         TextView t = Ui.line(p.ctx, name + (n > 1 ? " ×" + n : ""), 12, Ui.TX, false);

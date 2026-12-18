@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SEASON, loadSeason } from "./season/config.mjs";
+import { collectInfo } from "./info.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ASSETS = path.join(ROOT, "app", "src", "main", "assets");
@@ -457,7 +458,7 @@ async function main() {
 
   // ---------- 시즌 전용 기능 (tools/season/set<번호>.mjs) ----------
   const seasonOut = {};
-  seasonFeats.forEach((f, i) => { seasonOut[f] = season.features[f].build(seasonRaw[i], { set, unitBy, itemBy, traitBy, canonT, U, I, usedTraits, r2, r3 }); });
+  seasonFeats.forEach((f, i) => { seasonOut[f] = season.features[f].build(seasonRaw[i], { set, unitBy, itemBy, traitBy, augBy, canonT, U, I, A: (x) => { usedAugs.add(x); return x; }, usedTraits, r2, r3 }); });
 
   // ---------- 아이템 티어 ----------
   const itemCat = (it) => {
@@ -525,6 +526,12 @@ async function main() {
   }
   augTierOut.sort((x, y) => tierRank(x.t) - tierRank(y.t));
 
+  // ---------- 정보 탭 (상점 확률·경험치·골드·증강 등급 등). 실패한 항목만 빠지고, 다 실패하면 info 칸 없이 계속 ----------
+  console.log("  정보 탭 자료 받는 중");
+  const infoOut = await collectInfo({ getJson, SRC, set: SEASON.set, days: DAYS, augBy, usedAugs, log: (m) => console.log(hide(m)) })
+    .catch((e) => { console.warn("  정보 탭 실패 – 빼고 계속:", hide(e.message)); return null; });
+  if (infoOut) console.log("  정보 탭: " + Object.entries(infoOut.src).map(([k, v]) => k + "(" + v + ")").join(", "));
+
   // ---------- 사전 출력 ----------
   console.log("\n[3/5] 사전 정리 중");
   const unitsOut = {};
@@ -559,6 +566,7 @@ async function main() {
     meta: { date, time: new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16), set, patch: String(patchName || ""), games: totalGames, days: +DAYS, rank: RANK_LABEL, ranks: Object.fromEntries([[RANK_LABEL, totalGames], ...Object.entries(rankStats).map(([r, v]) => [r, v.tg])]), updated: compsData.updated },
     season: { set: SEASON.set, features: seasonFeats },
     units: unitsOut, traits: traitsOut, items: itemsOut, augs: augsOut, uL, tL, comps, ...seasonOut, itemTier: itemTierOut, augTier: augTierOut, unitInfo,
+    ...(infoOut ? { info: infoOut } : {}),
   };
   fs.writeFileSync(TR_FILE, JSON.stringify(trCache, null, 1));
   fs.mkdirSync(ASSETS, { recursive: true });

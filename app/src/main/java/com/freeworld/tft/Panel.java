@@ -61,6 +61,7 @@ final class Panel {
     private final CollabFeature collab = new CollabFeature(this);
     /** 시즌 전용 기능: 보상표 (세트 19). 데이터의 season.features 에 "rewards" 가 있을 때만 탭이 보임 */
     private final RewardsFeature rewards = new RewardsFeature(this);
+    private final InfoFeature info = new InfoFeature(this);
 
     Panel(OverlayService s) { svc = s; ctx = s; wm = s.wm; }
 
@@ -244,6 +245,7 @@ final class Panel {
         // 이번 데이터에 없는 시즌 기능 탭이 골라져 있으면 조합으로 돌림 (시즌이 바뀌어 콜라보가 빠진 경우 등)
         if (CollabFeature.ID.equals(Prefs.mode) && !CollabFeature.available(data)) Prefs.mode = "meta";
         if (RewardsFeature.ID.equals(Prefs.mode) && !RewardsFeature.available(data)) Prefs.mode = "meta";
+        if (InfoFeature.ID.equals(Prefs.mode) && !InfoFeature.available(data)) Prefs.mode = "meta"; // info 칸이 없는 옛 데이터
         if ("detail".equals(Prefs.screen) && Prefs.compId != null && data.byId.containsKey(Prefs.compId)) renderDetail();
         else if (CollabFeature.ID.equals(Prefs.screen) && collab.hasDetail()) collab.renderDetail();
         else if ("unit".equals(Prefs.screen) && Prefs.unitPick != null && data.units.containsKey(Prefs.unitPick)) renderUnit();
@@ -455,6 +457,7 @@ final class Panel {
         ms.add(new String[]{"items", "아이템"});
         ms.add(new String[]{"augs", "증강"});
         if (RewardsFeature.available(data)) ms.add(new String[]{RewardsFeature.ID, RewardsFeature.LABEL}); // 시즌 기능: 데이터에 있을 때만
+        if (InfoFeature.available(data)) ms.add(new String[]{InfoFeature.ID, InfoFeature.LABEL}); // data.json 에 info 가 있을 때만
         return ms;
     }
 
@@ -538,6 +541,7 @@ final class Panel {
         if ("units".equals(Prefs.mode)) { renderUnits(v); return; }
         if ("augs".equals(Prefs.mode)) { renderAugTiers(v); return; }
         if (RewardsFeature.ID.equals(Prefs.mode)) { rewards.renderList(v); return; }
+        if (InfoFeature.ID.equals(Prefs.mode)) { info.renderList(v); return; }
 
         // 검색창
         LinearLayout sb = Ui.row(ctx);
@@ -966,7 +970,7 @@ final class Panel {
             h.units.invalidate();
             h.avg.setText(Ui.f2(c.avg));
             h.avg.setTextColor(Ui.avgColor(c.avg));
-            // MetaTFT 순서: 평균 등수(위 큰 숫자) → 픽률 → 승률 → 순방률
+            // 통계 사이트와 같은 순서: 평균 등수(위 큰 숫자) → 픽률 → 승률 → 순방률
             h.stat.setText(wideRow ? "픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + "\n순방률 " + Ui.pct0(c.top4)
                     : "픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + " · 순방률 " + Ui.pct0(c.top4));
             return conv;
@@ -1143,7 +1147,7 @@ final class Panel {
         return n.toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT)) || (Hangul.isCho(q) && Hangul.cho(n).contains(q));
     }
 
-    private LinearLayout chipRow(String[][] opts, String cur, IntAction act) {
+    LinearLayout chipRow(String[][] opts, String cur, IntAction act) {
         LinearLayout r = Ui.row(ctx);
         for (int i = 0; i < opts.length; i++) {
             final int k = i;
@@ -1233,12 +1237,12 @@ final class Panel {
         setContent(v);
     }
 
-    private Bitmap augIcon(String api) {
+    Bitmap augIcon(String api) {
         Data.Aug da = data.augs.get(api);
         return Icons.aug(api, da == null ? null : da.rarity);
     }
 
-    private static int rarityColor(String r) {
+    static int rarityColor(String r) {
         switch (r) {
             case "silver": return 0xFFAEB9C4;
             case "gold": return 0xFFE2B347;
@@ -1487,7 +1491,7 @@ final class Panel {
     }
 
     /** 작은 통계 칸 (큰 숫자 + 설명) */
-    private View statMini(String big, String small, int color) {
+    View statMini(String big, String small, int color) {
         LinearLayout c = Ui.col(ctx);
         c.setGravity(Gravity.CENTER_HORIZONTAL);
         TextView a = Ui.line(ctx, big, 14.5f, color, true);
@@ -2181,7 +2185,7 @@ final class Panel {
             dc.addView(infoRow("조합 통계", "목록 위 '통계'에서 티어 변경 (플래티넘+ ~ 마스터+)"));
         }
         dc.addView(infoRow("조합 수", "메타 " + data.comps.size() + "개" + (CollabFeature.available(data) ? " · " + CollabFeature.LABEL + " " + data.collabs.size() + "개" : "")
-                + (RewardsFeature.available(data) ? " · " + RewardsFeature.LABEL + " " + data.rewardTables.length() + "개" : "")));
+                + (RewardsFeature.available(data) ? " · " + RewardsFeature.LABEL + " " + RewardsFeature.count(data) + "개" : "")));
         int bt = ctx.getResources().getIdentifier("build_time", "string", Panel.class.getPackage().getName());
         dc.addView(infoRow("앱 버전", bt != 0 ? ctx.getString(bt) : String.valueOf(Updater.myVersionCode(ctx))));
         dc.addView(bullets("매일 자정에 통계 데이터가 새로 만들어집니다",
@@ -2234,7 +2238,7 @@ final class Panel {
         setContent(v);
     }
 
-    private interface IntAction { void run(int i); }
+    interface IntAction { void run(int i); }
 
     private boolean showSituHelp = false; // 상황별 조합 설명 펼침
 

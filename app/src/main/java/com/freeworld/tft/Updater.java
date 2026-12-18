@@ -82,15 +82,43 @@ final class Updater {
         try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
     }
 
-    /** 내려받은 데이터가 앱 기본 데이터보다 새로우면 그걸 씀 */
-    static boolean useDownloaded(Context c) {
-        String d = sp(c).getString("fileDate", "");
-        return dataFile(c).exists() && d.compareTo(bundledDate(c)) > 0;
+    private static String bundledTime;
+
+    /** 앱에 들어 있는 기본 데이터의 수집 시각 (data.json 의 meta.time, "HH:mm"). 없던 옛 형식이면 "" */
+    static synchronized String bundledTime(Context c) {
+        if (bundledTime != null) return bundledTime;
+        String t = "";
+        try (InputStream in = c.getAssets().open("data.json")) {
+            byte[] head = new byte[512]; // meta 가 파일 맨 앞에 있음
+            int n = in.read(head);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"time\":\"(\\d\\d:\\d\\d)\"").matcher(new String(head, 0, Math.max(0, n), StandardCharsets.UTF_8));
+            if (m.find()) t = m.group(1);
+        } catch (Exception ignored) {}
+        return bundledTime = t;
     }
 
-    /** 지금 쓰고 있는 데이터 날짜 */
+    /**
+     * (날짜 d1, 시각 t1) 이 (d2, t2) 보다 새것인지. 날짜가 같으면 시각으로 (둘 다 있을 때만 — 시각이 없는 옛 형식은 날짜만 비교)
+     * 같은 날 서버에서 다시 수집한 데이터도 받게 함
+     */
+    static boolean newer(String d1, String t1, String d2, String t2) {
+        int c = d1.compareTo(d2);
+        if (c != 0) return c > 0;
+        return !t1.isEmpty() && !t2.isEmpty() && t1.compareTo(t2) > 0;
+    }
+
+    /** 내려받은 데이터가 앱 기본 데이터보다 새로우면 그걸 씀 */
+    static boolean useDownloaded(Context c) {
+        SharedPreferences sp = sp(c);
+        return dataFile(c).exists() && newer(sp.getString("fileDate", ""), sp.getString("fileTime", ""), bundledDate(c), bundledTime(c));
+    }
+
+    /** 지금 쓰고 있는 데이터 날짜 (+ 시각) */
     static String currentLabel(Context c) {
-        return useDownloaded(c) ? sp(c).getString("fileDate", "") : bundledDate(c);
+        boolean dl = useDownloaded(c);
+        String d = dl ? sp(c).getString("fileDate", "") : bundledDate(c);
+        String t = dl ? sp(c).getString("fileTime", "") : bundledTime(c);
+        return t.isEmpty() ? d : d + " " + t;
     }
 
     /** 설치된 앱의 버전 번호 (yyMMddHH) */
@@ -123,7 +151,7 @@ final class Updater {
             String msg; boolean changed = false;
             try {
                 JSONObject ver = new JSONObject(new String(get(BASE + "version.json"), StandardCharsets.UTF_8));
-                String remote = ver.optString("date");
+                String remote = ver.optString("date"), remoteTime = ver.optString("time");
                 // 새 버전 알림과 공지 (없으면 지움)
                 JSONObject ap = ver.optJSONObject("app"), nt = ver.optJSONObject("notice");
                 sp.edit()
@@ -136,11 +164,12 @@ final class Updater {
                         .putString("creatorLink", ver.optJSONObject("creator") == null ? "" : ver.optJSONObject("creator").optString("link"))
                         .apply();
                 log("app=" + ap + " notice=" + (nt == null ? null : nt.optString("id")));
-                String local = useDownloaded(app) ? sp.getString("fileDate", "") : bundledDate(app);
-                log("remote=" + remote + " local=" + local);
-                if (remote.compareTo(local) <= 0) {
-                    String tm = remote.equals(local) ? ver.optString("time") : "";
-                    msg = "이미 최신 데이터입니다 (" + local + (tm.isEmpty() ? "" : " " + tm) + ")";
+                boolean dl = useDownloaded(app);
+                String local = dl ? sp.getString("fileDate", "") : bundledDate(app);
+                String localTime = dl ? sp.getString("fileTime", "") : bundledTime(app);
+                log("remote=" + remote + " " + remoteTime + " local=" + local + " " + localTime);
+                if (!newer(remote, remoteTime, local, localTime)) {
+                    msg = "이미 최신 데이터입니다 (" + local + (localTime.isEmpty() ? "" : " " + localTime) + ")";
                     // 같은 날짜 데이터인데 랭크별 통계만 아직 없으면 (이 기능이 없던 판에서 받은 경우) 그것만 받음
                     if (remote.equals(local) && useDownloaded(app) && ver.optBoolean("ranks") && !ranksFresh(app, remote) && fetchRanks(app, remote)) {
                         Data.reset();
@@ -152,6 +181,7 @@ final class Updater {
                     byte[] body = get(BASE + "data.json");
                     JSONObject test = new JSONObject(new String(body, StandardCharsets.UTF_8));
                     if (!remote.equals(test.getJSONObject("meta").optString("date"))) throw new Exception("데이터 날짜 불일치");
+                    String gotTime = test.getJSONObject("meta").optString("time", remoteTime);
                     test = null;
                     // 2) 아이콘: 앱에 없고 아직 안 받은 것만 받음. 더 이상 안 쓰는 아이콘은 지움
                     JSONArray icons = ver.optJSONArray("icons");
@@ -178,10 +208,10 @@ final class Updater {
                     if (ver.optBoolean("ranks")) rk = fetchRanks(app, remote);
                     else ranksFile(app).delete(); // 이번 데이터에 랭크별 통계가 없음: 예전 날짜 파일은 지움
                     log("ranks=" + rk);
-                    sp.edit().putString("fileDate", remote).apply();
+                    sp.edit().putString("fileDate", remote).putString("fileTime", gotTime).apply();
                     Data.reset();
                     changed = true;
-                    msg = "데이터를 최신으로 바꿨습니다 (" + ver.optString("patch") + " 패치 · " + remote + (got > 0 ? " · 새 아이콘 " + got + "개" : "") + ")";
+                    msg = "데이터를 최신으로 바꿨습니다 (" + ver.optString("patch") + " 패치 · " + remote + (gotTime.isEmpty() ? "" : " " + gotTime) + (got > 0 ? " · 새 아이콘 " + got + "개" : "") + ")";
                 }
                 sp.edit().putLong("lastCheckMs", System.currentTimeMillis()).apply();
             } catch (Exception e) {

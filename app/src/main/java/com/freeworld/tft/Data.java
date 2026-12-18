@@ -240,6 +240,10 @@ final class Data {
     final Map<String, UnitInfo> unitInfo = new HashMap<>();
     /** 시즌 기능 「보상표」 (특성·기물별 무작위 보상) – 화면에서 바로 읽도록 JSON 그대로 */
     JSONArray rewardTables;
+    /** 보상표 (lolchess 형식): 메뉴 순서대로 페이지들. 없으면 null — 옛 데이터는 rewardTables 만 있음 */
+    JSONArray rewardPages;
+    /** 「정보」 탭 (상점 확률·경험치·골드·증강 등급 등) – 옛 데이터에는 없음(null) */
+    JSONObject info;
 
     private static Data instance;
 
@@ -512,6 +516,8 @@ final class Data {
         }
         JSONObject rw = root.optJSONObject("rewards");
         d.rewardTables = rw == null ? null : rw.optJSONArray("tables");
+        d.rewardPages = rw == null ? null : rw.optJSONArray("pages");
+        d.info = root.optJSONObject("info");
         root = null;
         d.loadRanks(c);
         return d;

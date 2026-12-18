@@ -44,6 +44,9 @@ final class Prefs {
     static final Set<String> collabPick = new LinkedHashSet<>(); // 콜라보: 고른 챔피언
     static String unitPick = null;        // 유닛 상세
     static String rewardTab = "";         // 보상표: 고른 표 id (빈 값 = 첫 표)
+    static String rewardSide = "season";  // 보상표: 시즌 보상표 / 증강 보상표 (augment)
+    static int rewardCost = 0;            // 보상표 「해금 조건」: 고른 코스트 (0 = 처음 코스트)
+    static String infoTab = "";           // 정보 탭: 고른 묶음 (빈 값 = 첫 묶음)
     static int unitCost = 0;              // 유닛 목록 가격 필터 (0 = 전체)
     static String banner = null;          // 방금 새 데이터를 받았을 때 목록 위에 한 번 보여줄 문구         // 아이템/증강 이름 검색
     static int collabIdx = -1;            // 콜라보 상세

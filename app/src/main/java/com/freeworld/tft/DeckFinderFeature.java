@@ -396,49 +396,51 @@ final class DeckFinderFeature {
         if (r.filtered < 5) fitComps(); // 표본이 적으면 앱 추천 조합에서도 골라 줌
     }
 
+    /** 밸류업 계산 결과 (같은 상징·같은 자료면 다시 계산하지 않음) */
+    private static String fitKey;
+    private static Data fitData;
+    private static List<ValueUp.Res> fitRes;
+
     /**
-     * 고른 상징을 같이 쓰기 좋은 조합: 앱의 추천 조합(조합 탭) 중에서, 그 조합이 실제로 쓰는 상징이면 2점,
-     * 그 상징의 특성을 켜는 조합이면 1점. 맞는 상징 수 → 점수 → 티어 → 평균 등수 순으로 5개까지
+     * 고른 상징을 잘 살리는 조합: 앱의 추천 조합(조합 탭) 하나하나에 고른 상징을 달고 밸류업(ValueUp)을 적용했을 때
+     * 살린 상징 수(조합이 원래 쓰는 상징 + 단계를 올리거나 지켜 준 상징) → 올라간 단계 가치 → 티어 → 평균 등수 순으로 5개까지.
+     * 카드 아래에 「상징 밸류업」 칸(캐리 그대로, 바꿀 자리·바뀐 특성)
      */
     private void fitComps() {
         Data d = p.data;
         List<String> es = new ArrayList<>(sel);
-        List<Object[]> sc = new ArrayList<>();
-        for (Data.Comp c : d.comps) {
-            java.util.Set<String> ce = new java.util.HashSet<>(), ct = new java.util.HashSet<>();
-            if (c.emblems != null) ce.addAll(java.util.Arrays.asList(c.emblems));
-            for (int i = 0; c.traitApi != null && i < c.traitApi.length; i++) if (c.traitLv == null || i >= c.traitLv.length || c.traitLv[i] > 0) ct.add(c.traitApi[i]);
-            int pts = 0, hit = 0;
-            List<String> why = new ArrayList<>();
-            for (String e : es) {
-                String t = BuilderFeature.emblemTrait(d, e);
-                if (ce.contains(e)) { pts += 2; hit++; why.add(shortName(p.itemName(e))); }
-                else if (t != null && ct.contains(t)) { pts += 1; hit++; why.add(shortName(p.itemName(e))); }
+        String key = String.join(",", es);
+        if (fitData != d || !key.equals(fitKey)) {
+            List<ValueUp.Res> rs = new ArrayList<>();
+            for (Data.Comp c : d.comps) {
+                ValueUp.Res r = ValueUp.compute(d, c, es);
+                if (r.used > 0) rs.add(r);
             }
-            if (hit > 0) sc.add(new Object[]{c, hit, pts, String.join("·", why)});
+            String tiers = "SABCD";
+            Collections.sort(rs, (a, b) -> {
+                if (a.used != b.used) return b.used - a.used;
+                if (Math.abs(a.gain - b.gain) > 1e-4f) return Float.compare(b.gain, a.gain);
+                int ta = a.c.tier == null ? 9 : tiers.indexOf(a.c.tier), tb = b.c.tier == null ? 9 : tiers.indexOf(b.c.tier);
+                if (ta < 0) ta = 9; if (tb < 0) tb = 9;
+                if (ta != tb) return ta - tb;
+                return Float.compare(a.c.avg, b.c.avg);
+            });
+            fitData = d; fitKey = key; fitRes = rs;
         }
-        if (sc.isEmpty()) return;
-        String tiers = "SABCD";
-        Collections.sort(sc, (a, b) -> {
-            Data.Comp ca = (Data.Comp) a[0], cb = (Data.Comp) b[0];
-            if ((int) a[1] != (int) b[1]) return (int) b[1] - (int) a[1];
-            if ((int) a[2] != (int) b[2]) return (int) b[2] - (int) a[2];
-            int ta = ca.tier == null ? 9 : tiers.indexOf(ca.tier), tb = cb.tier == null ? 9 : tiers.indexOf(cb.tier);
-            if (ta < 0) ta = 9; if (tb < 0) tb = 9;
-            if (ta != tb) return ta - tb;
-            return Float.compare(ca.avg, cb.avg);
-        });
-        LinearLayout t = Ui.title(p.ctx, "상징과 맞는 추천 조합", "표본이 적어 조합 탭의 추천 조합에서 골랐습니다 · 맞는 상징 많은 순");
+        if (fitRes.isEmpty()) return;
+        LinearLayout t = Ui.title(p.ctx, "상징과 맞는 추천 조합", "표본이 적어 조합 탭의 추천 조합에서 골랐습니다 · 상징을 많이 살리는 순");
         t.setPadding(Ui.dp(4), Ui.dp(12), 0, Ui.dp(6));
         resBox.addView(t);
-        for (int i = 0; i < Math.min(5, sc.size()); i++) {
-            Data.Comp c = (Data.Comp) sc.get(i)[0];
-            TextView w = Ui.line(p.ctx, "맞는 상징 " + sc.get(i)[1] + "/" + es.size() + " · " + sc.get(i)[3], 11.5f, Ui.AC, true);
+        for (int i = 0; i < Math.min(5, fitRes.size()); i++) {
+            ValueUp.Res r = fitRes.get(i);
+            Data.Comp c = r.c;
+            TextView w = Ui.line(p.ctx, "상징 " + r.used + "/" + r.total + " 활용", 11.5f, Ui.AC, true);
             w.setPadding(Ui.dp(4), Ui.dp(2), 0, Ui.dp(3));
             resBox.addView(w);
             View row = p.compRow(c, null, null, this::drawResult);
             row.setOnClickListener(x -> p.openComp(c.id));
-            resBox.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+            resBox.addView(row);
+            resBox.addView(ValueUp.box(p, r), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 12));
         }
     }
 

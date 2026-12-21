@@ -2141,7 +2141,10 @@ final class Panel {
         leftHead.addView(hscroll(lv));
         leftHead.addView(Ui.divider(ctx), Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(1))), 0, 0, 0, 4));
 
-        if (!"custom".equals(Prefs.level)) { View er = embRecommend(c); if (er != null) left.addView(er); }
+        if (!"custom".equals(Prefs.level)) {
+            View er = embRecommend(c); if (er != null) left.addView(er);
+            View vu = ValueUp.detailCard(this, c); if (vu != null) left.addView(vu); // 상징 있을 때 밸류업 (캐리 그대로, 한 자리 바꿈)
+        }
 
         String[] boardUnits = c.units;
         if ("early".equals(Prefs.level)) {

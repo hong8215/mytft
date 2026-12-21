@@ -38,7 +38,7 @@ import java.util.Map;
  *  - 엔터나 「찾기」: lolchess 프로필 화면이 부르는 GET /summoners/{지역}/{이름-태그}/profile (인증 없음, 순위표 밖 사람도 됨)
  *    → 티어·LP·지역 순위(rating.tier.rank)·시즌 판수. 404 면 lolchess 처럼 /rpc/summoner-sync/by-name 으로 한 번 갱신을 부탁하고 다시 봄.
  *    자료 서버가 오류면 순위표 2000위(20쪽)를 다 받아 그 안에서 찾음. 같은 사람은 5분 동안 다시 받지 않음
- *  - 태그를 안 쓰면 지역 기본 태그(한국 #KR1 등)로 찾음
+ *  - 태그를 안 쓰면 자동으로 붙이지 않고 받은 순위표에서만 거름 (lolchess 로 찾기는 「이름#태그」일 때만)
  * 상세 (순위표 줄·찾은 사람 카드를 누르면, 뒤로 가기로 돌아옴):
  *  - GET /summoners/{지역}/{이름-태그}/matches?page=1&size=10 (lolchess 프로필 「최근 게임」과 같은 자료) → 최근 10판
  *    등수·게임 종류·레벨·○시간 전·특성 칩·챔피언 초상(별·아이템)·증강 — 칩/초상 줄은 상징 덱 카드(DeckFinderFeature)의 것을 그대로 씀
@@ -387,8 +387,10 @@ final class LeaderboardFeature {
     private void search() {
         String[] nt = parse(Prefs.tierQuery.trim());
         if (nt[0].isEmpty()) return;
-        Who w = who(region, nt[0], nt[1] != null ? nt[1] : defaultTag(region));
-        w.tagGuessed = nt[1] == null;
+        // 태그는 자동으로 붙이지 않음 (12-21 사용자): 태그가 없으면 받은 순위표에서만 거름
+        if (nt[1] == null || nt[1].isEmpty()) { p.toast("「이름#태그」로 쓰면 순위표 밖 사람도 찾습니다"); return; }
+        Who w = who(region, nt[0], nt[1]);
+        w.tagGuessed = false;
         w.err = null;
         loadProfile(w);
         if (box != null && box.isAttachedToWindow()) draw();
@@ -539,20 +541,21 @@ final class LeaderboardFeature {
     private void searchBox(String q) {
         String[] nt = parse(q);
         if (nt[0].isEmpty()) return;
-        String tag = nt[1] != null ? nt[1] : defaultTag(region);
+        if (nt[1] == null || nt[1].isEmpty()) { // 태그 없음: 찾기 단추 없이 안내만 (태그 자동으로 안 붙임)
+            TextView n = p.note("「이름#태그」로 쓰면 순위표 밖 사람도 찾습니다 · 아래는 받은 순위표에서 이름이 맞는 사람");
+            n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale);
+            n.setTextColor(Ui.TX3);
+            box.addView(n, Ui.margins(Ui.lp(-1, -2), 2, 0, 2, 8));
+            return;
+        }
+        String tag = nt[1];
         Who w = people.get(Who.key(region, nt[0], tag));
         if (w != null && w.loading) { loadingBox(box, "lolchess 에서 「" + nt[0] + "#" + tag + "」 찾는 중…"); return; }
         if (w != null && w.err != null) { errorBox(box, w.err, () -> { w.err = null; loadProfile(w); draw(); }); return; }
         if (w != null && fresh(w)) { resultCard(w); return; }
         TextView b = Ui.primary(p.ctx, "「" + nt[0] + "#" + tag + "」 찾기");
         b.setOnClickListener(x -> { p.hideKeyboard(); search(); });
-        box.addView(b, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, nt[1] == null ? 2 : 8));
-        if (nt[1] == null) {
-            TextView n = p.note("태그를 안 쓰면 #" + tag + " 로 찾습니다 · 아래는 받은 순위표에서 이름이 맞는 사람");
-            n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale);
-            n.setTextColor(Ui.TX3);
-            box.addView(n, Ui.margins(Ui.lp(-1, -2), 2, 0, 2, 8));
-        }
+        box.addView(b, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 8));
     }
 
     /** 찾은 사람 카드: 이름#태그 / 티어·LP / 지역 순위 · 시즌 요약. 누르면 상세 */

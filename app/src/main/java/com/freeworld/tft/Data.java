@@ -73,7 +73,7 @@ final class Data {
         String[] recAug = new String[0], recAugTier = new String[0];  // 통계 사이트 추천 증강 (S·A)
         String[] trDay = new String[0]; int[] trN = new int[0]; float[] trAvg = new float[0], trPick = new float[0]; // 날짜별 추세
         String[] rsRank = new String[0]; int[] rsN = new int[0]; float[] rsAvg = new float[0], rsPick = new float[0]; // 랭크별 성적
-        /** 상승세 정렬 값: 최근 2일 픽률 ÷ 그 앞 날들 픽률 - 1 (추세가 모자라면 NaN) */
+        /** 상승세 정렬 값: (최근 2일 픽률 ÷ 그 앞 날들 픽률 - 1) + (그 앞 평균 등수 - 최근 2일 평균 등수) × 2 (추세가 모자라면 NaN) */
         float rise = Float.NaN;
         // 검색용
         Set<String> sUnits = new HashSet<>(), sTraits = new HashSet<>(), sItems = new HashSet<>();
@@ -501,10 +501,12 @@ final class Data {
             c2.trDay = new String[trn]; c2.trN = new int[trn]; c2.trAvg = new float[trn]; c2.trPick = new float[trn];
             for (int j = 0; j < trn; j++) { JSONArray x = trd.getJSONArray(j); c2.trDay[j] = x.optString(0); c2.trN[j] = x.optInt(1); c2.trAvg[j] = (float) x.optDouble(2); c2.trPick[j] = (float) x.optDouble(3); }
             if (trn >= 4) {
+                // 픽률이 오른 정도 + 평균 등수가 좋아진 정도를 함께 봄 (평균 등수 0.1 좋아짐 ≈ 픽률 20% 오름으로 같은 무게)
                 float rec = (c2.trPick[trn - 1] + c2.trPick[trn - 2]) / 2f, prev = 0;
-                for (int j = 0; j < trn - 2; j++) prev += c2.trPick[j];
-                prev /= trn - 2;
-                if (prev > 0) c2.rise = rec / prev - 1f;
+                float recA = (c2.trAvg[trn - 1] + c2.trAvg[trn - 2]) / 2f, prevA = 0;
+                for (int j = 0; j < trn - 2; j++) { prev += c2.trPick[j]; prevA += c2.trAvg[j]; }
+                prev /= trn - 2; prevA /= trn - 2;
+                if (prev > 0) c2.rise = (rec / prev - 1f) + (prevA - recA) * 2f;
             }
             JSONArray rsd = o.optJSONArray("rs");
             int rsn = rsd == null ? 0 : rsd.length();

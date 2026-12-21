@@ -14,6 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.TreeSet;
 
 /**
@@ -243,6 +245,8 @@ final class RewardsFeature {
             }
             return card;
         }
+        View cards = noteCards(head, rows);
+        if (cards != null) return cards;
         int avail = p.widthDp - 44;
         final int GAP = 12; // 칸 사이 간격(dp): 긴 조건 글과 보상이 붙어 보이지 않게 (예: 트위스티드 페이트 특수 패)
         int colW = Math.max(64, (avail - GAP * Math.max(0, n - 1)) / Math.max(1, n));
@@ -277,6 +281,73 @@ final class RewardsFeature {
         }
         if (wide) card.addView(p.hscroll(grid)); else card.addView(grid);
         return card;
+    }
+
+    /** 「이름 + 조건」 칸이 있는 표 (예: 트위스티드 페이트 특수 패) → 원래 보상표처럼 줄마다 카드:
+     *  왼쪽 「1. 조커 한가득」 + 조건 글 + 조건에 나온 챔피언 초상화, 오른쪽 보상. 그런 표가 아니면 null */
+    private View noteCards(JSONArray head, JSONArray rows) {
+        if (rows == null || rows.length() == 0) return null;
+        int nameCol = -1;
+        JSONArray r0 = rows.optJSONArray(0);
+        for (int k = 0; r0 != null && k < r0.length(); k++) {
+            JSONArray c = r0.optJSONArray(k);
+            if (c != null && c.length() == 1 && c.optJSONObject(0).has("d")) { nameCol = k; break; }
+        }
+        if (nameCol < 0) return null;
+        LinearLayout out = Ui.col(p.ctx);
+        for (int i = 0; i < rows.length(); i++) {
+            JSONArray r = rows.optJSONArray(i);
+            JSONArray nc = r.optJSONArray(nameCol);
+            if (nc == null || nc.length() == 0) return null;
+            JSONObject no = nc.optJSONObject(0);
+            String pre = nameCol > 0 ? cellText(r.optJSONArray(0)) : "";
+            String label = (pre.isEmpty() ? "" : pre + ". ") + no.optString("s");
+            String cond = no.optString("d");
+            JSONArray rw = r.optJSONArray(r.length() - 1);
+            LinearLayout card = Ui.row(p.ctx);
+            card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+            card.setBackground(Ui.round(Ui.CARD, 10));
+            LinearLayout left = Ui.col(p.ctx);
+            left.addView(Ui.text(p.ctx, label, 13.5f, Ui.MID, true));
+            if (!cond.isEmpty()) left.addView(Ui.text(p.ctx, cond, 11.5f, Ui.TX2, false));
+            // 조건 글에 이름이 그대로 나온 챔피언만 초상화로 (긴 이름부터, 겹치는 이름은 한 번만)
+            List<String> cu = condUnits(cond);
+            if (!cu.isEmpty()) {
+                Widgets.Flow f = new Widgets.Flow(p.ctx, 2, 2);
+                for (String u : cu) {
+                    Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 22, false);
+                    ic.es.add(Widgets.unitEntry(p.data, u, null, null, null));
+                    f.addView(ic);
+                }
+                left.addView(f, Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 0));
+            }
+            card.addView(left, new LinearLayout.LayoutParams(Ui.dp(p.widthDp >= 520 ? 150 : 108), -2));
+            View right = rw == null ? new View(p.ctx) : parts(rw, false);
+            card.addView(right, Ui.margins(Ui.lpw(0, -2, 1), 10, 0, 0, 0));
+            out.addView(card, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, i == rows.length() - 1 ? 0 : 6));
+        }
+        return out;
+    }
+
+    private List<String> condUnits(String cond) {
+        List<String> out = new ArrayList<>();
+        if (cond.isEmpty()) return out;
+        List<Data.Unit> us = new ArrayList<>(p.data.units.values());
+        us.sort((a, b) -> b.name.length() - a.name.length());
+        String rest = cond;
+        Set<String> seen = new HashSet<>();
+        for (Data.Unit u : us) {
+            if (u.cost <= 0 || u.name.isEmpty() || seen.contains(u.name)) continue;
+            int at = rest.indexOf(u.name);
+            if (at < 0) continue;
+            seen.add(u.name);
+            out.add(u.api);
+            rest = rest.substring(0, at) + " " + rest.substring(at + u.name.length());
+        }
+        // 조건 글에 나온 순서대로
+        final String c0 = cond;
+        out.sort((a, b) -> c0.indexOf(p.data.units.get(a).name) - c0.indexOf(p.data.units.get(b).name));
+        return out;
     }
 
     private static String cellText(JSONArray c) {

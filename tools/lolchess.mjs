@@ -262,7 +262,13 @@ export function convertRewards(raw, ctx) {
     else if (!o.u && !o.i) o.t = r.label || r.key; // 우리 사전에 없는 아이디: 원본 글자 그대로
     return o;
   };
-  const cellOut = (c) => (c ? rewardParts(c.html).map((x) => (x.s !== undefined ? { s: x.s } : reward(x))) : null);
+  const cellOut = (c) => {
+    if (!c) return null;
+    // 「이름 <span class="note">조건</span>」 칸 (예: 트위스티드 페이트 특수 패): 이름과 조건을 나눠 둠 → 앱이 원래 보상표처럼 단계 카드로 그림
+    const nm = c.html.match(/^([\s\S]*?)<span[^>]*class="note"[^>]*>([\s\S]*?)<\/span>\s*$/);
+    if (nm && !/data-reward-key=/.test(c.html)) { const t = text(nm[1]), d = text(nm[2]); if (t && d) return [{ s: t, d }]; }
+    return rewardParts(c.html).map((x) => (x.s !== undefined ? { s: x.s } : reward(x)));
+  };
   // 페이지 아이콘: 이름이 특성·챔피언·증강 이름과 정확히 같을 때만 (애매하면 아이콘 없음)
   const iconOf = (name) => {
     const t = Object.values(traitBy).filter((x) => x.name === name);

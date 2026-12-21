@@ -291,6 +291,8 @@ final class DeckFinderFeature {
                 if (sel.contains(it.api)) sel.remove(it.api);
                 else if (sel.size() < MAX) sel.add(it.api);
                 else { p.toast("상징은 " + MAX + "개까지 고를 수 있습니다"); return; }
+                // 상징 4개 이상이면 판 수가 확 줄어 (4개 ≈ 8판) 최소 표본을 1판으로 (빼도 그대로 둠, 칩으로 다시 바꿀 수 있음)
+                if (sel.contains(it.api) && sel.size() >= 4 && minPlays > 1) { minPlays = 1; p.toast("상징이 많아 최소 표본을 1판으로 바꿨습니다"); }
                 changed();
             });
             chip.setOnLongClickListener(x -> { p.openItem(it.api); return true; }); // 길게 = 아이템 설명

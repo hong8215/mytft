@@ -66,6 +66,8 @@ final class Panel {
     private final BuilderFeature builder = new BuilderFeature(this);
     /** 아이템·증강 상세 + 화면 쌓기 (아이템·증강·챔피언·조합 상세를 서로 오가고 뒤로 가기는 쌓인 순서대로) */
     private final ItemAugFeature itemAug = new ItemAugFeature(this);
+    /** 증강 탭 「3개 비교」 (AugPickFeature) */
+    private final AugPickFeature augPick = new AugPickFeature(this);
     View rootView() { return root; }
     void openItem(String api) { itemAug.openItem(api); }
     void openAug(String api) { itemAug.openAug(api); }
@@ -261,6 +263,7 @@ final class Panel {
         else if ("unit".equals(Prefs.screen) && Prefs.unitPick != null && data.units.containsKey(Prefs.unitPick)) renderUnit();
         else if (ItemAugFeature.ITEM.equals(Prefs.screen) && itemAug.hasItem()) itemAug.renderItem();
         else if (ItemAugFeature.AUG.equals(Prefs.screen) && itemAug.hasAug()) itemAug.renderAug();
+        else if (AugPickFeature.ID.equals(Prefs.screen)) augPick.render();
         else if ("settings".equals(Prefs.screen)) renderSettings();
         else { Prefs.screen = "list"; ItemAugFeature.clearStack(); renderList(); }
     }
@@ -1624,7 +1627,13 @@ final class Panel {
     private void renderAugTiers(LinearLayout v) {
         LinearLayout top = Ui.col(ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
-        top.addView(nameFilter("증강 이름 검색"));
+        // 검색칸 옆 「3개 비교」: 증강 3개 중 하나를 고를 때 나란히 비교 (AugPickFeature, 뒤로 가기로 이 탭에 돌아옴)
+        LinearLayout sr = Ui.row(ctx);
+        sr.addView(nameFilter("증강 이름 검색"), Ui.lpw(0, -2, 1));
+        TextView cmp = Ui.primary(ctx, "3개 비교");
+        cmp.setOnClickListener(x -> { itemAug.push(); Prefs.screen = AugPickFeature.ID; render(); });
+        sr.addView(cmp, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        top.addView(sr);
         String[][] rar = {{"all", "전체 등급"}, {"silver", "실버"}, {"gold", "골드"}, {"prismatic", "프리즘"}};
         String[][] rnd = {{"all", "전체 라운드"}, {"2-1", "2-1"}, {"3-2", "3-2"}, {"4-2", "4-2"}};
         String[][] tg = {{"all", "전체 유형"}, {"combat", "전투"}, {"econ", "경제"}, {"items", "아이템"}, {"scaling", "성장"}};

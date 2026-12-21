@@ -31,7 +31,15 @@ final class Widgets {
     static final class IconRow extends View {
         static final class E {
             Bitmap b; String label; int border; int stars; Bitmap[] items; boolean hl; int hlColor; String sub; int subColor; Bitmap badge;
+            /** 누를 때 넘길 것: kind = 'u' 유닛 / 'i' 아이템 / 'a' 증강, api = 이름. itemApis = 아래 작은 아이템 아이콘들 (items 와 같은 순서) */
+            char kind; String api; String[] itemApis;
         }
+        /** 아이콘 하나를 눌렀을 때 (유닛 아래 작은 아이템을 누르면 그 아이템) */
+        interface Tap { void on(char kind, String api); }
+        /** null(기본)이면 누름을 받지 않음 → 줄 전체 누름 등 바깥 동작이 그대로 */
+        Tap tap;
+        private int downIdx = -1, downSub = -1;
+        private float downX, downY;
         final List<E> es = new ArrayList<>();
         final float base; float size; final boolean labels; int gap;
         /** true면 줄을 바꾸지 않고, 넘칠 때 아이콘을 줄여 한 줄에 모두 넣음 (덱 9개 등) */
@@ -82,6 +90,51 @@ final class Widgets {
             cols = Math.max(1, (int) ((w + gap) / cell));
             int rows = (es.size() + cols - 1) / cols;
             setMeasuredDimension(Math.max(w, 1), (int) (Math.max(1, rows) * rowH()));
+        }
+
+        /** (x, y) 에 있는 아이콘: {번호, 작은 아이템 번호(없으면 -1)}. 빈 곳이면 null */
+        private int[] hit(float px, float py) {
+            float cell = size + gap, rh = rowH(), top0 = anyStars() ? Ui.dp(8) : 0;
+            int col = (int) (px / cell), row = (int) (py / rh);
+            if (px < 0 || py < 0 || col >= cols || px - col * cell > size + gap / 2f) return null;
+            int i = row * cols + col;
+            if (i >= es.size()) return null;
+            E e = es.get(i);
+            float ly = py - row * rh - top0, x = col * cell;
+            if (e.items != null && e.itemApis != null && ly > size) {
+                float is = itemSize(), ig = Ui.dp(1), tw = is * e.items.length + ig * (e.items.length - 1);
+                if (ly <= size + Ui.dp(2) + is + Ui.dp(2)) {
+                    int k = (int) ((px - (x + (size - tw) / 2)) / (is + ig));
+                    if (k >= 0 && k < e.items.length && k < e.itemApis.length) return new int[]{i, k};
+                }
+            }
+            return new int[]{i, -1};
+        }
+
+        @Override public boolean onTouchEvent(android.view.MotionEvent ev) {
+            if (tap == null) return super.onTouchEvent(ev);
+            switch (ev.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN: {
+                    int[] h = hit(ev.getX(), ev.getY());
+                    if (h == null) return false; // 빈 곳: 바깥(줄)이 받게
+                    E e = es.get(h[0]);
+                    if (h[1] < 0 && e.api == null) return false;
+                    downIdx = h[0]; downSub = h[1]; downX = ev.getX(); downY = ev.getY();
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_UP: {
+                    int i = downIdx, k = downSub;
+                    downIdx = -1;
+                    float slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                    if (i < 0 || i >= es.size() || Math.abs(ev.getX() - downX) > slop || Math.abs(ev.getY() - downY) > slop) return true;
+                    E e = es.get(i);
+                    if (k >= 0) tap.on('i', e.itemApis[k]);
+                    else tap.on(e.kind, e.api);
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_CANCEL: downIdx = -1; return true;
+                default: return downIdx >= 0;
+            }
         }
 
         @Override protected void onDraw(Canvas c) {
@@ -355,12 +408,14 @@ final class Widgets {
         e.border = du == null ? Ui.LN : Ui.costColor(du.cost);
         e.stars = stars != null && stars.contains(u) ? 3 : 0;
         e.hl = highlight != null && highlight.contains(u);
+        e.kind = 'u'; e.api = u;
         if (itemsFrom != null) {
             Data.Build[] bs = itemsFrom.builds.get(u);
             // 아이템 2개 이상을 드는 유닛만 표시 (게임의 3% 이상, 1개짜리 보조 아이템은 생략)
             if (bs != null && bs.length > 0 && bs[0].n >= itemsFrom.bn * 0.03f && bs[0].items.length >= 2) {
                 e.items = new Bitmap[bs[0].items.length];
                 for (int k = 0; k < e.items.length; k++) e.items[k] = Icons.get('i', bs[0].items[k]);
+                e.itemApis = bs[0].items;
             }
         }
         return e;
@@ -373,6 +428,7 @@ final class Widgets {
         e.label = di == null ? i : di.name;
         e.border = Ui.LN;
         e.sub = sub;
+        e.kind = 'i'; e.api = i;
         return e;
     }
 }

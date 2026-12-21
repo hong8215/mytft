@@ -24,8 +24,12 @@ import java.util.TreeMap;
 final class Data {
     static final class Unit { String api, name; int cost; String[] traits; }
     static final class Trait { String api, name; int[] bp, st; }
-    static final class Item { String api, name; String[] cp; boolean emblem; }
-    static final class Aug { String api, name, tier, rarity; }
+    static final class Item { String api, name; String[] cp; boolean emblem; String desc = "", stat = ""; }  // desc·stat: 게임 자료의 설명·능력치 줄 (옛 데이터는 빈 값)
+    static final class Aug { String api, name, tier, rarity, desc = ""; }
+    /** 아이템 상세: 챔피언 하나가 이 아이템을 들었을 때의 성적. share = 이 아이템을 든 판 중 그 챔피언 비중, delta = 든 판 평균 - 안 든 판 평균 */
+    static final class ItemUnit { String unit, tier; int n; float avg, top4, win, share, delta; }
+    /** 증강 통계: picks = 첫·둘째·셋째 증강으로 골랐을 때 평균 등수 (표본이 적으면 0) */
+    static final class AugStat { int n; float avg, top4, win, pick; float[] picks; }
     static final class Emb { String item, trait; float p, avg; int n; Stat[] holders; }
     static final class UnitInfo { float avg, pick; int n; String[] items; Build[] builds; float[] base; }
     static final class ItemTier { String item, cat, tier, baseTier; float avg, top4, win, f; int n; String[] units; float[] base; boolean hidden; }
@@ -240,6 +244,12 @@ final class Data {
     final List<ItemTier> itemTiers = new ArrayList<>();
     final List<AugTier> augTiers = new ArrayList<>();
     final Map<String, UnitInfo> unitInfo = new HashMap<>();
+    /** 아이템별 챔피언 성적 (기본 기간·기본 랭크만 수집됨, 옛 데이터는 비어 있음) */
+    final Map<String, ItemUnit[]> itemUnits = new HashMap<>();
+    String itemUnitsRank = ""; int itemUnitsDays;
+    /** 증강 통계 (기본 기간·기본 랭크만. 원본 오류로 못 받으면 비어 있음) */
+    final Map<String, AugStat> augStats = new HashMap<>();
+    String augStatRank = ""; int augStatDays;
     /** 시즌 기능 「보상표」 (특성·기물별 무작위 보상) – 화면에서 바로 읽도록 JSON 그대로 */
     JSONArray rewardTables;
     /** 보상표 (lolchess 형식): 메뉴 순서대로 페이지들. 없으면 null — 옛 데이터는 rewardTables 만 있음 */
@@ -338,12 +348,13 @@ final class Data {
         for (Iterator<String> it = im.keys(); it.hasNext(); ) {
             String k = it.next(); JSONObject o = im.getJSONObject(k);
             Item x = new Item(); x.api = k; x.name = o.optString("n"); x.cp = strs(o.optJSONArray("cp")); x.emblem = o.optInt("e") == 1;
+            x.desc = o.optString("d"); x.stat = o.optString("s");
             d.items.put(k, x);
         }
         JSONObject ag = root.getJSONObject("augs");
         for (Iterator<String> it = ag.keys(); it.hasNext(); ) {
             String k = it.next(); JSONObject o = ag.getJSONObject(k);
-            Aug x = new Aug(); x.api = k; x.name = o.optString("n"); x.tier = o.optString("t"); x.rarity = o.optString("r");
+            Aug x = new Aug(); x.api = k; x.name = o.optString("n"); x.tier = o.optString("t"); x.rarity = o.optString("r"); x.desc = o.optString("d");
             d.augs.put(k, x);
         }
         String[] uL = strs(root.optJSONArray("uL"));
@@ -529,6 +540,36 @@ final class Data {
         d.rewardTables = rw == null ? null : rw.optJSONArray("tables");
         d.rewardPages = rw == null ? null : rw.optJSONArray("pages");
         d.info = root.optJSONObject("info");
+        JSONObject idt = root.optJSONObject("itemDetail");
+        JSONObject idi = idt == null ? null : idt.optJSONObject("items");
+        if (idi != null) {
+            d.itemUnitsRank = idt.optString("rank"); d.itemUnitsDays = idt.optInt("days");
+            for (Iterator<String> it = idi.keys(); it.hasNext(); ) {
+                String k = it.next(); JSONArray arr = idi.optJSONArray(k); int m = arr == null ? 0 : arr.length();
+                ItemUnit[] us = new ItemUnit[m];
+                for (int j = 0; j < m; j++) {
+                    JSONArray r = arr.getJSONArray(j); ItemUnit x = new ItemUnit();
+                    x.unit = r.optString(0); x.n = r.optInt(1); x.avg = (float) r.optDouble(2); x.top4 = (float) r.optDouble(3); x.win = (float) r.optDouble(4);
+                    x.share = (float) r.optDouble(5); x.delta = (float) r.optDouble(6); x.tier = r.optString(7);
+                    us[j] = x;
+                }
+                d.itemUnits.put(k, us);
+            }
+        }
+        JSONObject ast = root.optJSONObject("augStat");
+        JSONObject asa = ast == null ? null : ast.optJSONObject("a");
+        if (asa != null) {
+            d.augStatRank = ast.optString("rank"); d.augStatDays = ast.optInt("days");
+            for (Iterator<String> it = asa.keys(); it.hasNext(); ) {
+                String k = it.next(); JSONArray r = asa.optJSONArray(k); if (r == null) continue;
+                AugStat x = new AugStat();
+                x.n = r.optInt(0); x.avg = (float) r.optDouble(1); x.top4 = (float) r.optDouble(2); x.win = (float) r.optDouble(3); x.pick = (float) r.optDouble(4);
+                JSONArray pk = r.optJSONArray(5); int m = pk == null ? 0 : pk.length();
+                x.picks = new float[m];
+                for (int j = 0; j < m; j++) x.picks[j] = (float) pk.optDouble(j);
+                d.augStats.put(k, x);
+            }
+        }
         root = null;
         d.loadRanks(c);
         return d;

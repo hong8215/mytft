@@ -64,6 +64,15 @@ final class Panel {
     private final InfoFeature info = new InfoFeature(this);
     /** 빌더: 챔피언·별·아이템을 담아 특성 단계와 비슷한 통계 조합을 봄 (늘 보임) */
     private final BuilderFeature builder = new BuilderFeature(this);
+    /** 아이템·증강 상세 + 화면 쌓기 (아이템·증강·챔피언·조합 상세를 서로 오가고 뒤로 가기는 쌓인 순서대로) */
+    private final ItemAugFeature itemAug = new ItemAugFeature(this);
+    View rootView() { return root; }
+    void openItem(String api) { itemAug.openItem(api); }
+    void openAug(String api) { itemAug.openAug(api); }
+    void openUnit(String u) { itemAug.openUnit(u); }
+    void goBack() { itemAug.goBack(); }
+    /** 아이콘 줄에 붙이면 유닛·아이템·증강 아이콘을 눌러 그 화면으로 */
+    Widgets.IconRow.Tap nav() { return itemAug.nav; }
 
     Panel(OverlayService s) { svc = s; ctx = s; wm = s.wm; }
 
@@ -235,8 +244,7 @@ final class Panel {
     private void back() {
         if (focusable) { hideKeyboard(); return; }
         if ("list".equals(Prefs.screen)) { svc.closePanel(); return; }
-        Prefs.screen = "list";
-        render();
+        itemAug.goBack(); // 쌓인 화면이 있으면 그리로, 없으면 목록
     }
 
     void render() {
@@ -251,8 +259,10 @@ final class Panel {
         if ("detail".equals(Prefs.screen) && Prefs.compId != null && data.byId.containsKey(Prefs.compId)) renderDetail();
         else if (CollabFeature.ID.equals(Prefs.screen) && collab.hasDetail()) collab.renderDetail();
         else if ("unit".equals(Prefs.screen) && Prefs.unitPick != null && data.units.containsKey(Prefs.unitPick)) renderUnit();
+        else if (ItemAugFeature.ITEM.equals(Prefs.screen) && itemAug.hasItem()) itemAug.renderItem();
+        else if (ItemAugFeature.AUG.equals(Prefs.screen) && itemAug.hasAug()) itemAug.renderAug();
         else if ("settings".equals(Prefs.screen)) renderSettings();
-        else { Prefs.screen = "list"; renderList(); }
+        else { Prefs.screen = "list"; ItemAugFeature.clearStack(); renderList(); }
     }
 
     // ================= 공통 =================
@@ -391,6 +401,7 @@ final class Panel {
             chip.addView(ic);
             chip.addView(Ui.line(ctx, " " + da.name, 12.5f, Ui.TX, false));
             if (da.tier != null && !da.tier.isEmpty()) chip.addView(Ui.line(ctx, "  " + da.tier, 12.5f, Ui.tierColor(da.tier), true));
+            chip.setOnClickListener(x -> itemAug.openAug(a));
             f.addView(chip);
         }
         return f;
@@ -1117,7 +1128,7 @@ final class Panel {
         String label = null;
         if (c.heroAug != null && data.augs.get(c.heroAug) != null) {
             Data.Aug a = data.augs.get(c.heroAug);
-            Widgets.IconRow.E e = new Widgets.IconRow.E(); e.b = augIcon(c.heroAug); e.border = rarityColor(a.rarity); es.add(e);
+            Widgets.IconRow.E e = new Widgets.IconRow.E(); e.b = augIcon(c.heroAug); e.border = rarityColor(a.rarity); e.kind = 'a'; e.api = c.heroAug; es.add(e);
             label = "영웅 · " + a.name;
         } else if (c.emblems != null && c.emblems.length > 0) {
             es.add(Widgets.itemEntry(data, c.emblems[0], null));
@@ -1129,7 +1140,7 @@ final class Panel {
                 for (String a : p.tierAugs[0]) {
                     Data.Aug da = data.augs.get(a);
                     if (da == null || a.contains("HeroAugment")) continue;
-                    Widgets.IconRow.E e = new Widgets.IconRow.E(); e.b = augIcon(a); e.border = rarityColor(da.rarity); es.add(e);
+                    Widgets.IconRow.E e = new Widgets.IconRow.E(); e.b = augIcon(a); e.border = rarityColor(da.rarity); e.kind = 'a'; e.api = a; es.add(e);
                     names.add(da.name);
                     if (es.size() >= 2) break;
                 }
@@ -1144,6 +1155,7 @@ final class Panel {
         r.setBackground(Ui.round((Ui.MID & 0x00FFFFFF) | 0x22000000, 6));
         Widgets.IconRow ic = new Widgets.IconRow(ctx, icon, false);
         ic.es.addAll(es);
+        if (withLabel) ic.tap = itemAug.nav; // 조합 상세 머리줄에서만 (목록 줄은 누르면 조합이 열림)
         r.addView(ic);
         if (withLabel) {
             TextView t = Ui.line(ctx, label, 11, Ui.MID, true);
@@ -1424,6 +1436,7 @@ final class Panel {
                     // 이 아이템을 많이 드는 챔피언 (이름 포함)
                     Widgets.IconRow ur = new Widgets.IconRow(ctx, 28, true);
                     ur.oneLine = true;
+                    ur.tap = itemAug.nav; // 챔피언 아이콘 → 유닛 화면 (줄의 나머지를 누르면 아이템 상세)
                     for (String u : t.units) ur.es.add(Widgets.unitEntry(data, u, null, null, null));
                     mid.addView(ur, Ui.margins(Ui.lp(-1, -2), 0, 3, 0, 0));
                 }
@@ -1447,6 +1460,7 @@ final class Panel {
             }
         };
         lv.setAdapter(ad);
+        lv.setOnItemClickListener((pa, x, pos, id) -> { if (pos >= 0 && pos < rows.size()) itemAug.openItem(rows.get(pos).item); });
         tierRefresh = () -> {
             rows.clear();
             for (Data.ItemTier t : data.itemTiers) {
@@ -1477,7 +1491,7 @@ final class Panel {
         }
     }
 
-    private static String tagName(String t) {
+    static String tagName(String t) {
         switch (t) {
             case "combat": return "전투";
             case "econ": return "경제";
@@ -1550,6 +1564,7 @@ final class Panel {
                     chip.addView(ic);
                     chip.addView(Ui.line(ctx, " " + da.name, 12.5f, Ui.TX, false));
                     if (a.tags.length > 0) chip.addView(Ui.line(ctx, "  " + tagName(a.tags[0]), 10, Ui.TX3, false));
+                    chip.setOnClickListener(x -> itemAug.openAug(a.aug));
                     fl.addView(chip);
                 }
                 row.addView(fl, Ui.margins(Ui.lpw(0, -2, 1), 8, 0, 0, 0));
@@ -1601,7 +1616,7 @@ final class Panel {
                 }
                 Widgets.IconRow ic = new Widgets.IconRow(ctx, 38, true);
                 ic.es.add(Widgets.unitEntry(data, u, null, null, null));
-                ic.setOnClickListener(x -> { Prefs.unitPick = u; Prefs.screen = "unit"; render(); });
+                ic.setOnClickListener(x -> itemAug.openUnit(u));
                 fl.addView(ic);
                 shown++;
             }
@@ -1618,7 +1633,7 @@ final class Panel {
         Data.UnitInfo ui = data.unitInfo.get(u);
         LinearLayout v = Ui.col(ctx);
         LinearLayout h = header();
-        h.addView(circleBtn("‹", x -> { Prefs.screen = "list"; render(); }), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 8, 0));
+        h.addView(circleBtn("‹", x -> itemAug.goBack()), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 8, 0));
         Widgets.IconRow ic = new Widgets.IconRow(ctx, 34, false);
         ic.es.add(Widgets.unitEntry(data, u, null, null, null));
         h.addView(ic);
@@ -1653,6 +1668,7 @@ final class Panel {
                 Widgets.IconRow ir = new Widgets.IconRow(ctx, 30, false);
                 StringBuilder names = new StringBuilder();
                 for (String it : bd.items) { ir.es.add(Widgets.itemEntry(data, it, null)); names.append(names.length() > 0 ? " · " : "").append(itemName(it)); }
+                ir.tap = itemAug.nav;
                 lc.addView(ir);
                 TextView nm = Ui.text(ctx, names, 11, Ui.TX2, false);
                 nm.setPadding(0, Ui.dp(3), 0, 0);
@@ -1673,6 +1689,7 @@ final class Panel {
                 LinearLayout ic2 = card(b, "자주 드는 아이템", "왼쪽일수록 많이 씀");
                 Widgets.IconRow ir = new Widgets.IconRow(ctx, 30, true);
                 for (String it : ui.items) ir.es.add(Widgets.itemEntry(data, it, null));
+                ir.tap = itemAug.nav;
                 ic2.addView(ir);
             }
         }
@@ -1710,6 +1727,7 @@ final class Panel {
     // ================= 상세 화면 =================
 
     void openComp(String id) {
+        if (!"list".equals(Prefs.screen)) itemAug.push(); // 유닛·아이템·증강·다른 조합 상세에서 왔으면 뒤로 가기로 돌아가게
         if (!id.equals(Prefs.compId)) { Prefs.level = "early"; Prefs.tab = "options"; Prefs.boardPick = -1; Prefs.embPick = null; }
         Prefs.compId = id;
         Prefs.screen = "detail";
@@ -1736,7 +1754,7 @@ final class Panel {
 
         // 머리줄: ‹ [S] 이름·태그 … 고정 · 팀코드 · ✕
         LinearLayout h = header();
-        h.addView(circleBtn("‹", x -> { Prefs.screen = "list"; render(); }), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 8, 0));
+        h.addView(circleBtn("‹", x -> itemAug.goBack()), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 8, 0));
         h.addView(Ui.badge(ctx, c.tier));
         LinearLayout nc = Ui.col(ctx);
         nc.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
@@ -1774,7 +1792,9 @@ final class Panel {
         // 최종 덱 (별·아이템 포함) + 통계
         LinearLayout deck = wide ? Ui.row(ctx) : Ui.col(ctx);
         deck.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(6));
-        deck.addView(Widgets.units(ctx, data, c.units, 30, true, stars, c, null), wide ? Ui.lpw(0, -2, 1) : Ui.lp(-1, -2));
+        Widgets.IconRow dk = Widgets.units(ctx, data, c.units, 30, true, stars, c, null);
+        dk.tap = itemAug.nav; // 챔피언 → 유닛 화면, 아래 작은 아이템 → 아이템 상세
+        deck.addView(dk, wide ? Ui.lpw(0, -2, 1) : Ui.lp(-1, -2));
         LinearLayout st = Ui.row(ctx);
         st.addView(statMini(Ui.f2(c.avg), "평균 등수", Ui.avgColor(c.avg)));
         st.addView(statMini(Ui.f2(c.pick), "픽률", Ui.TX));
@@ -1860,6 +1880,7 @@ final class Panel {
     private View carouselRow(Data.Comp c, float size) {
         Widgets.IconRow car = new Widgets.IconRow(ctx, size, false);
         for (Data.ItemP p : c.carousel) car.es.add(Widgets.itemEntry(data, p.item, "×" + Math.max(1, Math.round(p.p))));
+        car.tap = itemAug.nav;
         return car;
     }
 
@@ -1972,8 +1993,10 @@ final class Panel {
                 Data.Aug da = data.augs.get(a);
                 Widgets.IconRow.E e = new Widgets.IconRow.E();
                 e.b = augIcon(a); e.label = da == null ? a : da.name; e.border = da == null ? Ui.BG3 : rarityColor(da.rarity);
+                e.kind = 'a'; e.api = a;
                 ar.es.add(e);
             }
+            ar.tap = itemAug.nav;
             right.addView(ar);
         }
 
@@ -2198,12 +2221,14 @@ final class Panel {
             r.setGravity(Gravity.TOP);
             Widgets.IconRow ur = new Widgets.IconRow(ctx, 32, true);
             ur.es.add(Widgets.unitEntry(data, u, stars, null, null));
+            ur.tap = itemAug.nav;
             r.addView(ur, Ui.lp(Ui.dp(48), -2));
             Widgets.Flow f = new Widgets.Flow(ctx, 12, 6);
             for (Data.Build bd : bs) {
                 LinearLayout one = Ui.col(ctx);
                 Widgets.IconRow ir = new Widgets.IconRow(ctx, 24, false);
                 for (String it : bd.items) ir.es.add(Widgets.itemEntry(data, it, null));
+                ir.tap = itemAug.nav;
                 one.addView(ir);
                 TextView t = Ui.line(ctx, Ui.f2(bd.avg) + " · " + Ui.pct0((float) bd.n / c.bn), 11, Ui.avgColor(bd.avg), true);
                 t.setPadding(0, Ui.dp(2), 0, 0);
@@ -2216,6 +2241,7 @@ final class Panel {
         LinearLayout ti = card(b, "핵심 아이템", "숫자 = 게임당 개수");
         Widgets.IconRow top = new Widgets.IconRow(ctx, 28, true);
         for (Data.ItemP p : c.topItems) top.es.add(Widgets.itemEntry(data, p.item, String.format(Locale.ROOT, "%.2f", p.p)));
+        top.tap = itemAug.nav;
         ti.addView(top);
         LinearLayout car = card(b, "초밥집 우선순위", "×개수 = 필요한 재료 수");
         car.addView(carouselRow(c, 28));
@@ -2229,6 +2255,7 @@ final class Panel {
                 e.subColor = Ui.avgColor(st.avg);
                 r.es.add(e);
             }
+            r.tap = itemAug.nav;
             al.addView(r);
         }
         return b;
@@ -2270,6 +2297,7 @@ final class Panel {
             e.subColor = Ui.avgColor(s.avg);
             us.es.add(e);
         }
+        us.tap = itemAug.nav;
         uc.addView(us);
         if (c.finalLv.length > 0) {
             LinearLayout fc = card(b, "최종 레벨 분포", null);

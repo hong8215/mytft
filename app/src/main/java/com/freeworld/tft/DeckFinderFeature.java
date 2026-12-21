@@ -1,0 +1,580 @@
+package com.freeworld.tft;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 아이템 탭 → 「상징 덱」: lolchess.gg 「상징 덱 탐색기」와 같은 자료.
+ * 상징을 1~3개 고르면 그 상징을 모두 단 보드의 등수 분포·평균 등수와 덱 목록(덱 통계 / 최근 1위 덱)을 보여 줌.
+ *  - 자료는 고를 때마다 휴대폰이 직접 받음 (lolchess 화면이 쓰는 자료 서버에 POST, 인증 없음). 같은 조건은 10분 동안 다시 받지 않음
+ *  - 랭크는 자료 서버가 정함 (지금은 다이아+ 고정, 요청에 랭크 칸이 없음) → 앱의 랭크 선택과 무관하다고 적어 둠
+ *  - 상징 목록·이름·아이콘은 앱 데이터(아이템 중 emblem)를 씀. 앱 키(DA_…_Emblem)가 자료 서버의 ingameKey 와 같음
+ * 모양은 기존 화면 도우미만: card·chip·statStrip·IconRow(별·아이템)·Ui.avgColor·특성 칩 색(Ui.traitColor), 정렬은 조합 탭처럼 「▾」로 펼침
+ */
+final class DeckFinderFeature {
+    static final String ID = "deckfinder";       // Prefs.screen 값
+    static final String API = "https://tft.dakgg.io/api/v1/deck-finder";
+    static final int MAX = 3, LIMIT = 50;
+    static final long CACHE_MS = 10 * 60 * 1000L;
+    static final int[] MIN_PLAYS = {1, 5, 10, 30, 100};   // lolchess 와 같은 고르기
+    static final String[][] SORTS = {{"avgPlacement", "평균 등수"}, {"plays", "게임 수"}, {"winRate", "승률"}, {"topRate", "순방률"}};
+
+    private final Panel p;
+    private static final Handler main = new Handler(Looper.getMainLooper());
+
+    // 고른 것 (메모리 + 작은 저장소: 패널을 닫았다 열어도 유지)
+    static final LinkedHashSet<String> sel = new LinkedHashSet<>();
+    static String view = "all";                  // all = 덱 통계, recent = 최근 1위 덱
+    static String sort = "avgPlacement";
+    static int minPlays = 10;
+    private static boolean loaded, sortOpen;
+
+    /** 받은 결과: 요청 본문(페이지 제외) → 결과 */
+    private static final class Res {
+        JSONObject meta, summary;
+        final List<JSONObject> decks = new ArrayList<>(), recent = new ArrayList<>();
+        int filtered, total;
+        long at;
+    }
+    private static final Map<String, Res> cache = new LinkedHashMap<String, Res>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Res> e) { return size() > 20; }
+    };
+    /** 진행 중 요청 (키), 마지막 오류 (키 → 글) */
+    private static String loadingKey;
+    private static boolean loadingMore;
+    private static String errKey, errMsg;
+    private static int seq;
+
+    private Widgets.Flow grid;
+    private LinearLayout resBox;
+    private TextView sub, selTitle;
+
+    DeckFinderFeature(Panel p) { this.p = p; }
+
+    static boolean available(Data d) { return d != null && season(d) != null && !emblems(d).isEmpty(); }
+
+    /** 자료 서버의 시즌 이름 ("set19") */
+    static String season(Data d) {
+        int n = d.seasonSet;
+        if (n <= 0 && d.set != null) {
+            String digits = d.set.replaceAll("[^0-9]", "");
+            if (!digits.isEmpty()) try { n = Integer.parseInt(digits); } catch (NumberFormatException ignored) {}
+        }
+        return n > 0 ? "set" + n : null;
+    }
+
+    /** 앱 데이터의 상징 (이름순) */
+    static List<Data.Item> emblems(Data d) {
+        List<Data.Item> out = new ArrayList<>();
+        for (Data.Item i : d.items.values()) if (i.emblem) out.add(i);
+        Collections.sort(out, (a, b) -> shortName(a.name).compareTo(shortName(b.name)));
+        return out;
+    }
+
+    /** 「재즈 상징」 → 「재즈」 (lolchess 격자처럼 특성 이름만) */
+    static String shortName(String n) { return n == null ? "" : n.replaceAll("\\s*상징$", ""); }
+
+    private static SharedPreferences sp(Context c) { return c.getSharedPreferences("deckfinder", Context.MODE_PRIVATE); }
+
+    private void loadPrefs() {
+        if (loaded) return;
+        loaded = true;
+        SharedPreferences s = sp(p.ctx);
+        view = s.getString("view", "all");
+        sort = s.getString("sort", "avgPlacement");
+        minPlays = s.getInt("minPlays", 10);
+        sel.clear();
+        for (String k : s.getString("sel", "").split(",")) if (!k.isEmpty() && sel.size() < MAX) sel.add(k);
+    }
+
+    private void savePrefs() {
+        sp(p.ctx).edit().putString("view", view).putString("sort", sort).putInt("minPlays", minPlays)
+                .putString("sel", String.join(",", sel)).apply();
+    }
+
+    // ================= 자료 =================
+
+    /** 요청 본문 (lolchess 화면이 보내는 것과 같은 모양). offset 만 다르게 */
+    private String body(int offset) {
+        try {
+            JSONArray fs = new JSONArray();
+            List<String> keys = new ArrayList<>(sel);
+            Collections.sort(keys);
+            for (String k : keys) fs.put(new JSONObject().put("type", "item").put("key", k).put("minCount", 1));
+            JSONObject filter = new JSONObject().put("type", "all").put("filters", fs);
+            boolean rec = "recent".equals(view);
+            JSONObject b = new JSONObject();
+            b.put("season", season(p.data)).put("filter", filter).put("includeRecent", rec).put("view", rec ? "recent" : "all")
+                    .put("sort", rec ? "plays" : sort).put("minPlays", rec ? 1 : minPlays).put("limit", LIMIT).put("offset", offset);
+            return b.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    private String key() { return body(0); }
+
+    private Res current() {
+        Res r = cache.get(key());
+        return r != null && System.currentTimeMillis() - r.at < CACHE_MS ? r : null;
+    }
+
+    /** 지금 조건 자료가 없으면 받기 시작 (more = 덱 목록 다음 쪽) */
+    private void ensure(boolean more) {
+        if (sel.isEmpty()) return;
+        String k = key();
+        Res have = current();
+        if (!more && have != null) return;
+        if (k.equals(loadingKey)) return;
+        if (!more && k.equals(errKey)) return; // 오류는 「다시 시도」를 눌러야 다시
+        int offset = more && have != null ? have.decks.size() : 0;
+        String b = body(offset);
+        loadingKey = k; loadingMore = more; errKey = null; errMsg = null;
+        int my = ++seq;
+        new Thread(() -> {
+            String err = null;
+            JSONObject got = null;
+            try { got = post(b); }
+            catch (UnknownHostException e) { err = "인터넷에 연결되어 있지 않습니다."; }
+            catch (SocketTimeoutException e) { err = "응답이 너무 늦습니다 (30초)."; }
+            catch (java.io.IOException e) { err = e.getMessage() != null && e.getMessage().startsWith("HTTP") ? "lolchess 자료 서버 오류 (" + e.getMessage() + ")" : "불러오지 못했습니다. 인터넷 연결을 확인하세요."; }
+            catch (Exception e) { err = "받은 자료를 읽지 못했습니다 (모양이 바뀌었을 수 있음)."; }
+            final String fe = err; final JSONObject fg = got;
+            main.post(() -> {
+                if (my != seq) return; // 그새 조건을 바꿈
+                loadingKey = null;
+                if (fe == null && fg != null && "pending".equals(fg.optString("status"))) {
+                    errKey = k; errMsg = "lolchess 가 아직 집계 중입니다. 잠시 뒤 다시 시도하세요.";
+                } else if (fe != null) { errKey = k; errMsg = fe; }
+                else {
+                    Res r = more && have != null ? have : new Res();
+                    r.meta = fg.optJSONObject("meta"); r.summary = fg.optJSONObject("summary");
+                    r.filtered = fg.optInt("filteredDecks"); r.total = fg.optInt("totalDecks");
+                    JSONArray ds = fg.optJSONArray("decks"), rw = fg.optJSONArray("recentWins");
+                    if (ds != null) for (int i = 0; i < ds.length(); i++) { JSONObject o = ds.optJSONObject(i); if (o != null) r.decks.add(o); }
+                    if (!more && rw != null) for (int i = 0; i < rw.length(); i++) { JSONObject o = rw.optJSONObject(i); if (o != null) r.recent.add(o); }
+                    r.at = System.currentTimeMillis();
+                    cache.put(k, r);
+                }
+                if (alive()) drawResult();
+            });
+        }, "fw-deckfinder").start();
+    }
+
+    private static JSONObject post(String body) throws Exception {
+        HttpURLConnection h = (HttpURLConnection) new URL(API).openConnection();
+        try {
+            h.setConnectTimeout(10000);
+            h.setReadTimeout(30000);
+            h.setRequestMethod("POST");
+            h.setDoOutput(true);
+            h.setRequestProperty("Content-Type", "application/json");
+            h.setRequestProperty("Accept", "application/json");
+            h.setRequestProperty("Origin", "https://lolchess.gg");
+            h.setRequestProperty("Referer", "https://lolchess.gg/");
+            byte[] out = body.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = h.getOutputStream()) { os.write(out); }
+            int code = h.getResponseCode();
+            if (code != 200) throw new java.io.IOException("HTTP " + code);
+            try (InputStream in = h.getInputStream()) {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                for (int n; (n = in.read(buf)) > 0; ) bo.write(buf, 0, n);
+                return new JSONObject(bo.toString("UTF-8"));
+            }
+        } finally { h.disconnect(); }
+    }
+
+    /** 이 화면이 아직 떠 있는지 (패널을 닫았거나 다른 화면으로 갔으면 그리지 않음) */
+    private boolean alive() {
+        return ID.equals(Prefs.screen) && resBox != null && resBox.isAttachedToWindow() && p.rootView() != null;
+    }
+
+    // ================= 화면 =================
+
+    void render() {
+        loadPrefs();
+        LinearLayout v = Ui.col(p.ctx);
+
+        // 머리줄: ‹ 상징 덱 탐색 / 랭크·패치·갱신 … ✕
+        LinearLayout h = p.header();
+        h.addView(p.circleBtn("‹", x -> p.goBack()), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 8, 0));
+        LinearLayout nc = Ui.col(p.ctx);
+        nc.addView(Ui.line(p.ctx, "상징 덱 탐색", 16, Ui.TX, true));
+        sub = Ui.line(p.ctx, "lolchess.gg 자료 · 고른 상징을 모두 단 덱", 11, Ui.TX2, false);
+        sub.setPadding(0, Ui.dp(3), 0, 0);
+        nc.addView(sub);
+        h.addView(nc, Ui.lpw(0, -2, 1));
+        h.addView(p.circleBtn("✕", x -> p.svc.closePanel()));
+        v.addView(h);
+
+        ScrollView sv = new ScrollView(p.ctx);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout body = Ui.col(p.ctx);
+        body.setPadding(Ui.dp(8), Ui.dp(2), Ui.dp(8), Ui.dp(8));
+        sv.addView(body);
+
+        // 상징 고르기 카드: 제목 「상징 선택 n/3」 + 초기화, 칩 격자
+        LinearLayout c = Ui.card(p.ctx);
+        LinearLayout tr = Ui.row(p.ctx);
+        tr.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout tt = Ui.title(p.ctx, "상징 선택", "고른 상징을 모두 장착한 덱");
+        selTitle = (TextView) tt.getChildAt(1);
+        tr.addView(tt, Ui.lpw(0, -2, 1));
+        TextView clr = Ui.line(p.ctx, "초기화", 12, Ui.TX2, false);
+        clr.setPadding(Ui.dp(8), Ui.dp(4), Ui.dp(2), Ui.dp(4));
+        clr.setOnClickListener(x -> { sel.clear(); changed(); });
+        tr.addView(clr);
+        c.addView(tr);
+        grid = new Widgets.Flow(p.ctx, 5, 5);
+        c.addView(grid, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+        body.addView(c, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+
+        resBox = Ui.col(p.ctx);
+        body.addView(resBox);
+        v.addView(sv, Ui.lpw(-1, 0, 1));
+        p.tierRefresh = null;
+        p.setContent(v);
+        drawGrid();
+        drawResult();
+    }
+
+    /** 고른 것이 바뀜: 저장 + 격자·결과 다시 */
+    private void changed() {
+        sortOpen = false;
+        seq++; loadingKey = null; // 받던 것은 버림
+        savePrefs();
+        drawGrid();
+        drawResult();
+    }
+
+    private void drawGrid() {
+        grid.removeAllViews();
+        selTitle.setText("상징 선택 " + sel.size() + "/" + MAX);
+        boolean full = sel.size() >= MAX;
+        for (Data.Item it : emblems(p.data)) {
+            boolean on = sel.contains(it.api);
+            LinearLayout chip = Ui.row(p.ctx);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setBackground(on ? Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 8) : Ui.roundStroke(Ui.BG2, Ui.BG2, 8));
+            chip.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(9), Ui.dp(3));
+            Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 22, false);
+            ic.es.add(Widgets.itemEntry(p.data, it.api, null));
+            chip.addView(ic);
+            chip.addView(Ui.line(p.ctx, " " + (on ? "✓ " : "") + shortName(it.name), 12.5f, on ? Ui.AC : Ui.TX, on));
+            if (full && !on) chip.setAlpha(0.4f);
+            chip.setOnClickListener(x -> {
+                if (sel.contains(it.api)) sel.remove(it.api);
+                else if (sel.size() < MAX) sel.add(it.api);
+                else { p.toast("상징은 " + MAX + "개까지 고를 수 있습니다"); return; }
+                changed();
+            });
+            chip.setOnLongClickListener(x -> { p.openItem(it.api); return true; }); // 길게 = 아이템 설명
+            grid.addView(chip);
+        }
+    }
+
+    private void drawResult() {
+        resBox.removeAllViews();
+        if (sel.isEmpty()) {
+            sub.setText("lolchess.gg 자료 · 고른 상징을 모두 단 덱");
+            TextView n = p.note("위에서 상징을 1~" + MAX + "개 고르면, 그 상징을 모두 단 보드의 등수 분포와 덱 목록을 lolchess.gg 에서 불러옵니다 (인터넷 필요).\n상징을 길게 누르면 아이템 설명이 열립니다.");
+            n.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), 0);
+            resBox.addView(n);
+            return;
+        }
+        ensure(false);
+        Res r = current();
+        String k = key();
+        if (r == null) {
+            if (k.equals(errKey)) errorBox(errMsg, () -> { errKey = null; ensure(false); drawResult(); });
+            else loadingBox("불러오는 중…");
+            return;
+        }
+        sub.setText(metaLine(r.meta));
+
+        // 전체 보드 통계: 등수 막대 + 4숫자
+        JSONObject s = r.summary == null ? new JSONObject() : r.summary;
+        LinearLayout sc = p.card(resBox, "조건에 맞는 전체 보드", null);
+        sc.addView(placeBars(s.optJSONArray("placements"), 64), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 8));
+        float avg = (float) s.optDouble("avgPlacement", 0);
+        sc.addView(p.statStrip(new String[][]{{String.format(Locale.ROOT, "%,d", s.optInt("plays")), "게임 수"}, {Ui.f2(avg), "평균 등수"},
+                {Ui.pct((float) s.optDouble("winRate")), "승률"}, {Ui.pct((float) s.optDouble("topRate")), "순방률"}},
+                new int[]{Ui.TX, Ui.avgColor(avg), Ui.TX, Ui.TX}));
+
+        // 탭: 덱 통계 / 최근 1위 덱
+        LinearLayout tabs = Ui.row(p.ctx);
+        String[][] vs = {{"all", "덱 통계"}, {"recent", "최근 1위 덱"}};
+        for (String[] t : vs) {
+            TextView ch = Ui.chip(p.ctx, t[1], t[0].equals(view));
+            ch.setOnClickListener(x -> { if (!view.equals(t[0])) { view = t[0]; changed(); } });
+            tabs.addView(ch, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        }
+        resBox.addView(p.hscroll(tabs), Ui.margins(Ui.lp(-1, -2), 2, 2, 0, 6));
+
+        if ("recent".equals(view)) { drawRecent(r); return; }
+
+        // 정렬 「▾」 + 최소 표본 칩
+        LinearLayout fr = Ui.row(p.ctx);
+        fr.setGravity(Gravity.CENTER_VERTICAL);
+        String sortLabel = SORTS[0][1];
+        for (String[] so : SORTS) if (so[0].equals(sort)) sortLabel = so[1];
+        TextView sb = Ui.button(p.ctx, "정렬: " + sortLabel + (sortOpen ? " ▴" : " ▾"));
+        sb.setOnClickListener(x -> { sortOpen = !sortOpen; drawResult(); });
+        fr.addView(sb);
+        View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN);
+        fr.addView(sep, Ui.margins(Ui.lp(Math.max(1, Ui.dp(1)), Ui.dp(20)), 9, 0, 9, 0));
+        fr.addView(Ui.line(p.ctx, "최소 표본", 12, Ui.TX2, true), Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+        for (int mp : MIN_PLAYS) {
+            TextView ch = Ui.chip(p.ctx, mp + "판+", mp == minPlays);
+            ch.setOnClickListener(x -> { if (minPlays != mp) { minPlays = mp; changed(); } });
+            fr.addView(ch, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        }
+        resBox.addView(p.hscroll(fr), Ui.margins(Ui.lp(-1, -2), 2, 0, 0, 0));
+        if (sortOpen) {
+            // 펼친 정렬 목록: 조합 탭과 같은 모양, 고른 것은 파란 글씨
+            LinearLayout box = Ui.col(p.ctx);
+            box.setBackground(Ui.roundStroke(Ui.POP, Ui.LN, 10));
+            for (String[] so : SORTS) {
+                boolean on = so[0].equals(sort);
+                TextView o = Ui.line(p.ctx, (on ? "✓ " : "") + so[1], 13, on ? Ui.AC : Ui.TX, on);
+                o.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10));
+                o.setOnClickListener(x -> { sort = so[0]; changed(); });
+                box.addView(o);
+            }
+            resBox.addView(box, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        }
+        TextView cnt = Ui.line(p.ctx, "덱 " + r.filtered + "개" + (r.total > r.filtered ? " (표본 " + minPlays + "판 미만 " + (r.total - r.filtered) + "개 숨김)" : ""), 11.5f, Ui.TX3, false);
+        cnt.setPadding(Ui.dp(4), Ui.dp(8), 0, Ui.dp(6));
+        resBox.addView(cnt);
+        if (r.decks.isEmpty()) {
+            TextView n = p.note("표본이 " + minPlays + "판 이상인 덱이 없습니다. 최소 표본을 낮춰 보세요.");
+            n.setPadding(Ui.dp(4), 0, 0, 0);
+            resBox.addView(n);
+            return;
+        }
+        float[] wins = new float[r.decks.size()], tops = new float[r.decks.size()];
+        for (int i = 0; i < r.decks.size(); i++) { wins[i] = (float) r.decks.get(i).optDouble("winRate"); tops[i] = (float) r.decks.get(i).optDouble("topRate"); }
+        float[] wc = Panel.cutsOf(wins), tc = Panel.cutsOf(tops);
+        for (JSONObject d : r.decks) resBox.addView(deckCard(d, wc, tc), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+        if (r.decks.size() < r.filtered) {
+            if (k.equals(loadingKey)) loadingBox("더 불러오는 중…");
+            else if (k.equals(errKey)) errorBox(errMsg, () -> { errKey = null; ensure(true); drawResult(); });
+            else {
+                TextView more = Ui.button(p.ctx, "더 보기 (" + r.decks.size() + " / " + r.filtered + ")");
+                more.setOnClickListener(x -> { ensure(true); drawResult(); });
+                resBox.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 4));
+            }
+        }
+    }
+
+    private void drawRecent(Res r) {
+        TextView cnt = Ui.line(p.ctx, "최근 1위 보드 " + r.recent.size() + "개 (새것부터)", 11.5f, Ui.TX3, false);
+        cnt.setPadding(Ui.dp(4), Ui.dp(2), 0, Ui.dp(6));
+        resBox.addView(cnt);
+        if (r.recent.isEmpty()) {
+            TextView n = p.note("이 조건으로 최근에 1위 한 보드가 없습니다.");
+            n.setPadding(Ui.dp(4), 0, 0, 0);
+            resBox.addView(n);
+            return;
+        }
+        for (JSONObject b : r.recent) resBox.addView(recentCard(b), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+    }
+
+    private void loadingBox(String s) {
+        LinearLayout row = Ui.row(p.ctx);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(4), Ui.dp(10), Ui.dp(4), Ui.dp(10));
+        android.widget.ProgressBar pb = new android.widget.ProgressBar(p.ctx);
+        pb.setIndeterminate(true);
+        row.addView(pb, Ui.margins(Ui.lp(Ui.dp(20), Ui.dp(20)), 0, 0, 8, 0));
+        row.addView(Ui.line(p.ctx, s, 12.5f, Ui.TX2, false));
+        resBox.addView(row);
+    }
+
+    private void errorBox(String msg, Runnable retry) {
+        LinearLayout c = Ui.col(p.ctx);
+        c.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10));
+        c.setBackground(Ui.round((Ui.BAD & 0x00FFFFFF) | 0x1C000000, 8));
+        c.addView(Ui.text(p.ctx, msg == null ? "불러오지 못했습니다." : msg, 12.5f, Ui.TX, false));
+        TextView again = Ui.primary(p.ctx, "다시 시도");
+        again.setOnClickListener(x -> retry.run());
+        c.addView(again, Ui.margins(Ui.lp(-2, -2), 0, 8, 0, 0));
+        resBox.addView(c, Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 4));
+    }
+
+    /** 「다이아+ · 19.2b 패치 · 1시간 전 갱신」 (랭크는 자료 서버가 정함) */
+    private static String metaLine(JSONObject m) {
+        if (m == null) return "lolchess.gg 자료";
+        List<String> parts = new ArrayList<>();
+        String tier = m.optString("tier");
+        if (!tier.isEmpty()) parts.add(Data.rankName(tier.toUpperCase(Locale.ROOT) + "+"));
+        String pv = m.optString("patchVersion");
+        if (!pv.isEmpty()) parts.add(pv + " 패치");
+        long up = m.optLong("updatedAt");
+        if (up > 0) parts.add(ago(up) + " 갱신");
+        parts.add("lolchess.gg");
+        return String.join(" · ", parts);
+    }
+
+    static String ago(long t) {
+        long m = Math.max(0, (System.currentTimeMillis() - t) / 60000);
+        if (m < 1) return "방금";
+        if (m < 60) return m + "분 전";
+        if (m < 60 * 24) return (m / 60) + "시간 전";
+        return (m / 60 / 24) + "일 전";
+    }
+
+    /** 등수 분포 막대 #1~#8: 막대 높이 = 비율, 색 = 등수 색 (평균 등수 색과 같은 묶음) */
+    private View placeBars(JSONArray pl, int hDp) {
+        LinearLayout row = Ui.row(p.ctx);
+        row.setGravity(Gravity.BOTTOM);
+        int total = 0, max = 1;
+        int[] n = new int[8];
+        for (int i = 0; i < 8; i++) { n[i] = pl == null ? 0 : pl.optInt(i); total += n[i]; max = Math.max(max, n[i]); }
+        for (int i = 0; i < 8; i++) {
+            LinearLayout col = Ui.col(p.ctx);
+            col.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+            TextView pc = Ui.line(p.ctx, total == 0 ? "-" : Math.round(n[i] * 100f / total) + "%", 10, Ui.TX2, false);
+            pc.setGravity(Gravity.CENTER);
+            col.addView(pc, Ui.lp(-1, -2));
+            View bar = new View(p.ctx);
+            bar.setBackground(Ui.round(Ui.avgColor(i + 1), 3));
+            col.addView(bar, Ui.margins(Ui.lp(-1, Math.max(Ui.dp(2), Ui.dp(hDp) * n[i] / max)), 0, 3, 0, 3));
+            TextView lb = Ui.line(p.ctx, "#" + (i + 1), 10.5f, Ui.TX3, true);
+            lb.setGravity(Gravity.CENTER);
+            col.addView(lb, Ui.lp(-1, -2));
+            row.addView(col, Ui.margins(Ui.lpw(0, -2, 1), i == 0 ? 0 : 2, 0, i == 7 ? 0 : 2, 0));
+        }
+        return row;
+    }
+
+    /** 보드 → 특성 칩 줄 (조합 목록과 같은 칩: 「단계 숫자 이름」, 색 = 특성 단계 색). 활성 특성만 */
+    private View traitChips(JSONArray ts) {
+        LinearLayout tr = Ui.row(p.ctx);
+        List<JSONObject> l = new ArrayList<>();
+        if (ts != null) for (int i = 0; i < ts.length(); i++) { JSONObject t = ts.optJSONObject(i); if (t != null && t.optInt("style") > 0) l.add(t); }
+        Collections.sort(l, (a, b) -> a.optInt("style") != b.optInt("style") ? b.optInt("style") - a.optInt("style") : b.optInt("numUnits") - a.optInt("numUnits"));
+        for (JSONObject t : l) {
+            Data.Trait dt = p.data.traits.get(t.optString("key"));
+            String name = dt == null ? t.optString("key") : dt.name;
+            TextView tv = Ui.line(p.ctx, t.optInt("numUnits") + " " + name, 11, 0xFF15161A, true);
+            tv.setPadding(Ui.dp(6), Ui.dp(3), Ui.dp(6), Ui.dp(3));
+            tv.setBackground(Ui.round(Ui.traitColor(t.optInt("style")), 5));
+            tr.addView(tv, Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
+        }
+        return p.hscroll(tr);
+    }
+
+    /** 보드 → 챔피언 초상화 줄 (별·아이템, 누르면 챔피언/아이템 화면) */
+    private Widgets.IconRow units(JSONObject board) {
+        Widgets.IconRow ur = new Widgets.IconRow(p.ctx, 36, false);
+        ur.oneLine = true;
+        ur.smallNames = true;
+        ur.tap = p.nav();
+        JSONArray cs = board == null ? null : board.optJSONArray("champions");
+        if (cs != null) for (int i = 0; i < cs.length(); i++) {
+            JSONObject c = cs.optJSONObject(i);
+            if (c == null) continue;
+            Widgets.IconRow.E e = Widgets.unitEntry(p.data, c.optString("key"), null, null, null);
+            e.stars = c.optInt("tier", 1);
+            JSONArray its = c.optJSONArray("items");
+            if (its != null && its.length() > 0) {
+                String[] apis = new String[its.length()];
+                android.graphics.Bitmap[] bs = new android.graphics.Bitmap[apis.length];
+                for (int k = 0; k < apis.length; k++) { apis[k] = its.optString(k); bs[k] = Icons.get('i', apis[k]); }
+                e.items = bs; e.itemApis = apis;
+            }
+            ur.es.add(e);
+        }
+        return ur;
+    }
+
+    /** 덱 통계 카드: 이름 + 특성 칩 / 오른쪽 평균 등수(큰 숫자)·게임 수·승률·순방률 / 초상화 줄 */
+    private View deckCard(JSONObject d, float[] wc, float[] tc) {
+        LinearLayout cardV = Ui.col(p.ctx);
+        cardV.setBackground(Ui.round(Ui.CARD, 12));
+        cardV.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(8));
+        LinearLayout top = Ui.row(p.ctx);
+        LinearLayout nameCol = Ui.col(p.ctx);
+        nameCol.setPadding(0, 0, Ui.dp(6), 0);
+        String nm = d.optString("deckNameKo");
+        if (nm.isEmpty()) nm = d.optString("deckNameEn", "덱");
+        nameCol.addView(Ui.line(p.ctx, nm, 15, Ui.TX, true));
+        JSONObject board = d.optJSONObject("board");
+        nameCol.addView(traitChips(board == null ? null : board.optJSONArray("traits")), Ui.margins(Ui.lp(-1, -2), 0, 5, 0, 0));
+        top.addView(nameCol, Ui.lpw(0, -2, 1));
+        LinearLayout st = Ui.col(p.ctx);
+        st.setGravity(Gravity.END);
+        float avg = (float) d.optDouble("avgPlacement");
+        TextView a = Ui.line(p.ctx, Ui.f2(avg), 18, Ui.avgColor(avg), true);
+        a.setGravity(Gravity.END);
+        st.addView(a);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        sb.append(String.format(Locale.ROOT, "%,d게임", d.optInt("plays"))).append("\n");
+        part(sb, "승률 ", Ui.pct((float) d.optDouble("winRate")), Panel.cutColor(wc, (float) d.optDouble("winRate")));
+        sb.append(" · ");
+        part(sb, "순방 ", Ui.pct0((float) d.optDouble("topRate")), Panel.cutColor(tc, (float) d.optDouble("topRate")));
+        TextView s2 = Ui.text(p.ctx, sb, 11, Ui.TX2, false);
+        s2.setGravity(Gravity.END);
+        s2.setPadding(0, Ui.dp(3), 0, 0);
+        st.addView(s2);
+        top.addView(st);
+        cardV.addView(top);
+        cardV.addView(units(board), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+        return cardV;
+    }
+
+    /** 최근 1위 카드: 「#1 · 레벨 9 · 3시간 전 · 에메랄드」 + 특성 칩 + 초상화 줄 */
+    private View recentCard(JSONObject b) {
+        LinearLayout cardV = Ui.col(p.ctx);
+        cardV.setBackground(Ui.round(Ui.CARD, 12));
+        cardV.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(8));
+        LinearLayout top = Ui.row(p.ctx);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        int pl = b.optInt("placement", 1);
+        top.addView(Ui.line(p.ctx, "#" + pl, 15, Ui.avgColor(pl), true), Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
+        List<String> info = new ArrayList<>();
+        if (b.optInt("level") > 0) info.add("레벨 " + b.optInt("level"));
+        if (b.optLong("timestamp") > 0) info.add(ago(b.optLong("timestamp")));
+        JSONObject sm = b.optJSONObject("summoner");
+        if (sm != null && !sm.optString("tier").isEmpty()) info.add(Data.tierName(sm.optString("tier")));
+        top.addView(Ui.line(p.ctx, String.join(" · ", info), 12, Ui.TX2, false), Ui.lpw(0, -2, 1));
+        cardV.addView(top);
+        cardV.addView(traitChips(b.optJSONArray("traits")), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        cardV.addView(units(b), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+        return cardV;
+    }
+
+    private static void part(android.text.SpannableStringBuilder sb, String label, String num, int color) {
+        sb.append(label);
+        int s = sb.length();
+        sb.append(num);
+        sb.setSpan(new android.text.style.ForegroundColorSpan(color), s, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), s, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+}

@@ -68,6 +68,8 @@ final class Panel {
     private final ItemAugFeature itemAug = new ItemAugFeature(this);
     /** 증강 탭 「3개 비교」 (AugPickFeature) */
     private final AugPickFeature augPick = new AugPickFeature(this);
+    /** 아이템 탭 「상징 덱」 (DeckFinderFeature, lolchess 상징 덱 탐색기 자료) */
+    private final DeckFinderFeature deckFinder = new DeckFinderFeature(this);
     View rootView() { return root; }
     void openItem(String api) { itemAug.openItem(api); }
     void openAug(String api) { itemAug.openAug(api); }
@@ -264,6 +266,7 @@ final class Panel {
         else if (ItemAugFeature.ITEM.equals(Prefs.screen) && itemAug.hasItem()) itemAug.renderItem();
         else if (ItemAugFeature.AUG.equals(Prefs.screen) && itemAug.hasAug()) itemAug.renderAug();
         else if (AugPickFeature.ID.equals(Prefs.screen)) augPick.render();
+        else if (DeckFinderFeature.ID.equals(Prefs.screen) && DeckFinderFeature.available(data)) deckFinder.render();
         else if ("settings".equals(Prefs.screen)) renderSettings();
         else { Prefs.screen = "list"; ItemAugFeature.clearStack(); renderList(); }
     }
@@ -1529,7 +1532,15 @@ final class Panel {
     private void renderItemTiers(LinearLayout v) {
         LinearLayout top = Ui.col(ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
-        top.addView(nameFilter("아이템 이름 검색"));
+        // 검색칸 옆 「상징 덱」: 상징 1~3개를 모두 단 덱 찾기 (DeckFinderFeature, 뒤로 가기로 이 탭에 돌아옴)
+        if (DeckFinderFeature.available(data)) {
+            LinearLayout sr = Ui.row(ctx);
+            sr.addView(nameFilter("아이템 이름 검색"), Ui.lpw(0, -2, 1));
+            TextView df = Ui.primary(ctx, "상징 덱");
+            df.setOnClickListener(x -> { itemAug.push(); Prefs.screen = DeckFinderFeature.ID; render(); });
+            sr.addView(df, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+            top.addView(sr);
+        } else top.addView(nameFilter("아이템 이름 검색"));
         String[][] cats = {{"all", "전체"}, {"craft", "완성"}, {"radiant", "찬란"}, {"artifact", "유물"}, {"emblem", "상징"}, {"support", "서포트"}, {"component", "재료"}, {"etc", "기타"}};
         top.addView(hscroll(chipRow(cats, Prefs.itemCat, i -> Prefs.itemCat = cats[i][0])), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         TextView info = Ui.line(ctx, "평균 등수 순 · 등급은 종류별 순위 (상위 15% S) · " + (data.multiRank() ? data.selLabel() : Data.rankName(data.rank)) + " 최근 " + data.days + "일", 11, Ui.TX3, false);

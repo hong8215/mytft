@@ -63,6 +63,8 @@ final class Panel {
     /** 시즌 전용 기능: 보상표 (세트 19). 데이터의 season.features 에 "rewards" 가 있을 때만 탭이 보임 */
     private final RewardsFeature rewards = new RewardsFeature(this);
     private final InfoFeature info = new InfoFeature(this);
+    /** 「순위」 탭: 지역별 순위표 + 챌린저·그랜드마스터 컷 (LeaderboardFeature, lolchess 순위표 자료) */
+    private final LeaderboardFeature leaderboard = new LeaderboardFeature(this);
     /** 빌더: 챔피언·별·아이템을 담아 특성 단계와 비슷한 통계 조합을 봄 (늘 보임) */
     private final BuilderFeature builder = new BuilderFeature(this);
     /** 아이템·증강 상세 + 화면 쌓기 (아이템·증강·챔피언·조합 상세를 서로 오가고 뒤로 가기는 쌓인 순서대로) */
@@ -483,6 +485,7 @@ final class Panel {
         ms.add(new String[]{"augs", "증강"});
         if (RewardsFeature.available(data)) ms.add(new String[]{RewardsFeature.ID, RewardsFeature.LABEL}); // 시즌 기능: 데이터에 있을 때만
         if (InfoFeature.available(data)) ms.add(new String[]{InfoFeature.ID, InfoFeature.LABEL}); // data.json 에 info 가 있을 때만
+        ms.add(new String[]{LeaderboardFeature.ID, LeaderboardFeature.LABEL}); // 인터넷으로 받는 순위표 (늘 보임)
         return ms;
     }
 
@@ -602,6 +605,7 @@ final class Panel {
         if ("augs".equals(Prefs.mode)) { renderAugTiers(v); return; }
         if (RewardsFeature.ID.equals(Prefs.mode)) { rewards.renderList(v); return; }
         if (InfoFeature.ID.equals(Prefs.mode)) { info.renderList(v); return; }
+        if (LeaderboardFeature.ID.equals(Prefs.mode)) { leaderboard.renderList(v); return; }
 
         // 검색창
         LinearLayout sb = Ui.row(ctx);

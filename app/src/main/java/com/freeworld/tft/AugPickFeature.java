@@ -22,7 +22,6 @@ import java.util.Map;
  * 증강 탭 → 「3개 비교」: 게임에서 증강 3개 중 하나를 고를 때, 세 증강의 성적을 나란히 보고 가장 좋은 것에 「추천」.
  *  - 아래 격자에서 누르면 위 비교 칸 3자리에 차례로 담김 (담긴 것을 또 누르면 빠짐, 칸의 ✕ 로도 뺌)
  *  - 칸을 누르면 증강 설명 (openAug)
- *  - 「화면에서 인식」(시험 기능): 화면을 한 장 찍어 카드 3장의 아이콘을 찾아 칸을 채움. 확실하지 않으면 「?」
  * 모양은 증강 탭·조합 목록과 같은 도우미·색만 씀
  */
 final class AugPickFeature {
@@ -157,9 +156,6 @@ final class AugPickFeature {
         sub.setPadding(0, Ui.dp(3), 0, 0);
         nc.addView(sub);
         h.addView(nc, Ui.lpw(0, -2, 1));
-        TextView rec = Ui.button(p.ctx, "화면에서 인식");
-        rec.setOnClickListener(x -> recognize());
-        h.addView(rec, Ui.margins(Ui.lp(-2, -2), 6, 0, 8, 0));
         h.addView(p.circleBtn("✕", x -> p.svc.closePanel()));
         v.addView(h);
 
@@ -186,7 +182,6 @@ final class AugPickFeature {
         top.addView(slotBox, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         statusLine = Ui.text(p.ctx, "", 11, Ui.TX3, false);
         statusLine.setPadding(Ui.dp(2), Ui.dp(5), 0, 0);
-        statusLine.setOnClickListener(x -> statusClicked());
         top.addView(statusLine);
         v.addView(top);
 
@@ -387,127 +382,5 @@ final class AugPickFeature {
         if (tags.getChildCount() > 0) c.addView(tags, Ui.margins(Ui.lp(-1, -2), 0, 5, 0, 0));
         c.setOnClickListener(v -> p.openAug(api));
         return c;
-    }
-
-    // ================= 화면에서 인식 (시험 기능) =================
-
-    /** 아이콘 비교용 (데이터가 바뀌면 다시 만듦) */
-    private static AugRecognizer rec;
-    private static String recFor;
-
-    private static final String MSG_A11Y_OFF = "설정 → 접근성에서 MyTFT를 켜 주세요 (여기를 누르면 열립니다)";
-    private static final String MSG_OLD_ANDROID = "안드로이드 11 이상에서만 됩니다";
-
-    /** 안내 줄을 눌렀을 때: 접근성 꺼짐 안내면 접근성 설정을 엶 (오버레이에서 여니 새 작업으로) */
-    private void statusClicked() {
-        if (!MSG_A11Y_OFF.equals(status)) return;
-        try {
-            p.svc.startActivity(new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (Exception e) {
-            setStatus("접근성 설정을 열지 못했습니다. 설정 → 접근성에서 직접 켜 주세요", true);
-        }
-    }
-
-    private void recognize() {
-        OverlayService svc = p.svc;
-        Context app = svc.getApplicationContext();
-        // 접근성 서비스로 찍음 (안드로이드 11+). 꺼져 있으면 안내만 — 안내 줄을 누르면 접근성 설정이 열림
-        if (!CaptureA11yService.supported()) { setStatus(MSG_OLD_ANDROID, true); return; }
-        if (!CaptureA11yService.on()) { setStatus(MSG_A11Y_OFF, true); return; }
-        setStatus("화면을 찍는 중…", false);
-        CaptureA11yService.capture(svc, (px, w, h, err) -> {
-            // 성공은 백그라운드 스레드(fw-capture)에서 불림 → 인식·aug_capture.png 저장 모두 메인 스레드 밖. 실패는 메인일 수도 있어 done() 이 main 으로 넘김
-            if (err != null) { done(err, true); return; }
-            main.post(() -> { status = "인식하는 중…"; statusBad = false; reshow(); });
-            try {
-                Data d = Data.get(app);
-                AugRecognizer r = recognizer(d);
-                saveDebug(app, px, w, h);
-                AugRecognizer.Hit[] hs = r.find(px, w, h, null);
-                main.post(() -> apply(d, hs));
-            } catch (Throwable e) {
-                done("인식하지 못했습니다 (" + e.getClass().getSimpleName() + ")", true);
-            }
-        });
-    }
-
-    private static synchronized AugRecognizer recognizer(Data d) {
-        // 데이터를 메모리에서 내렸다가 다시 읽어도(같은 날짜·시각·증강 수) 아이콘 361개를 다시 읽지 않게 객체가 아니라 내용으로 비교
-        String key = d.date + "|" + d.time + "|" + d.augs.size();
-        if (rec != null && key.equals(recFor)) return rec;
-        AugRecognizer r = new AugRecognizer();
-        for (Data.Aug a : d.augs.values()) {
-            if (a.api.contains("HeroAugment")) continue;
-            // 원본(다시 칠하지 않은) 아이콘: 밝기 모양만 비교하므로 등급 색과 상관없음.
-            // 캐시에 넣지 않음(peek): 넣으면 목록의 유닛·아이템 아이콘이 밀려남. 비교용 작은 값만 남기고 그림은 버림
-            Bitmap b = Icons.peek('a', a.api);
-            if (b == null) continue;
-            int w = b.getWidth(), h = b.getHeight();
-            int[] px = new int[w * h];
-            b.getPixels(px, 0, w, 0, 0, w, h);
-            r.add(a.api, a.rarity, px, w, h);
-        }
-        rec = r; recFor = key;
-        return r;
-    }
-
-    /** 맞추기용: 마지막으로 찍은 화면을 앱 폴더(Android/data/…/files/aug_capture.png)에 남김 → PC 시험 도구로 확인 */
-    private static void saveDebug(Context c, int[] px, int w, int h) {
-        try {
-            java.io.File dir = c.getExternalFilesDir(null);
-            if (dir == null) return;
-            Bitmap bm = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
-            try (java.io.FileOutputStream fo = new java.io.FileOutputStream(new java.io.File(dir, "aug_capture.png"))) { bm.compress(Bitmap.CompressFormat.PNG, 100, fo); }
-            bm.recycle();
-        } catch (Exception ignored) {}
-    }
-
-    private static void done(String msg, boolean bad) {
-        main.post(() -> {
-            status = msg; statusBad = bad;
-            reshow();
-        });
-    }
-
-    /** 인식 결과를 칸에 채움. 등급은 가장 많이 나온 등급으로 */
-    private static void apply(Data d, AugRecognizer.Hit[] hs) {
-        Map<String, Integer> rc = new LinkedHashMap<>();
-        StringBuilder sb = new StringBuilder("인식 (시험) · 비슷함 ");
-        int low = 0;
-        for (int i = 0; i < 3; i++) {
-            AugRecognizer.Hit h = hs[i];
-            slots[i] = h.api != null && d.augs.containsKey(h.api) ? h.api : null;
-            unsure[i] = slots[i] == null || h.low;
-            score[i] = h.score;
-            if (unsure[i]) low++;
-            if (h.rarity != null) rc.merge(h.rarity, 1, Integer::sum);
-            sb.append(i == 0 ? "" : " · ").append(slots[i] == null ? "-" : String.format(Locale.ROOT, "%.2f", h.score)).append(unsure[i] ? "?" : "");
-        }
-        // 같은 칸에 같은 증강이 두 번 → 점수 낮은 쪽을 「?」로
-        for (int i = 0; i < 3; i++) for (int j = i + 1; j < 3; j++)
-            if (slots[i] != null && slots[i].equals(slots[j])) { int k = score[i] < score[j] ? i : j; unsure[k] = true; }
-        String top = null; int tn = 0;
-        for (Map.Entry<String, Integer> e : rc.entrySet()) if (e.getValue() > tn) { tn = e.getValue(); top = e.getKey(); }
-        if (top != null) rarity = top;
-        // 아이콘이 똑같은 증강(예: 「OO」와 「OO+」)은 아이콘만으로 못 가림 → 「또는」으로 알려 줌
-        for (int i = 0; i < 3; i++) {
-            if (!unsure[i] || slots[i] == null || hs[i].ties.isEmpty()) continue;
-            StringBuilder alt = new StringBuilder();
-            for (String t : hs[i].ties) { Data.Aug a = d.augs.get(t); if (a != null && alt.length() < 40) alt.append(alt.length() > 0 ? ", " : "").append(a.name); }
-            if (alt.length() > 0) sb.append("\n").append(i + 1).append("번 칸: ").append(d.augs.get(slots[i]).name).append(" 또는 ").append(alt);
-        }
-        if (low > 0) sb.append("\n「?」 칸은 아래에서 맞는 증강을 눌러 고쳐 주세요");
-        status = sb.toString(); statusBad = false;
-        reshow();
-    }
-
-    /** 결과를 보여 줌: 패널이 닫혔으면(허락 창을 누르며 닫힌 경우 등) 이 화면으로 다시 엶 */
-    private static void reshow() {
-        OverlayService svc = OverlayService.running;
-        if (svc == null) return;
-        if (!ID.equals(Prefs.screen)) Prefs.screen = ID;
-        if (svc.panel == null) svc.openPanel();
-        else svc.panel.render();
     }
 }

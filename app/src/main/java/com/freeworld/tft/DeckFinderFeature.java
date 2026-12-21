@@ -31,7 +31,7 @@ import java.util.Map;
 
 /**
  * 아이템 탭 → 「상징 덱」: lolchess.gg 「상징 덱 탐색기」와 같은 자료.
- * 상징을 1~3개 고르면 그 상징을 모두 단 보드의 등수 분포·평균 등수와 덱 목록(덱 통계 / 최근 1위 덱)을 보여 줌.
+ * 상징을 1~9개 고르면 그 상징을 모두 단 보드의 등수 분포·평균 등수와 덱 목록(덱 통계 / 최근 1위 덱)을 보여 줌.
  *  - 자료는 고를 때마다 휴대폰이 직접 받음 (lolchess 화면이 쓰는 자료 서버에 POST, 인증 없음). 같은 조건은 10분 동안 다시 받지 않음
  *  - 랭크는 자료 서버가 정함 (지금은 다이아+ 고정, 요청에 랭크 칸이 없음) → 앱의 랭크 선택과 무관하다고 적어 둠
  *  - 상징 목록·이름·아이콘은 앱 데이터(아이템 중 emblem)를 씀. 앱 키(DA_…_Emblem)가 자료 서버의 ingameKey 와 같음
@@ -40,7 +40,7 @@ import java.util.Map;
 final class DeckFinderFeature {
     static final String ID = "deckfinder";       // Prefs.screen 값
     static final String API = "https://tft.dakgg.io/api/v1/deck-finder";
-    static final int MAX = 3, LIMIT = 50;
+    static final int MAX = 9, LIMIT = 50; // 자료 서버는 상징 9개 조건도 받음(12-21 4~6개 시험)
     static final long CACHE_MS = 10 * 60 * 1000L;
     static final int[] MIN_PLAYS = {1, 5, 10, 30, 100};   // lolchess 와 같은 고르기
     static final String[][] SORTS = {{"avgPlacement", "평균 등수"}, {"plays", "게임 수"}, {"winRate", "승률"}, {"topRate", "순방률"}};

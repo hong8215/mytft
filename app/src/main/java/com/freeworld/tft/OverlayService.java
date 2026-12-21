@@ -52,6 +52,15 @@ public class OverlayService extends Service {
         startAsForeground();
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return; }
         addBubble();
+        Updater.sp(this).edit().putBoolean("bubbleOn", true).apply(); // 업데이트 뒤 버블을 다시 켤지 (UpdateInstaller.onReplaced)
+        // 자동 업데이트 설치는 화면이 꺼진 뒤에만 (게임 중 설치 방지): 꺼지면 30초 뒤 시도, 켜지면 예약 취소
+        try {
+            android.content.IntentFilter sf = new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF);
+            sf.addAction(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenRx, sf, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(screenRx, sf);
+            screenRxOn = true;
+        } catch (Exception e) { android.util.Log.w("FWInstall", "screen receiver fail " + e); }
         // 데이터와 조합 목록 첫 화면 아이콘을 미리 백그라운드에서 읽어 두면 첫 펼침이 빠릅니다 (한 번만, 이후 작업 없음)
         // 아이콘 풀기는 가장 낮은 우선순위로 (게임과 CPU 를 다투지 않게)
         new Thread(() -> { Data d = Data.get(getApplicationContext()); Icons.warm(d); }, "fw-data").start();
@@ -108,7 +117,10 @@ public class OverlayService extends Service {
 
     @Override public void onDestroy() {
         running = null;
+        if (Settings.canDrawOverlays(this)) Updater.sp(this).edit().putBoolean("bubbleOn", false).apply(); // 사용자가 끈 것 (업데이트로 죽을 땐 여기 안 옴)
         closePanel();
+        ui.removeCallbacks(autoInstall); // closePanel 이 다시 건 것까지 지움 (끈 뒤엔 자동 설치 안 함)
+        if (screenRxOn) { try { unregisterReceiver(screenRx); } catch (Exception ignored) {} screenRxOn = false; }
         dropHidden();
         hideQuitMenu();
         try { if (bubble != null) wm.removeView(bubble); } catch (Exception ignored) {}
@@ -476,9 +488,44 @@ public class OverlayService extends Service {
 
     private void dropHidden() { if (hidden != null) { hidden.close(); hidden = null; } }
 
+    // 앱 안 자동 업데이트: 화면이 꺼지고 30초 지난 뒤에만 설치 (게임 중 설치 방지). 패널도 닫힌 지 2분 넘어야 함
+    private long lastPanelUseMs = System.currentTimeMillis();
+    private final Runnable autoInstall = () -> UpdateInstaller.autoTick(this);
+    private long screenOffAt = 0; // 화면이 꺼진 시각 (켜져 있으면 0)
+    private boolean screenRxOn;
+    private final android.content.BroadcastReceiver screenRx = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
+                screenOffAt = System.currentTimeMillis();
+                scheduleAutoInstall(UpdateInstaller.SCREEN_OFF_MS + 1000);
+            } else {
+                screenOffAt = 0;
+                ui.removeCallbacks(autoInstall);
+            }
+        }
+    };
+
+    /** 화면이 꺼진 뒤 지난 시간. 켜져 있으면 -1 */
+    long screenOffMs() {
+        try {
+            if (((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive()) return -1;
+        } catch (Exception e) { return -1; }
+        return screenOffAt == 0 ? 0 : System.currentTimeMillis() - screenOffAt;
+    }
+
+    /** 패널을 마지막으로 쓴 뒤 지난 시간. 패널이 열려 있으면 0 */
+    long panelIdleMs() { return panel != null ? 0 : System.currentTimeMillis() - lastPanelUseMs; }
+
+    void scheduleAutoInstall(long delayMs) {
+        ui.removeCallbacks(autoInstall);
+        ui.postDelayed(autoInstall, Math.max(1000, delayMs));
+    }
+
     void openPanel() {
         if (panel != null || bubble == null) return;
         ui.removeCallbacks(releaseData);
+        ui.removeCallbacks(autoInstall);
+        lastPanelUseMs = System.currentTimeMillis();
         if (hidden != null) { panel = hidden; hidden = null; panel.show(); }
         else { panel = new Panel(this); panel.open(); }
         // 패널을 열 때 새 앱 판만 가볍게 확인 (작은 version.json 하나, 10분에 한 번까지). 데이터는 받지 않음
@@ -494,5 +541,6 @@ public class OverlayService extends Service {
         Prefs.save();
         ui.removeCallbacks(releaseData);
         ui.postDelayed(releaseData, RELEASE_AFTER_MS);
+        lastPanelUseMs = System.currentTimeMillis();
     }
 }

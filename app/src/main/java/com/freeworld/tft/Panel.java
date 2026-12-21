@@ -621,7 +621,9 @@ final class Panel {
         if (usp.getLong("appCode", 0) > myCode && !usp.getString("appUrl", "").isEmpty()) {
             String url = usp.getString("appUrl", "");
             String notes = usp.getString("appNotes", "");
-            v.addView(noticeBar("새 버전", (notes.isEmpty() ? "업데이트가 나왔습니다" : notes) + " · 눌러서 받기", () -> openUrl(url), null),
+            boolean ready = UpdateInstaller.readyCode(ctx) >= usp.getLong("appCode", 0); // 이미 받아 둠 → 누르면 바로 설치
+            v.addView(noticeBar("새 버전", (notes.isEmpty() ? "업데이트가 나왔습니다" : notes) + (ready ? " · 눌러서 설치" : " · 눌러서 받기"),
+                    () -> { UpdateInstaller.installNow(ctx, url); svc.closePanel(); }, null),
                     Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 6));
         }
         String nid = usp.getString("noticeId", "");
@@ -2812,7 +2814,7 @@ final class Panel {
         if (newCode > myCode && !vsp.getString("appUrl", "").isEmpty()) {
             TextView get = Ui.primary(ctx, "새 판 받기 (" + newCode + ")");
             String url = vsp.getString("appUrl", "");
-            get.setOnClickListener(x -> openUrl(url));
+            get.setOnClickListener(x -> { UpdateInstaller.installNow(ctx, url); svc.closePanel(); }); // 앱이 직접 받아 설치 (실패하면 브라우저)
             dc.addView(get, Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 4));
         }
         dc.addView(bullets("매일 자정에 통계 데이터가 새로 만들어집니다",
@@ -2823,6 +2825,9 @@ final class Panel {
                 i -> usp.edit().putBoolean("autoUpdate", i == 0).apply()), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         dc.addView(settingRow("받는 조건", new String[]{"항상", "Wi-Fi만"}, usp.getBoolean("wifiOnly", false) ? 1 : 0,
                 i -> usp.edit().putBoolean("wifiOnly", i == 1).apply()));
+        // 새 판을 Wi-Fi 일 때 미리 받아 두고, 패널을 닫고 2분 넘게 안 쓸 때 설치 (게임 중엔 안 함)
+        dc.addView(settingRow("자동 업데이트 설치", new String[]{"켜기", "끄기"}, usp.getBoolean("autoInstall", true) ? 0 : 1,
+                i -> usp.edit().putBoolean("autoInstall", i == 0).apply()));
         LinearLayout ur = Ui.row(ctx);
         TextView now = Ui.primary(ctx, "지금 확인");
         TextView res = Ui.text(ctx, usp.getString("lastResult", "아직 확인하지 않았습니다"), 12.5f, Ui.TX2, false);

@@ -291,6 +291,7 @@ final class Updater {
                 sp.edit().putLong("appCode", code).putString("appUrl", ap == null ? "" : ap.optString("url"))
                         .putString("appNotes", ap == null ? "" : ap.optString("notes")).apply();
                 log("checkApp code=" + code);
+                UpdateInstaller.autoTick(app); // 새 판: Wi-Fi 면 미리 받아 두고, 쉬는 동안 설치
                 if (changed != null) main.post(changed);
             } catch (Exception e) { log("checkApp fail " + e); }
         }, "fw-app-check").start();
@@ -363,6 +364,7 @@ final class Updater {
                         .putString("creatorLink", ver.optJSONObject("creator") == null ? "" : ver.optJSONObject("creator").optString("link"))
                         .apply();
                 log("app=" + ap + " notice=" + (nt == null ? null : nt.optString("id")));
+                UpdateInstaller.autoTick(app); // 새 판이 있으면 Wi-Fi 일 때 미리 받아 둠 (없으면 아무것도 안 함)
                 savePeriods(sp, ver);
                 int period = sp.getInt("period", 3);
                 boolean dl = useDownloaded(app);

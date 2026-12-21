@@ -274,14 +274,18 @@ final class Updater {
         SharedPreferences sp = sp(app);
         if (!sp.getBoolean("autoUpdate", true)) return;
         long now = System.currentTimeMillis();
-        if (now - sp.getLong("lastAppCheckMs", 0) < 10 * 60 * 1000L) return;
+        if (now - sp.getLong("lastAppCheckMs", 0) < 3 * 60 * 1000L) return; // 3분에 한 번까지 (GitHub 묻기 한도 시간당 60번 안쪽)
         sp.edit().putLong("lastAppCheckMs", now).apply();
         Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
             try {
-                JSONObject ver = new JSONObject(new String(get(BASE + "version.json"), StandardCharsets.UTF_8));
-                JSONObject ap = ver.optJSONObject("app");
-                try { savePeriods(sp, ver); } catch (Exception ignored) {} // 기간 목록도 같이 (기간 고르기 단추를 보일지). 실패해도 판 확인은 계속
+                // 1) 배포 목록에서 바로 (올리자마자 보임). 2) 안 되면 데이터 가지의 version.json (수집 3분 + 중간 서버 캐시 5분 늦음)
+                JSONObject ap = latestApp();
+                if (ap == null) {
+                    JSONObject ver = new JSONObject(new String(get(BASE + "version.json"), StandardCharsets.UTF_8));
+                    ap = ver.optJSONObject("app");
+                    try { savePeriods(sp, ver); } catch (Exception ignored) {} // 기간 목록도 같이 (기간 고르기 단추를 보일지). 실패해도 판 확인은 계속
+                }
                 long code = ap == null ? 0 : ap.optLong("code");
                 if (code == sp.getLong("appCode", 0)) return;
                 sp.edit().putLong("appCode", code).putString("appUrl", ap == null ? "" : ap.optString("url"))
@@ -290,6 +294,40 @@ final class Updater {
                 if (changed != null) main.post(changed);
             } catch (Exception e) { log("checkApp fail " + e); }
         }, "fw-app-check").start();
+    }
+
+    /**
+     * 새 앱 판을 GitHub 배포 목록(가장 최근 배포)에서 바로 읽음: {code, url, notes}. 실패하면 null.
+     * 데이터 가지의 version.json 은 수집이 끝나야(약 3분) 바뀌고, raw 주소는 중간 서버가 5분까지 옛 내용을 줘서
+     * 배포 뒤 「새 버전」 띠가 10~20분 늦게 뜨던 것을 막음 (12-21)
+     */
+    static JSONObject latestApp() {
+        try {
+            HttpURLConnection h = (HttpURLConnection) new URL("https://api.github.com/repos/hong8215/mytft/releases/latest").openConnection();
+            h.setConnectTimeout(6000);
+            h.setReadTimeout(8000);
+            h.setRequestProperty("Accept", "application/vnd.github+json");
+            h.setRequestProperty("User-Agent", "MyTFT-app");
+            h.setUseCaches(false);
+            try {
+                if (h.getResponseCode() != 200) return null;
+                InputStream in = h.getInputStream();
+                ByteArrayOutputStream bo = new ByteArrayOutputStream(1 << 14);
+                byte[] buf = new byte[1 << 13];
+                int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                in.close();
+                JSONObject r = new JSONObject(new String(bo.toByteArray(), StandardCharsets.UTF_8));
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("app-(\\d{8,})").matcher(r.optString("tag_name"));
+                if (!m.find()) return null;
+                String notes = r.optString("body").trim();
+                int cut = notes.indexOf('\n');
+                if (cut > 0) notes = notes.substring(0, cut).trim();
+                if (notes.length() > 60) notes = notes.substring(0, 60) + "…";
+                return new JSONObject().put("code", Long.parseLong(m.group(1)))
+                        .put("url", "https://github.com/hong8215/mytft/releases/latest/download/MyTFT.apk").put("notes", notes);
+            } finally { h.disconnect(); }
+        } catch (Exception e) { log("latestApp fail " + e); return null; }
     }
 
     static void check(Context c, boolean force, Done done) {
@@ -313,6 +351,8 @@ final class Updater {
                 String remote = ver.optString("date"), remoteTime = ver.optString("time");
                 // 새 버전 알림과 공지 (없으면 지움)
                 JSONObject ap = ver.optJSONObject("app"), nt = ver.optJSONObject("notice");
+                JSONObject la = latestApp(); // 배포 목록이 더 새 판이면 그것으로 (version.json 은 몇 분 늦음)
+                if (la != null && (ap == null || la.optLong("code") > ap.optLong("code"))) ap = la;
                 sp.edit()
                         .putLong("appCode", ap == null ? 0 : ap.optLong("code")).putString("appUrl", ap == null ? "" : ap.optString("url"))
                         .putString("appNotes", ap == null ? "" : ap.optString("notes"))

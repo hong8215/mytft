@@ -186,6 +186,7 @@ final class AugPickFeature {
         top.addView(slotBox, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         statusLine = Ui.text(p.ctx, "", 11, Ui.TX3, false);
         statusLine.setPadding(Ui.dp(2), Ui.dp(5), 0, 0);
+        statusLine.setOnClickListener(x -> statusClicked());
         top.addView(statusLine);
         v.addView(top);
 
@@ -394,12 +395,29 @@ final class AugPickFeature {
     private static AugRecognizer rec;
     private static String recFor;
 
+    private static final String MSG_A11Y_OFF = "설정 → 접근성에서 MyTFT를 켜 주세요 (여기를 누르면 열립니다)";
+    private static final String MSG_OLD_ANDROID = "안드로이드 11 이상에서만 됩니다";
+
+    /** 안내 줄을 눌렀을 때: 접근성 꺼짐 안내면 접근성 설정을 엶 (오버레이에서 여니 새 작업으로) */
+    private void statusClicked() {
+        if (!MSG_A11Y_OFF.equals(status)) return;
+        try {
+            p.svc.startActivity(new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            setStatus("접근성 설정을 열지 못했습니다. 설정 → 접근성에서 직접 켜 주세요", true);
+        }
+    }
+
     private void recognize() {
         OverlayService svc = p.svc;
         Context app = svc.getApplicationContext();
-        setStatus(ScreenCapture.ready() ? "화면을 찍는 중…" : "화면 캡처를 한 번 허락해 주세요 (「전체 화면」). 앱을 끌 때까지 다시 묻지 않습니다.", false);
-        ScreenCapture.capture(svc, (px, w, h, err) -> {
-            // 백그라운드 스레드
+        // 접근성 서비스로 찍음 (안드로이드 11+). 꺼져 있으면 안내만 — 안내 줄을 누르면 접근성 설정이 열림
+        if (!CaptureA11yService.supported()) { setStatus(MSG_OLD_ANDROID, true); return; }
+        if (!CaptureA11yService.on()) { setStatus(MSG_A11Y_OFF, true); return; }
+        setStatus("화면을 찍는 중…", false);
+        CaptureA11yService.capture(svc, (px, w, h, err) -> {
+            // 성공은 백그라운드 스레드(fw-capture)에서 불림 → 인식·aug_capture.png 저장 모두 메인 스레드 밖. 실패는 메인일 수도 있어 done() 이 main 으로 넘김
             if (err != null) { done(err, true); return; }
             main.post(() -> { status = "인식하는 중…"; statusBad = false; reshow(); });
             try {

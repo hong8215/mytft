@@ -85,18 +85,8 @@ public class OverlayService extends Service {
                 .addAction(new Notification.Action.Builder(null, "종료", stop).build())
                 .setOngoing(true)
                 .build();
-        // 화면 인식(시험 기능)으로 화면을 찍는 동안에는 「화면 녹화」 종류도 함께 (14+ 는 이게 없으면 MediaProjection 을 못 만듦)
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE | (projecting ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION : 0));
-        else if (Build.VERSION.SDK_INT >= 29 && projecting) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(1, n);
-    }
-
-    /** 화면 캡처 허락을 받았을 때 true, 공유가 멈추면 false (ScreenCapture 가 부름) */
-    private boolean projecting;
-    void setProjecting(boolean on) {
-        if (projecting == on) return;
-        projecting = on;
-        try { startAsForeground(); } catch (RuntimeException e) { if (on) { projecting = false; throw e; } }
     }
 
     /** 화면을 찍는 잠깐 동안 버블·패널을 숨김 (게임 화면만 찍히게) */
@@ -117,7 +107,6 @@ public class OverlayService extends Service {
 
     @Override public void onDestroy() {
         running = null;
-        ScreenCapture.release(); // 화면 캡처 공유도 끝냄 (다음 실행에서 다시 물음)
         closePanel();
         hideQuitMenu();
         try { if (bubble != null) wm.removeView(bubble); } catch (Exception ignored) {}

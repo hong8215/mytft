@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 화면에서 인식용 접근성 서비스 설정.
+     - accessibilityEventTypes 를 두지 않음(=0): 접근성 이벤트를 하나도 받지 않아 평소 비용이 거의 0
+     - 화면 내용(창 구조)도 읽지 않음. 화면 찍기(canTakeScreenshot, 안드로이드 11+)만 씀 -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/a11y_capture_desc"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:notificationTimeout="60000"
+    android:canRetrieveWindowContent="false"
+    android:canTakeScreenshot="true" />

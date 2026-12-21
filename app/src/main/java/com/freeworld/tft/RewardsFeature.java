@@ -165,6 +165,23 @@ final class RewardsFeature {
         JSONArray bl = pg.optJSONArray("b");
         for (int i = 0; bl != null && i < bl.length(); i++) {
             JSONObject b = bl.optJSONObject(i);
+            // 「제목 + 확률/보상 표」(하이퍼팝 5 열광, True Damage 30 블링 …) → 원래 보상표처럼 단계 카드 한 장
+            JSONObject nx = i + 1 < bl.length() ? bl.optJSONObject(i + 1) : null;
+            if (b.has("h") && nx != null && isPctTable(nx.optJSONObject("tb"))) {
+                body.addView(stepCard(b.optString("t"), nx.optJSONObject("tb").optJSONArray("rows")), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+                i++;
+                continue;
+            }
+            // 「목표 점수/보상」처럼 왼쪽이 단계인 2칸 표 → 줄마다 단계 카드
+            if (b.has("tb") && isStepTable(b.optJSONObject("tb"))) {
+                JSONArray rws = b.optJSONObject("tb").optJSONArray("rows");
+                for (int k = 0; k < rws.length(); k++) {
+                    JSONArray rw = rws.optJSONArray(k);
+                    JSONArray one = new JSONArray().put(new JSONArray().put(new JSONArray()).put(rw.optJSONArray(1)));
+                    body.addView(stepCard(cellText(rw.optJSONArray(0)), one), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+                }
+                continue;
+            }
             if (b.has("h")) {
                 int h = b.optInt("h");
                 TextView t = Ui.line(p.ctx, b.optString("t"), h <= 3 ? 13.5f : 12.5f, h <= 3 ? Ui.TX : Ui.TX2, true);
@@ -184,6 +201,50 @@ final class RewardsFeature {
         }
         String up = pg.optString("up");
         body.addView(footer((up.isEmpty() ? "" : "최근 업데이트 " + up + " · ") + "lolchess"));
+    }
+
+    private static boolean isPctTable(JSONObject tb) {
+        if (tb == null) return false;
+        JSONArray h = tb.optJSONArray("head"), rows = tb.optJSONArray("rows");
+        return h != null && h.length() == 2 && "확률".equals(h.optString(0)) && "보상".equals(h.optString(1)) && rows != null && rows.length() > 0;
+    }
+
+    private static boolean isStepTable(JSONObject tb) {
+        if (tb == null) return false;
+        JSONArray h = tb.optJSONArray("head"), rows = tb.optJSONArray("rows");
+        if (h == null || h.length() != 2 || !"보상".equals(h.optString(1)) || "확률".equals(h.optString(0)) || rows == null || rows.length() == 0) return false;
+        for (int k = 0; k < rows.length(); k++) {
+            JSONArray rw = rows.optJSONArray(k);
+            if (rw == null || rw.length() != 2 || cellText(rw.optJSONArray(0)).isEmpty() || cellText(rw.optJSONArray(0)).length() > 14) return false;
+        }
+        return true;
+    }
+
+    /** 원래 보상표 단계 카드: 왼쪽 단계 이름, 오른쪽 확률별 보상 (확률이 100% 한 줄뿐이면 확률 글은 뺌) */
+    private View stepCard(String label, JSONArray rows) {
+        LinearLayout card = Ui.row(p.ctx);
+        card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+        card.setBackground(Ui.round(Ui.CARD, 10));
+        card.addView(Ui.text(p.ctx, label, 13.5f, Ui.MID, true), new LinearLayout.LayoutParams(Ui.dp(p.widthDp >= 520 ? 150 : 108), -2));
+        LinearLayout right = Ui.col(p.ctx);
+        boolean only = rows.length() == 1;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONArray rw = rows.optJSONArray(i);
+            String pct = cellText(rw.optJSONArray(0));
+            LinearLayout line = Ui.row(p.ctx);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            if (!pct.isEmpty() && !(only && pct.equals("100%"))) {
+                TextView h = Ui.line(p.ctx, pct, 12, Ui.AC, true);
+                h.setMinWidth(Ui.dp(46));
+                h.setPadding(0, 0, Ui.dp(6), 0);
+                line.addView(h);
+            }
+            JSONArray rwd = rw.optJSONArray(rw.length() - 1);
+            line.addView(rwd == null ? new View(p.ctx) : parts(rwd, false), Ui.lpw(0, -2, 1));
+            right.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 4, 0, 0));
+        }
+        card.addView(right, Ui.lpw(0, -2, 1));
+        return card;
     }
 
     private View footer(String s) {

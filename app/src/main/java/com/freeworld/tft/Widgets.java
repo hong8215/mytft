@@ -31,6 +31,8 @@ final class Widgets {
     static final class IconRow extends View {
         static final class E {
             Bitmap b; String label; int border; int stars; Bitmap[] items; boolean hl; int hlColor; String sub; int subColor; Bitmap badge;
+            /** 해금 유닛: 왼쪽 위 자물쇠 */
+            boolean lock;
             /** 누를 때 넘길 것: kind = 'u' 유닛 / 'i' 아이템 / 'a' 증강, api = 이름. itemApis = 아래 작은 아이템 아이콘들 (items 와 같은 순서) */
             char kind; String api; String[] itemApis;
         }
@@ -161,6 +163,7 @@ final class Widgets {
                     r.inset(-in - Ui.dp(1), -in - Ui.dp(1));
                     c.drawRoundRect(r, rad, rad, stroke);
                 }
+                if (e.lock) drawLock(c, x + size * 0.2f, y + size * 0.2f, size * 0.36f);
                 if (e.badge != null) {
                     // 상징 표시: 오른쪽 위 작은 원
                     float bs = size * 0.42f, bx = x + size - bs * 0.8f, by0 = y - bs * 0.2f;
@@ -429,6 +432,29 @@ final class Widgets {
         return row;
     }
 
+    private static final Paint lockFill = new Paint(Paint.ANTI_ALIAS_FLAG), lockLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final RectF lockR = new RectF();
+    /** 해금 유닛 표시: 어두운 원 안에 금색 자물쇠 (cx, cy 가운데, d 지름). 빌더 판 등 다른 그림에서도 씀 */
+    static void drawLock(Canvas c, float cx, float cy, float d) {
+        float r = d / 2;
+        lockFill.setStyle(Paint.Style.FILL);
+        lockFill.setColor(0xE6101216);
+        c.drawCircle(cx, cy, r, lockFill);
+        int gold = 0xFFF5C451;
+        // 고리
+        lockLine.setStyle(Paint.Style.STROKE); lockLine.setColor(gold); lockLine.setStrokeWidth(Math.max(1f, d * 0.09f));
+        float sw = r * 0.42f;
+        lockR.set(cx - sw, cy - r * 0.62f, cx + sw, cy + r * 0.2f);
+        c.drawArc(lockR, 180, 180, false, lockLine);
+        c.drawLine(cx - sw, cy - r * 0.21f, cx - sw, cy, lockLine);
+        c.drawLine(cx + sw, cy - r * 0.21f, cx + sw, cy, lockLine);
+        // 몸통
+        lockFill.setColor(gold);
+        float bw = r * 0.62f;
+        lockR.set(cx - bw, cy - r * 0.08f, cx + bw, cy + r * 0.6f);
+        c.drawRoundRect(lockR, d * 0.06f, d * 0.06f, lockFill);
+    }
+
     static IconRow.E unitEntry(Data d, String u, Set<String> stars, Data.Comp itemsFrom, Set<String> highlight) {
         IconRow.E e = new IconRow.E();
         Data.Unit du = d.units.get(u);
@@ -438,6 +464,7 @@ final class Widgets {
         e.stars = stars != null && stars.contains(u) ? 3 : 0;
         e.hl = highlight != null && highlight.contains(u);
         e.kind = 'u'; e.api = u;
+        e.lock = d.locked.contains(u);
         if (itemsFrom != null) {
             Data.Build[] bs = itemsFrom.builds.get(u);
             // 아이템 2개 이상을 드는 유닛만 표시 (게임의 3% 이상, 1개짜리 보조 아이템은 생략)

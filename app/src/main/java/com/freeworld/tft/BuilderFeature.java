@@ -46,7 +46,8 @@ import java.util.Set;
 
 /**
  * 「빌더」 탭: 챔피언을 담고 별·아이템을 달면 특성 단계를 계산하고, 담은 챔피언과 가장 많이 겹치는 통계 조합을 보여 줍니다.
- * 4줄×7칸 육각 배치판: 담은 챔피언을 끌어 판에 놓고·옮기고(겹치면 자리 바꿈)·담은 줄로 내림. 누르면 빼기(되돌리기), 길게 누르면 별·아이템 편집.
+ * 4줄×7칸 육각 배치판: 담은 챔피언은 모두 판 위에 있음 — 목록에서 누르면 빈 칸에 바로 놓임(autoCell), 끌면 판 안에서 옮김(겹치면 자리 바꿈).
+ * 판의 챔피언을 누르면 빼기(되돌리기), 길게 누르면 별·아이템 편집.
  * 특성 계산은 판 위치와 무관하게 담은 챔피언 전체 기준.
  * 담은 구성은 이름을 붙여 여러 개 저장합니다 (SharedPreferences "fw_builder" 의 JSON).
  * 모양은 기존 화면 것을 그대로: 챔피언 고르기 = 유닛 탭 격자, 특성 = 조합 목록의 특성 칩, 조합 줄 = 조합 목록 줄(Panel.compRow),
@@ -59,7 +60,7 @@ final class BuilderFeature {
     static final int MAX_ITEMS = 3;  // 칸마다 아이템
     private static final String SP = "fw_builder";
 
-    /** cell = 판 칸 (1~28, 조합 데이터 pos 와 같은 번호 — 1~7 이 맨 아래 줄, 22~28 이 맨 위 줄), 0 = 판 밖(담은 줄) */
+    /** cell = 판 칸 (1~28, 조합 데이터 pos 와 같은 번호 — 1~7 이 맨 뒷줄(아래), 22~28 이 맨 앞줄(위)), 0 = 아직 칸 없음(옛 저장 등) → placeAll 이 빈 칸에 놓음 */
     static final class Slot { String u; int star = 1; int cell; final List<String> items = new ArrayList<>(); }
 
     // 패널을 닫았다 열어도 남게 static. 앱을 다시 켜면 저장소의 "cur" 에서 읽음
@@ -80,7 +81,7 @@ final class BuilderFeature {
 
     private final Panel p;
     private ScrollView sv;
-    private LinearLayout slotBox, traitBox, simBox, editInner, undoBar;
+    private LinearLayout traitBox, simBox, editInner, undoBar;
     private TextView countLine;
     private LinearLayout rootV;   // 끄는 초상화를 그릴 덮개(overlay)의 주인
     private HexBoard board;
@@ -203,6 +204,7 @@ final class BuilderFeature {
         Data data = p.data;
         load(ctx);
         buildEmblems(data);
+        if (placeAll(data)) saveCur(ctx); // 옛 저장·가져오기로 칸이 없는 챔피언은 빈 칸에 놓음
         if (editIdx >= slots.size()) editIdx = -1;
         editInner = null;
         boolean shortH = p.shortH();
@@ -227,34 +229,30 @@ final class BuilderFeature {
         head.addView(lb);
         v.addView(head);
 
-        slotBox = Ui.col(ctx);
         traitBox = Ui.col(ctx);
         simBox = Ui.col(ctx);
         LinearLayout body = Ui.col(ctx);
         body.setPadding(Ui.dp(8), Ui.dp(2), Ui.dp(8), Ui.dp(8));
-        // 보통 화면: 담은 칸·특성은 위에 고정, 아래만 스크롤. 낮은 화면: 모두 스크롤
+        // 보통 화면: 특성·되돌리기는 위에 고정, 판부터 스크롤. 낮은 화면: 모두 스크롤. 어느 쪽이든 되돌리기 줄은 판 바로 위
         LinearLayout fixedTop = shortH ? body : v;
         int side = shortH ? 2 : 10;
         rootV = v;
+        fixedTop.addView(traitBox, Ui.margins(Ui.lp(-1, -2), side, 0, side, 6));
         undoBar = Ui.row(ctx);
         undoBar.setGravity(Gravity.CENTER_VERTICAL);
-        fixedTop.addView(undoBar, Ui.margins(Ui.lp(-1, -2), side, 0, side, 0));
-        fixedTop.addView(slotBox, Ui.margins(Ui.lp(-1, -2), side, 0, side, 4));
-        fixedTop.addView(traitBox, Ui.margins(Ui.lp(-1, -2), side, 0, side, 6));
+        fixedTop.addView(undoBar, Ui.margins(Ui.lp(-1, -2), side, 0, side, 2));
 
-        // 배치판: 특성 목록 아래, 스크롤 되는 쪽 맨 위
-        board = null;
-        if (!slots.isEmpty()) {
-            LinearLayout bb = Ui.col(ctx);
-            bb.setGravity(Gravity.CENTER_HORIZONTAL);
-            board = new HexBoard(ctx);
-            bb.addView(board, Ui.lp(-1, -2));
-            TextView bh = Ui.text(ctx, "끌어서 판에 놓기·옮기기 (다른 챔피언 칸에 놓으면 자리 바꿈) · 담은 줄로 끌면 판에서 내림\n누르면 빼기 · 길게 누르면 별·아이템", 11, Ui.TX3, false);
-            bh.setGravity(Gravity.CENTER);
-            bh.setPadding(0, Ui.dp(4), 0, 0);
-            bb.addView(bh, Ui.lp(-1, -2));
-            body.addView(bb, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
-        }
+        // 배치판: 늘 보임 (비어 있어도). 특성 목록 아래, 스크롤 되는 쪽 맨 위
+        LinearLayout bb = Ui.col(ctx);
+        bb.setGravity(Gravity.CENTER_HORIZONTAL);
+        board = new HexBoard(ctx);
+        bb.addView(board, Ui.lp(-1, -2));
+        TextView bh = Ui.text(ctx, slots.isEmpty() ? "아래 목록에서 챔피언을 누르면 판의 빈 칸에 놓입니다 (최대 " + MAX + "명)"
+                : "끌어서 옮기기 (다른 챔피언 칸에 놓으면 자리 바꿈)\n누르면 빼기 · 길게 누르면 별·아이템", 11, Ui.TX3, false);
+        bh.setGravity(Gravity.CENTER);
+        bh.setPadding(0, Ui.dp(4), 0, 0);
+        bb.addView(bh, Ui.lp(-1, -2));
+        body.addView(bb, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
 
         LinearLayout lower = Ui.col(ctx);
         body.addView(lower);
@@ -290,7 +288,6 @@ final class BuilderFeature {
     private void refresh(boolean persist) {
         if (persist) saveCur(p.ctx);
         countLine.setText("담은 챔피언 " + slots.size() + "/" + MAX);
-        drawSlots();
         drawUndo();
         if (board != null) board.invalidate();
         drawTraits();
@@ -305,59 +302,79 @@ final class BuilderFeature {
         return s;
     }
 
-    // ---- 담은 칸 ----
+    // ---- 자동 배치 (목록에서 담기 · 옛 저장 · 가져오기) ----
 
-    private void drawSlots() {
-        Context ctx = p.ctx;
-        slotBox.removeAllViews();
-        slotBox.setBackground(null);
-        if (slots.isEmpty()) {
-            slotBox.addView(p.note("아래 목록에서 챔피언을 누르면 여기에 담깁니다 (최대 " + MAX + "칸). 담은 챔피언은 끌어서 배치판에 놓고, 누르면 빼고, 길게 누르면 별·아이템을 고릅니다."));
-            return;
+    private static Data prefFor;
+    private static final Map<String, int[]> prefCells = new HashMap<>(); // 챔피언 → 자주 서는 칸 (많은 순)
+
+    /** 조합 상세 배치 자료(조합마다 pos: 챔피언 → 선호 칸 순서)를 모아 챔피언별 자주 서는 칸 순위를 만듦. 앞 순서일수록 점수 큼 */
+    private static void buildPrefs(Data d) {
+        if (prefFor == d) return;
+        prefFor = d;
+        prefCells.clear();
+        Map<String, float[]> sc = new HashMap<>();
+        for (Data.Comp c : d.comps) {
+            if (c.pos == null) continue;
+            for (Map.Entry<String, int[]> e : c.pos.entrySet()) {
+                int[] cl = e.getValue();
+                if (cl == null) continue;
+                float[] a = sc.get(e.getKey());
+                if (a == null) { a = new float[29]; sc.put(e.getKey(), a); }
+                for (int k = 0; k < cl.length; k++) if (cl[k] >= 1 && cl[k] <= 28) a[cl[k]] += cl.length - k;
+            }
         }
-        // 판에 놓지 않은 챔피언만 (담은 줄). 같은 너비 칸 격자 (콜라보 챔피언 고르기 판과 같은 모양)
-        List<Integer> bench = new ArrayList<>();
-        for (int i = 0; i < slots.size(); i++) if (slots.get(i).cell == 0) bench.add(i);
-        if (bench.isEmpty()) {
-            // 끌어 내릴 자리가 있어야 하므로 빈 줄도 칸 높이만큼 둠
-            TextView n = Ui.text(ctx, "모두 판에 놓았습니다 · 판의 챔피언을 여기로 끌면 판에서 내립니다", 11.5f, Ui.TX3, false);
-            n.setGravity(Gravity.CENTER);
-            n.setMinHeight(Ui.dp(44));
-            n.setBackground(Ui.round(Ui.BG2, 9));
-            slotBox.addView(n, Ui.lp(-1, -2));
-            return;
+        for (Map.Entry<String, float[]> e : sc.entrySet()) {
+            float[] a = e.getValue();
+            List<Integer> l = new ArrayList<>();
+            for (int c = 1; c <= 28; c++) if (a[c] > 0) l.add(c);
+            Collections.sort(l, (x, y) -> Float.compare(a[y], a[x]));
+            int[] r = new int[l.size()];
+            for (int k = 0; k < r.length; k++) r[k] = l.get(k);
+            if (r.length > 0) prefCells.put(e.getKey(), r);
         }
-        int cols = Math.max(5, Math.min(MAX, (p.widthDp - 20) / 58));
-        LinearLayout rowL = null;
-        for (int k = 0; k < bench.size(); k++) {
-            if (k % cols == 0) { rowL = Ui.row(ctx); rowL.setGravity(Gravity.TOP); slotBox.addView(rowL, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4)); }
-            rowL.addView(slotCell(bench.get(k)), Ui.margins(Ui.lpw(0, -2, 1), 2, 0, 2, 0));
-        }
-        if (rowL != null) for (int k = bench.size() % cols; k > 0 && k < cols; k++) rowL.addView(new View(ctx), Ui.margins(Ui.lpw(0, 1, 1), 2, 0, 2, 0));
     }
 
-    private View slotCell(int i) {
-        Context ctx = p.ctx;
-        Slot s = slots.get(i);
-        boolean on = i == editIdx;
-        LinearLayout cell = Ui.col(ctx);
-        cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(0, Ui.dp(5), 0, Ui.dp(4));
-        if (on) cell.setBackground(Ui.round(Ui.AC_SOFT, 9));
-        Widgets.IconRow ic = new Widgets.IconRow(ctx, 38, true);
-        Widgets.IconRow.E e = Widgets.unitEntry(p.data, s.u, null, null, null);
-        e.stars = s.star;
-        e.hl = on;
-        if (!s.items.isEmpty()) {
-            e.items = new Bitmap[s.items.size()];
-            for (int k = 0; k < e.items.length; k++) e.items[k] = Icons.get('i', s.items.get(k));
+    /**
+     * 이 챔피언을 놓을 빈 칸. 1) 배치 자료에서 자주 서는 칸 중 빈 칸 (많은 순)
+     * 2) 다 찼으면 가장 자주 서는 칸에서 가까운 빈 칸 — 같은 줄 먼저, 그다음 가까운 줄 (근접형은 앞줄, 원거리는 뒷줄에 모임)
+     * 3) 배치 자료가 없으면 앞줄(22~28) 왼쪽부터. 빈 칸이 없으면 0
+     */
+    private static int autoCell(Data d, String u, Set<Integer> taken) {
+        int base = 22;
+        if (d != null) {
+            buildPrefs(d);
+            int[] pref = prefCells.get(u);
+            if (pref != null) {
+                for (int c : pref) if (!taken.contains(c)) return c;
+                base = pref[0];
+            }
         }
-        for (String it : s.items) { String t = embTrait.get(it); if (t != null) { e.badge = Icons.get('t', t); break; } } // 상징 표시 (사용자 지정 화면과 같은 작은 원)
-        ic.es.add(e);
-        cell.addView(ic);
-        Drag d = new Drag();
-        cell.setOnTouchListener((x, ev) -> d.touch(x, ev, i));
-        return cell;
+        int br = (base - 1) / 7, bc = (base - 1) % 7, best = 0, bk = Integer.MAX_VALUE;
+        for (int c = 1; c <= 28; c++) {
+            if (taken.contains(c)) continue;
+            int k = Math.abs((c - 1) / 7 - br) * 10 + Math.abs((c - 1) % 7 - bc);
+            if (k < bk) { bk = k; best = c; }
+        }
+        return best;
+    }
+
+    /** 칸이 없거나(0) 겹친 챔피언을 빈 칸에 놓음. 바꾼 것이 있으면 true */
+    private static boolean placeAll(Data d) {
+        boolean ch = false;
+        Set<Integer> taken = new HashSet<>();
+        for (Slot s : slots) {
+            if (s.cell >= 1 && s.cell <= 28 && taken.add(s.cell)) continue;
+            if (s.cell != 0) { s.cell = 0; ch = true; }
+        }
+        for (Slot s : slots) {
+            if (s.cell != 0) continue;
+            int c = autoCell(d, s.u, taken);
+            if (c == 0) continue;
+            s.cell = c;
+            taken.add(c);
+            ch = true;
+        }
+        return ch;
     }
 
     // ---- 빼기 · 되돌리기 ----
@@ -381,11 +398,12 @@ final class BuilderFeature {
         undoUntil = 0;
         if (s == null) return;
         if (slots.size() >= MAX) { p.toast("최대 " + MAX + "칸이라 되돌릴 수 없습니다"); refresh(false); return; }
-        if (s.cell != 0 && slotAt(s.cell) >= 0) s.cell = 0; // 그 사이 다른 챔피언이 그 칸에 놓였으면 담은 줄로
+        if (s.cell != 0 && slotAt(s.cell) >= 0) s.cell = 0; // 그 사이 다른 챔피언이 그 칸에 놓였으면 다른 빈 칸으로
         int at = Math.max(0, Math.min(undoIdx, slots.size()));
         slots.add(at, s);
+        placeAll(p.data);
         if (editIdx >= at) editIdx++;
-        if (board == null) { saveCur(p.ctx); p.render(); } else refresh(true);
+        if (slots.size() == 1) { saveCur(p.ctx); p.render(); } else refresh(true); // 빈 판에서 되돌리면 머리의 「비우기」·판 안내가 바뀌도록 다시 그림
     }
 
     private void drawUndo() {
@@ -404,7 +422,7 @@ final class BuilderFeature {
         bar.postDelayed(() -> { if (System.currentTimeMillis() >= undoUntil && bar == undoBar) { undoSlot = null; bar.removeAllViews(); bar.setVisibility(View.GONE); } }, left + 50);
     }
 
-    // ---- 끌기 · 누르기 · 길게 누르기 (담은 줄과 배치판이 함께 씀) ----
+    // ---- 끌기 · 누르기 · 길게 누르기 (배치판) ----
 
     /** 이 칸(1~28)에 놓인 담은 챔피언 번호, 없으면 -1 */
     private static int slotAt(int cell) {
@@ -415,7 +433,7 @@ final class BuilderFeature {
     /**
      * 손가락 하나의 동작을 누르기 / 길게 누르기 / 끌기로 나눔. touch slop 이상 움직이면 끌기,
      * 움직이지 않고 길게 누르면 편집, 그 밖은 누르기(빼기).
-     * 끄는 동안: 초상화가 손가락 위를 따라오고(rootV 덮개), 놓일 판 칸 또는 담은 줄을 AC 테두리로 표시.
+     * 끄는 동안: 초상화가 손가락 위를 따라오고(rootV 덮개), 놓일 판 칸을 AC 테두리로 표시.
      */
     private final class Drag {
         int src = -1;
@@ -472,6 +490,7 @@ final class BuilderFeature {
             Bitmap b = Icons.get('u', s.u);
             Data.Unit du = p.data.units.get(s.u);
             int border = du == null ? Ui.LN : Ui.costColor(du.cost);
+            boolean lock = p.data.locked.contains(s.u);
             ghost = new Drawable() {
                 final Paint f = new Paint(Paint.ANTI_ALIAS_FLAG), st = new Paint(Paint.ANTI_ALIAS_FLAG), bp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
                 final RectF r = new RectF();
@@ -484,6 +503,7 @@ final class BuilderFeature {
                     c.drawRoundRect(r, rad, rad, f);
                     if (b != null) { c.save(); c.clipPath(clip); c.drawBitmap(b, null, r, bp); c.restore(); }
                     c.drawRoundRect(r, rad, rad, st);
+                    if (lock) { float w = r.width(); Widgets.drawLock(c, r.left + w * 0.2f, r.top + w * 0.2f, w * 0.36f); } // 해금 유닛 (IconRow 초상화와 같은 자리·크기)
                 }
                 @Override public void setAlpha(int a) { }
                 @Override public void setColorFilter(ColorFilter cf) { }
@@ -505,8 +525,6 @@ final class BuilderFeature {
         private void markTarget(float rx, float ry) {
             int cell = board == null ? 0 : board.cellAtRaw(rx, ry);
             if (board != null && board.dropCell != cell) { board.dropCell = cell; board.invalidate(); }
-            boolean onBench = cell == 0 && inside(slotBox, rx, ry) && slots.get(src).cell != 0;
-            slotBox.setBackground(onBench ? Ui.roundStroke(0, Ui.AC, 9) : null);
         }
 
         private void end() {
@@ -514,18 +532,10 @@ final class BuilderFeature {
             if (ghost != null && rootV != null) { rootV.getOverlay().remove(ghost); rootV.invalidate(); }
             ghost = null;
             if (board != null) { board.dragSrc = -1; board.dropCell = 0; }
-            if (slotBox != null) slotBox.setBackground(null);
         }
     }
 
-    private static boolean inside(View v, float rx, float ry) {
-        if (v == null || !v.isShown()) return false;
-        int[] o = new int[2];
-        v.getLocationOnScreen(o);
-        return rx >= o[0] && rx < o[0] + v.getWidth() && ry >= o[1] && ry < o[1] + v.getHeight();
-    }
-
-    /** 끌어 놓기: 판 칸이면 그 칸으로 (다른 챔피언이 있으면 서로 자리 바꿈), 담은 줄이면 판에서 내림, 그 밖은 취소 */
+    /** 끌어 놓기: 판 칸이면 그 칸으로 (다른 챔피언이 있으면 서로 자리 바꿈), 판 밖이면 취소 (원래 자리 그대로, 빠지지 않음) */
     private void drop(int si, float rx, float ry) {
         if (si < 0 || si >= slots.size()) { refresh(false); return; }
         Slot s = slots.get(si);
@@ -534,15 +544,12 @@ final class BuilderFeature {
         if (cell > 0) {
             int other = slotAt(cell);
             if (other != si) {
-                if (other >= 0) slots.get(other).cell = s.cell; // 자리 바꿈 (담은 줄에서 왔으면 상대는 담은 줄로)
+                if (other >= 0) slots.get(other).cell = s.cell; // 자리 바꿈
                 s.cell = cell;
                 changed = true;
             }
-        } else if (inside(slotBox, rx, ry) && s.cell != 0) {
-            s.cell = 0;
-            changed = true;
         }
-        // 끈 칸(담은 줄 칸) 뷰가 이 손가락 처리 중이라 다시 그리기는 다음 차례로
+        // 판 뷰가 이 손가락 처리 중이라 다시 그리기는 다음 차례로
         boolean ch = changed;
         main.post(() -> refresh(ch));
     }
@@ -694,6 +701,11 @@ final class BuilderFeature {
                 stroke.setColor(target || sel ? Ui.AC : du == null ? Ui.LN : Ui.costColor(du.cost));
                 stroke.setStrokeWidth(Ui.dp(target || sel ? 2.6f : 1.6f));
                 c.drawPath(hex[y], stroke);
+                // 해금 유닛: 초상화 왼쪽 위 자물쇠 (칸 폭의 0.36배, 가운데는 왼쪽 위에서 0.2배 안쪽 — IconRow 와 같은 비율)
+                if (data != null && data.locked.contains(s.u)) {
+                    float w = box[y].width();
+                    Widgets.drawLock(c, box[y].left + w * 0.2f, box[y].top + w * 0.2f, w * 0.36f);
+                }
             }
         }
     }
@@ -759,7 +771,7 @@ final class BuilderFeature {
     private void pool(LinearLayout lower) {
         Context ctx = p.ctx;
         Data data = p.data;
-        LinearLayout c = p.card(lower, "챔피언 고르기", "누르면 담김 · 같은 챔피언 여러 번 가능");
+        LinearLayout c = p.card(lower, "챔피언 고르기", "누르면 판의 빈 칸에 놓임 · 같은 챔피언 여러 번 가능");
         c.addView(p.nameFilter("챔피언 이름 검색"));
         String[][] costs = {{"0", "전체"}, {"1", "1코"}, {"2", "2코"}, {"3", "3코"}, {"4", "4코"}, {"5", "5코"}};
         c.addView(p.hscroll(p.chipRow(costs, String.valueOf(poolCost), i -> poolCost = Integer.parseInt(costs[i][0]))), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
@@ -802,7 +814,8 @@ final class BuilderFeature {
         Slot s = new Slot();
         s.u = u;
         slots.add(s);
-        if (board == null) { saveCur(p.ctx); p.render(); } // 처음 담으면 배치판이 생기도록 다시 그림
+        placeAll(p.data); // 자주 서는 칸 → 같은 줄 가까운 칸 → 앞줄
+        if (slots.size() == 1) { saveCur(p.ctx); p.render(); } // 처음 담으면 머리의 「비우기」·판 안내가 바뀌도록 다시 그림
         else refresh(true);
     }
 
@@ -1058,6 +1071,7 @@ final class BuilderFeature {
             s.items.retainAll(p.data.items.keySet());
             if (slots.size() < MAX) slots.add(s);
         }
+        placeAll(p.data); // 옛 저장(칸 없음)은 빈 칸에 자동 배치
         curName = name;
         box = null;
         editIdx = -1;
@@ -1100,6 +1114,7 @@ final class BuilderFeature {
             if (cells == null) continue;
             for (int cl : cells) if (cl >= 1 && cl <= 28 && taken.add(cl)) { s.cell = cl; break; }
         }
+        placeAll(d); // 이 조합 배치에 자리가 없거나 다 찬 챔피언은 자동 배치 규칙으로
         curName = comp.name;
         editIdx = -1; box = null; confirmDel = null; scrollY = 0;
         saveCur(c);
@@ -1109,7 +1124,7 @@ final class BuilderFeature {
     }
 
     // ================= 저장소 (SharedPreferences "fw_builder") =================
-    // cur = 지금 담은 칸 [{u, s(별), i[아이템], c(판 칸 1~28, 판 밖이면 없음)}], curName, saves = [{name, t(저장 시각), slots}] (최근 것이 앞)
+    // cur = 지금 담은 칸 [{u, s(별), i[아이템], c(판 칸 1~28)}], curName, saves = [{name, t(저장 시각), slots}] (최근 것이 앞)
 
     private static SharedPreferences sp(Context c) { return c.getSharedPreferences(SP, Context.MODE_PRIVATE); }
 
@@ -1123,7 +1138,7 @@ final class BuilderFeature {
         return a;
     }
 
-    /** 옛 저장("c" 없음)은 모두 판 밖으로 열림. 칸 번호가 틀리거나 겹치면 뒤의 것은 판 밖으로 */
+    /** 옛 저장("c" 없음)은 칸 0 으로 읽고, 칸 번호가 틀리거나 겹치면 뒤의 것도 0 — 화면에 열 때 placeAll 이 빈 칸에 놓음 */
     private static List<Slot> fromJson(JSONArray a) {
         List<Slot> r = new ArrayList<>();
         Set<Integer> taken = new HashSet<>();

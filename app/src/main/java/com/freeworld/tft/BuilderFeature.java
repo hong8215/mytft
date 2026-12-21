@@ -3,12 +3,24 @@ package com.freeworld.tft;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.HapticFeedbackConstants;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -33,7 +45,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 「빌더」 탭: 챔피언을 담고 별·아이템을 달면 특성 단계를 계산하고, 담은 챔피언과 가장 많이 겹치는 통계 조합을 보여 줍니다 (배치판 없음).
+ * 「빌더」 탭: 챔피언을 담고 별·아이템을 달면 특성 단계를 계산하고, 담은 챔피언과 가장 많이 겹치는 통계 조합을 보여 줍니다.
+ * 4줄×7칸 육각 배치판: 담은 챔피언을 끌어 판에 놓고·옮기고(겹치면 자리 바꿈)·담은 줄로 내림. 누르면 빼기(되돌리기), 길게 누르면 별·아이템 편집.
+ * 특성 계산은 판 위치와 무관하게 담은 챔피언 전체 기준.
  * 담은 구성은 이름을 붙여 여러 개 저장합니다 (SharedPreferences "fw_builder" 의 JSON).
  * 모양은 기존 화면 것을 그대로: 챔피언 고르기 = 유닛 탭 격자, 특성 = 조합 목록의 특성 칩, 조합 줄 = 조합 목록 줄(Panel.compRow),
  * 저장·불러오기 판 = 랭크 고르기 판, 검색칸 = 아이템·유닛 탭 검색칸(Panel.nameFilter).
@@ -45,7 +59,8 @@ final class BuilderFeature {
     static final int MAX_ITEMS = 3;  // 칸마다 아이템
     private static final String SP = "fw_builder";
 
-    static final class Slot { String u; int star = 1; final List<String> items = new ArrayList<>(); }
+    /** cell = 판 칸 (1~28, 조합 데이터 pos 와 같은 번호 — 1~7 이 맨 아래 줄, 22~28 이 맨 위 줄), 0 = 판 밖(담은 줄) */
+    static final class Slot { String u; int star = 1; int cell; final List<String> items = new ArrayList<>(); }
 
     // 패널을 닫았다 열어도 남게 static. 앱을 다시 켜면 저장소의 "cur" 에서 읽음
     private static final List<Slot> slots = new ArrayList<>();
@@ -58,11 +73,18 @@ final class BuilderFeature {
     private static String itemCat = "all";  // 아이템 고르기 종류
     private static int scrollY = 0;
     private static boolean jumpLower = false; // 다시 그린 뒤 편집·판 위치로 스크롤
+    private static Slot undoSlot = null;     // 방금 뺀 챔피언 (되돌리기용)
+    private static int undoIdx = -1;
+    private static long undoUntil = 0;      // 되돌리기 글자 단추를 보여 줄 시각까지
+    private static final long UNDO_MS = 3000;
 
     private final Panel p;
     private ScrollView sv;
-    private LinearLayout slotBox, traitBox, simBox, editInner;
+    private LinearLayout slotBox, traitBox, simBox, editInner, undoBar;
     private TextView countLine;
+    private LinearLayout rootV;   // 끄는 초상화를 그릴 덮개(overlay)의 주인
+    private HexBoard board;
+    private final Handler main = new Handler(Looper.getMainLooper());
 
     BuilderFeature(Panel p) { this.p = p; }
 
@@ -213,8 +235,26 @@ final class BuilderFeature {
         // 보통 화면: 담은 칸·특성은 위에 고정, 아래만 스크롤. 낮은 화면: 모두 스크롤
         LinearLayout fixedTop = shortH ? body : v;
         int side = shortH ? 2 : 10;
+        rootV = v;
+        undoBar = Ui.row(ctx);
+        undoBar.setGravity(Gravity.CENTER_VERTICAL);
+        fixedTop.addView(undoBar, Ui.margins(Ui.lp(-1, -2), side, 0, side, 0));
         fixedTop.addView(slotBox, Ui.margins(Ui.lp(-1, -2), side, 0, side, 4));
         fixedTop.addView(traitBox, Ui.margins(Ui.lp(-1, -2), side, 0, side, 6));
+
+        // 배치판: 특성 목록 아래, 스크롤 되는 쪽 맨 위
+        board = null;
+        if (!slots.isEmpty()) {
+            LinearLayout bb = Ui.col(ctx);
+            bb.setGravity(Gravity.CENTER_HORIZONTAL);
+            board = new HexBoard(ctx);
+            bb.addView(board, Ui.lp(-1, -2));
+            TextView bh = Ui.text(ctx, "끌어서 판에 놓기·옮기기 (다른 챔피언 칸에 놓으면 자리 바꿈) · 담은 줄로 끌면 판에서 내림\n누르면 빼기 · 길게 누르면 별·아이템", 11, Ui.TX3, false);
+            bh.setGravity(Gravity.CENTER);
+            bh.setPadding(0, Ui.dp(4), 0, 0);
+            bb.addView(bh, Ui.lp(-1, -2));
+            body.addView(bb, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+        }
 
         LinearLayout lower = Ui.col(ctx);
         body.addView(lower);
@@ -231,7 +271,8 @@ final class BuilderFeature {
         p.setContent(v);
         refresh(false);
         ScrollView s = sv;
-        if (jumpLower) { jumpLower = false; s.post(() -> { scrollY = shortH ? lower.getTop() : 0; s.scrollTo(0, scrollY); }); }
+        // 편집·판을 열면 그 자리로 (배치판이 위에 있어서 보통 화면에서도 lower 위치로)
+        if (jumpLower) { jumpLower = false; s.post(() -> { scrollY = lower.getTop(); s.scrollTo(0, scrollY); }); }
         else { int y = scrollY; s.post(() -> s.scrollTo(0, y)); }
         s.setOnScrollChangeListener((vv, x, ny, ox, oy) -> scrollY = ny);
     }
@@ -250,6 +291,8 @@ final class BuilderFeature {
         if (persist) saveCur(p.ctx);
         countLine.setText("담은 챔피언 " + slots.size() + "/" + MAX);
         drawSlots();
+        drawUndo();
+        if (board != null) board.invalidate();
         drawTraits();
         drawSimilar();
         if (editInner != null && editIdx >= 0) drawEditor();
@@ -267,18 +310,30 @@ final class BuilderFeature {
     private void drawSlots() {
         Context ctx = p.ctx;
         slotBox.removeAllViews();
+        slotBox.setBackground(null);
         if (slots.isEmpty()) {
-            slotBox.addView(p.note("아래 목록에서 챔피언을 누르면 여기에 담깁니다 (최대 " + MAX + "칸). 담은 챔피언을 누르면 별·아이템을 고르거나 뺄 수 있습니다."));
+            slotBox.addView(p.note("아래 목록에서 챔피언을 누르면 여기에 담깁니다 (최대 " + MAX + "칸). 담은 챔피언은 끌어서 배치판에 놓고, 누르면 빼고, 길게 누르면 별·아이템을 고릅니다."));
             return;
         }
-        // 같은 너비 칸 격자 (콜라보 챔피언 고르기 판과 같은 모양)
+        // 판에 놓지 않은 챔피언만 (담은 줄). 같은 너비 칸 격자 (콜라보 챔피언 고르기 판과 같은 모양)
+        List<Integer> bench = new ArrayList<>();
+        for (int i = 0; i < slots.size(); i++) if (slots.get(i).cell == 0) bench.add(i);
+        if (bench.isEmpty()) {
+            // 끌어 내릴 자리가 있어야 하므로 빈 줄도 칸 높이만큼 둠
+            TextView n = Ui.text(ctx, "모두 판에 놓았습니다 · 판의 챔피언을 여기로 끌면 판에서 내립니다", 11.5f, Ui.TX3, false);
+            n.setGravity(Gravity.CENTER);
+            n.setMinHeight(Ui.dp(44));
+            n.setBackground(Ui.round(Ui.BG2, 9));
+            slotBox.addView(n, Ui.lp(-1, -2));
+            return;
+        }
         int cols = Math.max(5, Math.min(MAX, (p.widthDp - 20) / 58));
         LinearLayout rowL = null;
-        for (int i = 0; i < slots.size(); i++) {
-            if (i % cols == 0) { rowL = Ui.row(ctx); rowL.setGravity(Gravity.TOP); slotBox.addView(rowL, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4)); }
-            rowL.addView(slotCell(i), Ui.margins(Ui.lpw(0, -2, 1), 2, 0, 2, 0));
+        for (int k = 0; k < bench.size(); k++) {
+            if (k % cols == 0) { rowL = Ui.row(ctx); rowL.setGravity(Gravity.TOP); slotBox.addView(rowL, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4)); }
+            rowL.addView(slotCell(bench.get(k)), Ui.margins(Ui.lpw(0, -2, 1), 2, 0, 2, 0));
         }
-        if (rowL != null) for (int k = slots.size() % cols; k > 0 && k < cols; k++) rowL.addView(new View(ctx), Ui.margins(Ui.lpw(0, 1, 1), 2, 0, 2, 0));
+        if (rowL != null) for (int k = bench.size() % cols; k > 0 && k < cols; k++) rowL.addView(new View(ctx), Ui.margins(Ui.lpw(0, 1, 1), 2, 0, 2, 0));
     }
 
     private View slotCell(int i) {
@@ -300,14 +355,347 @@ final class BuilderFeature {
         for (String it : s.items) { String t = embTrait.get(it); if (t != null) { e.badge = Icons.get('t', t); break; } } // 상징 표시 (사용자 지정 화면과 같은 작은 원)
         ic.es.add(e);
         cell.addView(ic);
-        cell.setOnClickListener(x -> {
-            editIdx = on ? -1 : i;
+        Drag d = new Drag();
+        cell.setOnTouchListener((x, ev) -> d.touch(x, ev, i));
+        return cell;
+    }
+
+    // ---- 빼기 · 되돌리기 ----
+
+    /** 담은 챔피언 하나를 뺌 (누르기). 바로 위에 「되돌리기」 글자 단추를 3초 보여 줌 */
+    private void removeSlot(int i) {
+        if (i < 0 || i >= slots.size()) return;
+        undoSlot = slots.remove(i);
+        undoIdx = i;
+        undoUntil = System.currentTimeMillis() + UNDO_MS;
+        boolean full = false;
+        if (editIdx == i) { editIdx = -1; full = true; }
+        else if (editIdx > i) editIdx--;
+        if (full || slots.isEmpty()) { Prefs.tierQuery = ""; saveCur(p.ctx); p.render(); }
+        else refresh(true);
+    }
+
+    private void undoRemove() {
+        Slot s = undoSlot;
+        undoSlot = null;
+        undoUntil = 0;
+        if (s == null) return;
+        if (slots.size() >= MAX) { p.toast("최대 " + MAX + "칸이라 되돌릴 수 없습니다"); refresh(false); return; }
+        if (s.cell != 0 && slotAt(s.cell) >= 0) s.cell = 0; // 그 사이 다른 챔피언이 그 칸에 놓였으면 담은 줄로
+        int at = Math.max(0, Math.min(undoIdx, slots.size()));
+        slots.add(at, s);
+        if (editIdx >= at) editIdx++;
+        if (board == null) { saveCur(p.ctx); p.render(); } else refresh(true);
+    }
+
+    private void drawUndo() {
+        if (undoBar == null) return;
+        undoBar.removeAllViews();
+        long left = undoUntil - System.currentTimeMillis();
+        if (undoSlot == null || left <= 0) { undoBar.setVisibility(View.GONE); return; }
+        undoBar.setVisibility(View.VISIBLE);
+        Context ctx = p.ctx;
+        undoBar.addView(Ui.line(ctx, p.unitName(undoSlot.u) + " 뺌", 12, Ui.TX2, false), Ui.lpw(0, -2, 1));
+        TextView u = Ui.line(ctx, "되돌리기", 12, Ui.AC, true);
+        u.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(4), Ui.dp(4));
+        u.setOnClickListener(x -> undoRemove());
+        undoBar.addView(u);
+        LinearLayout bar = undoBar;
+        bar.postDelayed(() -> { if (System.currentTimeMillis() >= undoUntil && bar == undoBar) { undoSlot = null; bar.removeAllViews(); bar.setVisibility(View.GONE); } }, left + 50);
+    }
+
+    // ---- 끌기 · 누르기 · 길게 누르기 (담은 줄과 배치판이 함께 씀) ----
+
+    /** 이 칸(1~28)에 놓인 담은 챔피언 번호, 없으면 -1 */
+    private static int slotAt(int cell) {
+        for (int i = 0; i < slots.size(); i++) if (slots.get(i).cell == cell) return i;
+        return -1;
+    }
+
+    /**
+     * 손가락 하나의 동작을 누르기 / 길게 누르기 / 끌기로 나눔. touch slop 이상 움직이면 끌기,
+     * 움직이지 않고 길게 누르면 편집, 그 밖은 누르기(빼기).
+     * 끄는 동안: 초상화가 손가락 위를 따라오고(rootV 덮개), 놓일 판 칸 또는 담은 줄을 AC 테두리로 표시.
+     */
+    private final class Drag {
+        int src = -1;
+        float x0, y0;
+        boolean dragging, longDone;
+        Drawable ghost;
+        final Runnable longPress = () -> {
+            if (dragging || src < 0 || src >= slots.size()) return;
+            longDone = true;
+            if (rootV != null) rootV.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            editIdx = src;
             box = null;
             Prefs.tierQuery = "";
             jumpLower = true;
             p.render();
-        });
-        return cell;
+        };
+
+        boolean touch(View v, MotionEvent e, int slot) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    src = slot; x0 = e.getRawX(); y0 = e.getRawY(); dragging = false; longDone = false;
+                    if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true); // 스크롤이 끌기를 가로채지 않게
+                    main.postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (longDone) return true;
+                    float dx = e.getRawX() - x0, dy = e.getRawY() - y0;
+                    if (!dragging && Math.hypot(dx, dy) > ViewConfiguration.get(p.ctx).getScaledTouchSlop()) {
+                        dragging = true;
+                        main.removeCallbacks(longPress);
+                        startGhost();
+                        if (board != null) { board.dragSrc = src; board.invalidate(); }
+                    }
+                    if (dragging) { moveGhost(e.getRawX(), e.getRawY()); markTarget(e.getRawX(), e.getRawY()); }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    main.removeCallbacks(longPress);
+                    if (longDone) return true;
+                    if (dragging) { float rx = e.getRawX(), ry = e.getRawY(); end(); drop(src, rx, ry); }
+                    else { int s = src; v.post(() -> removeSlot(s)); }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    main.removeCallbacks(longPress);
+                    end();
+                    if (board != null) board.invalidate();
+                    return true;
+            }
+            return true;
+        }
+
+        private void startGhost() {
+            if (rootV == null || src < 0 || src >= slots.size()) return;
+            Slot s = slots.get(src);
+            Bitmap b = Icons.get('u', s.u);
+            Data.Unit du = p.data.units.get(s.u);
+            int border = du == null ? Ui.LN : Ui.costColor(du.cost);
+            ghost = new Drawable() {
+                final Paint f = new Paint(Paint.ANTI_ALIAS_FLAG), st = new Paint(Paint.ANTI_ALIAS_FLAG), bp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+                final RectF r = new RectF();
+                final Path clip = new Path();
+                { st.setStyle(Paint.Style.STROKE); st.setStrokeWidth(Ui.dp(2)); st.setColor(border); f.setColor(Ui.CARD); }
+                @Override public void draw(Canvas c) {
+                    r.set(getBounds());
+                    float rad = Ui.dp(8);
+                    clip.reset(); clip.addRoundRect(r, rad, rad, Path.Direction.CW);
+                    c.drawRoundRect(r, rad, rad, f);
+                    if (b != null) { c.save(); c.clipPath(clip); c.drawBitmap(b, null, r, bp); c.restore(); }
+                    c.drawRoundRect(r, rad, rad, st);
+                }
+                @Override public void setAlpha(int a) { }
+                @Override public void setColorFilter(ColorFilter cf) { }
+                @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+            };
+            rootV.getOverlay().add(ghost);
+        }
+
+        private void moveGhost(float rx, float ry) {
+            if (ghost == null || rootV == null) return;
+            int[] o = new int[2];
+            rootV.getLocationOnScreen(o);
+            int sz = Ui.dp(44);
+            int cx = (int) rx - o[0], cy = (int) ry - o[1] - Ui.dp(34); // 손가락에 가리지 않게 조금 위
+            ghost.setBounds(cx - sz / 2, cy - sz / 2, cx + sz / 2, cy + sz / 2);
+            rootV.invalidate();
+        }
+
+        private void markTarget(float rx, float ry) {
+            int cell = board == null ? 0 : board.cellAtRaw(rx, ry);
+            if (board != null && board.dropCell != cell) { board.dropCell = cell; board.invalidate(); }
+            boolean onBench = cell == 0 && inside(slotBox, rx, ry) && slots.get(src).cell != 0;
+            slotBox.setBackground(onBench ? Ui.roundStroke(0, Ui.AC, 9) : null);
+        }
+
+        private void end() {
+            dragging = false;
+            if (ghost != null && rootV != null) { rootV.getOverlay().remove(ghost); rootV.invalidate(); }
+            ghost = null;
+            if (board != null) { board.dragSrc = -1; board.dropCell = 0; }
+            if (slotBox != null) slotBox.setBackground(null);
+        }
+    }
+
+    private static boolean inside(View v, float rx, float ry) {
+        if (v == null || !v.isShown()) return false;
+        int[] o = new int[2];
+        v.getLocationOnScreen(o);
+        return rx >= o[0] && rx < o[0] + v.getWidth() && ry >= o[1] && ry < o[1] + v.getHeight();
+    }
+
+    /** 끌어 놓기: 판 칸이면 그 칸으로 (다른 챔피언이 있으면 서로 자리 바꿈), 담은 줄이면 판에서 내림, 그 밖은 취소 */
+    private void drop(int si, float rx, float ry) {
+        if (si < 0 || si >= slots.size()) { refresh(false); return; }
+        Slot s = slots.get(si);
+        int cell = board == null ? 0 : board.cellAtRaw(rx, ry);
+        boolean changed = false;
+        if (cell > 0) {
+            int other = slotAt(cell);
+            if (other != si) {
+                if (other >= 0) slots.get(other).cell = s.cell; // 자리 바꿈 (담은 줄에서 왔으면 상대는 담은 줄로)
+                s.cell = cell;
+                changed = true;
+            }
+        } else if (inside(slotBox, rx, ry) && s.cell != 0) {
+            s.cell = 0;
+            changed = true;
+        }
+        // 끈 칸(담은 줄 칸) 뷰가 이 손가락 처리 중이라 다시 그리기는 다음 차례로
+        boolean ch = changed;
+        main.post(() -> refresh(ch));
+    }
+
+    // ---- 육각 배치판 ----
+
+    /** 4줄×7칸 육각 배치판. 칸 모양·번호는 조합 상세 배치(Widgets.Board)와 같음: 표시 칸 y(0~27, 위쪽 줄부터) → 데이터 칸 Widgets.Board.cellOf(y), 홀수 줄(2·4번째)은 반 칸 오른쪽 */
+    private final class HexBoard extends View {
+        private final Path[] hex = new Path[28];
+        private final RectF[] box = new RectF[28];
+        private final float[] cx = new float[28], cy = new float[28];
+        private float hw, hh;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG),
+                bmp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG), txt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Rect src = new Rect();
+        private final RectF r = new RectF();
+        private final Drag drag = new Drag();
+        int dragSrc = -1;   // 끄는 중인 담은 챔피언 (판 위 자리는 흐리게)
+        int dropCell = 0;   // 놓일 칸 (AC 테두리)
+        private int touchSlot = -1;
+
+        HexBoard(Context c) {
+            super(c);
+            stroke.setStyle(Paint.Style.STROKE);
+            txt.setTextAlign(Paint.Align.CENTER);
+            txt.setFakeBoldText(true);
+        }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            int w = MeasureSpec.getSize(ws);
+            if (MeasureSpec.getMode(ws) == MeasureSpec.UNSPECIFIED) w = Ui.dp(300);
+            w = Math.min(w, Ui.dp(400)); // 넓은 패널에서 너무 커지지 않게. 좁으면 패널 폭에 맞춰 7칸이 한 줄에
+            float hw = w / 7.5f, hh = hw * 1.1547f;
+            setMeasuredDimension(w, (int) (hh + 3 * hh * 0.75f + Ui.dp(4)));
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            hw = w / 7.5f; hh = hw * 1.1547f;
+            float gap = Ui.dp(1.2f);
+            for (int y = 0; y < 28; y++) {
+                int b = y / 7, col = y % 7;
+                cx[y] = hw / 2 + col * hw + (b % 2) * hw / 2;
+                cy[y] = Ui.dp(2) + hh / 2 + b * hh * 0.75f;
+                float rw = hw / 2 - gap, rh = hh / 2 - gap;
+                Path pa = new Path();
+                pa.moveTo(cx[y], cy[y] - rh);
+                pa.lineTo(cx[y] + rw, cy[y] - rh / 2);
+                pa.lineTo(cx[y] + rw, cy[y] + rh / 2);
+                pa.lineTo(cx[y], cy[y] + rh);
+                pa.lineTo(cx[y] - rw, cy[y] + rh / 2);
+                pa.lineTo(cx[y] - rw, cy[y] - rh / 2);
+                pa.close();
+                hex[y] = pa;
+                box[y] = new RectF(cx[y] - rw, cy[y] - rh, cx[y] + rw, cy[y] + rh);
+            }
+        }
+
+        /** 이 뷰 안 좌표 → 데이터 칸(1~28), 칸 밖이면 0 */
+        int cellAt(float x, float y) {
+            if (hex[0] == null) return 0;
+            int best = -1;
+            float bd = Float.MAX_VALUE;
+            for (int i = 0; i < 28; i++) { float d = (x - cx[i]) * (x - cx[i]) + (y - cy[i]) * (y - cy[i]); if (d < bd) { bd = d; best = i; } }
+            return best >= 0 && bd <= (hw * 0.58f) * (hw * 0.58f) ? Widgets.Board.cellOf(best) : 0;
+        }
+
+        int cellAtRaw(float rx, float ry) {
+            if (!isShown()) return 0;
+            int[] o = new int[2];
+            getLocationOnScreen(o);
+            return cellAt(rx - o[0], ry - o[1]);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                int cell = cellAt(e.getX(), e.getY());
+                touchSlot = cell == 0 ? -1 : slotAt(cell);
+                if (touchSlot < 0) return false; // 빈 칸은 그냥 지나감 (스크롤 됨)
+            }
+            if (touchSlot < 0) return false;
+            boolean r = drag.touch(this, e, touchSlot);
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) touchSlot = -1;
+            return r;
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            if (hex[0] == null) return;
+            Data data = p.data;
+            for (int y = 0; y < 28; y++) {
+                int cell = Widgets.Board.cellOf(y);
+                int si = slotAt(cell);
+                fill.setColor(Ui.BG2);
+                c.drawPath(hex[y], fill);
+                boolean target = cell == dropCell && dragSrc >= 0;
+                if (si < 0) {
+                    stroke.setColor(target ? Ui.AC : Ui.LN);
+                    stroke.setStrokeWidth(Ui.dp(target ? 2.4f : 1));
+                    c.drawPath(hex[y], stroke);
+                    continue;
+                }
+                Slot s = slots.get(si);
+                Data.Unit du = data == null ? null : data.units.get(s.u);
+                int alpha = si == dragSrc ? 90 : 255;
+                bmp.setAlpha(alpha);
+                Bitmap b = Icons.get('u', s.u);
+                c.save();
+                c.clipPath(hex[y]);
+                if (b != null) {
+                    src.set(0, 0, b.getWidth(), b.getHeight());
+                    r.set(box[y]);
+                    float d = (r.height() - r.width()) / 2;
+                    r.inset(-d, 0);
+                    c.drawBitmap(b, src, r, bmp);
+                } else if (du != null && du.name != null) {
+                    txt.setColor(Ui.TX2); txt.setTextSize(Math.min(Ui.dp(11), hw * 0.26f));
+                    c.drawText(du.name.length() > 2 ? du.name.substring(0, 2) : du.name, cx[y], cy[y] + txt.getTextSize() * 0.35f, txt);
+                }
+                c.restore();
+                // 별: 위쪽 안에 어두운 작은 띠 + 별 수만큼
+                float ts = Math.min(Ui.dp(9), hw * 0.22f);
+                String st = s.star >= 3 ? "★★★" : s.star == 2 ? "★★" : "★";
+                txt.setTextSize(ts);
+                float tw = txt.measureText(st);
+                float sy = box[y].top + hh * 0.30f;
+                fill.setColor((Ui.BG & 0x00FFFFFF) | 0xB0000000);
+                r.set(cx[y] - tw / 2 - Ui.dp(2), sy - ts, cx[y] + tw / 2 + Ui.dp(2), sy + ts * 0.25f);
+                c.drawRoundRect(r, Ui.dp(3), Ui.dp(3), fill);
+                txt.setColor(Ui.STAR);
+                txt.setAlpha(alpha);
+                c.drawText(st, cx[y], sy, txt);
+                txt.setAlpha(255);
+                // 아이템: 아래쪽 안에 작은 아이콘 (최대 3)
+                int n = s.items.size();
+                if (n > 0) {
+                    float isz = Math.min(Ui.dp(14), hw * 0.28f), g = Ui.dp(1);
+                    float total = n * isz + (n - 1) * g, x = cx[y] - total / 2, iy = cy[y] + hh * 0.27f - isz;
+                    for (String it : s.items) {
+                        r.set(x, iy, x + isz, iy + isz);
+                        fill.setColor(Ui.CARD);
+                        c.drawRoundRect(r, Ui.dp(2), Ui.dp(2), fill);
+                        Bitmap ib = Icons.get('i', it);
+                        if (ib != null) { src.set(0, 0, ib.getWidth(), ib.getHeight()); c.drawBitmap(ib, src, r, bmp); }
+                        x += isz + g;
+                    }
+                }
+                bmp.setAlpha(255);
+                boolean sel = si == editIdx;
+                stroke.setColor(target || sel ? Ui.AC : du == null ? Ui.LN : Ui.costColor(du.cost));
+                stroke.setStrokeWidth(Ui.dp(target || sel ? 2.6f : 1.6f));
+                c.drawPath(hex[y], stroke);
+            }
+        }
     }
 
     // ---- 특성 ----
@@ -414,7 +802,8 @@ final class BuilderFeature {
         Slot s = new Slot();
         s.u = u;
         slots.add(s);
-        refresh(true);
+        if (board == null) { saveCur(p.ctx); p.render(); } // 처음 담으면 배치판이 생기도록 다시 그림
+        else refresh(true);
     }
 
     // ---- 편집 (별·아이템·빼기) ----
@@ -430,7 +819,7 @@ final class BuilderFeature {
         bt.setGravity(Gravity.CENTER_VERTICAL);
         TextView rm = Ui.button(ctx, "빼기");
         rm.setTextColor(Ui.BAD);
-        rm.setOnClickListener(x -> { slots.remove((int) editIdx); editIdx = -1; Prefs.tierQuery = ""; saveCur(ctx); p.render(); });
+        rm.setOnClickListener(x -> removeSlot(editIdx)); // 되돌리기 글자 단추가 뜸
         bt.addView(rm);
         bt.addView(new View(ctx), Ui.lpw(0, 1, 1));
         TextView ok = Ui.primary(ctx, "완료");
@@ -545,7 +934,7 @@ final class BuilderFeature {
         b.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
         if ("clear".equals(box)) {
             b.addView(Ui.line(ctx, "담은 챔피언 " + slots.size() + "명을 모두 뺄까요?", 12.5f, Ui.TX, true), Ui.margins(Ui.lp(-2, -2), 2, 2, 0, 0));
-            LinearLayout bt = buttons("비우기", true, () -> { slots.clear(); editIdx = -1; curName = ""; box = null; scrollY = 0; saveCur(ctx); p.render(); });
+            LinearLayout bt = buttons("비우기", true, () -> { slots.clear(); undoSlot = null; editIdx = -1; curName = ""; box = null; scrollY = 0; saveCur(ctx); p.render(); });
             b.addView(bt);
         } else if ("save".equals(box)) {
             TextView hd = Ui.line(ctx, "이름을 붙여 저장 · 같은 이름이면 덮어씀", 11.5f, Ui.TX2, true);
@@ -663,6 +1052,7 @@ final class BuilderFeature {
     private void loadSave(Context ctx, String name, List<Slot> sl) {
         int dropped = 0;
         slots.clear();
+        undoSlot = null;
         for (Slot s : sl) {
             if (!p.data.units.containsKey(s.u)) { dropped++; continue; } // 시즌이 바뀌어 없는 챔피언
             s.items.retainAll(p.data.items.keySet());
@@ -691,6 +1081,7 @@ final class BuilderFeature {
     static void importComp(Context c, Data d, Data.Comp comp) {
         load(c);
         slots.clear();
+        undoSlot = null;
         Set<String> stars = new HashSet<>(Arrays.asList(comp.stars));
         for (String u : comp.units) {
             if (slots.size() >= MAX) break;
@@ -702,6 +1093,13 @@ final class BuilderFeature {
                 for (String it : bs[0].items) if (s.items.size() < MAX_ITEMS) s.items.add(it);
             slots.add(s);
         }
+        // 배치: 조합 상세 배치판(Widgets.Board)과 같은 방식 — 덱 순서대로, 유닛마다 선호 칸(pos) 중 비어 있는 첫 칸
+        Set<Integer> taken = new HashSet<>();
+        for (Slot s : slots) {
+            int[] cells = comp.pos == null ? null : comp.pos.get(s.u);
+            if (cells == null) continue;
+            for (int cl : cells) if (cl >= 1 && cl <= 28 && taken.add(cl)) { s.cell = cl; break; }
+        }
         curName = comp.name;
         editIdx = -1; box = null; confirmDel = null; scrollY = 0;
         saveCur(c);
@@ -711,7 +1109,7 @@ final class BuilderFeature {
     }
 
     // ================= 저장소 (SharedPreferences "fw_builder") =================
-    // cur = 지금 담은 칸 [{u, s(별), i[아이템]}], curName, saves = [{name, t(저장 시각), slots}] (최근 것이 앞)
+    // cur = 지금 담은 칸 [{u, s(별), i[아이템], c(판 칸 1~28, 판 밖이면 없음)}], curName, saves = [{name, t(저장 시각), slots}] (최근 것이 앞)
 
     private static SharedPreferences sp(Context c) { return c.getSharedPreferences(SP, Context.MODE_PRIVATE); }
 
@@ -719,20 +1117,24 @@ final class BuilderFeature {
         JSONArray a = new JSONArray();
         for (Slot s : ss) {
             JSONObject o = new JSONObject();
-            try { o.put("u", s.u); o.put("s", s.star); o.put("i", new JSONArray(s.items)); } catch (Exception ignored) {}
+            try { o.put("u", s.u); o.put("s", s.star); o.put("i", new JSONArray(s.items)); if (s.cell > 0) o.put("c", s.cell); } catch (Exception ignored) {}
             a.put(o);
         }
         return a;
     }
 
+    /** 옛 저장("c" 없음)은 모두 판 밖으로 열림. 칸 번호가 틀리거나 겹치면 뒤의 것은 판 밖으로 */
     private static List<Slot> fromJson(JSONArray a) {
         List<Slot> r = new ArrayList<>();
+        Set<Integer> taken = new HashSet<>();
         for (int i = 0; a != null && i < a.length(); i++) {
             JSONObject o = a.optJSONObject(i);
             if (o == null || o.optString("u").isEmpty()) continue;
             Slot s = new Slot();
             s.u = o.optString("u");
             s.star = Math.max(1, Math.min(3, o.optInt("s", 1)));
+            int c = o.optInt("c", 0);
+            s.cell = c >= 1 && c <= 28 && taken.add(c) ? c : 0;
             JSONArray it = o.optJSONArray("i");
             for (int k = 0; it != null && k < it.length() && s.items.size() < MAX_ITEMS; k++) s.items.add(it.optString(k));
             r.add(s);

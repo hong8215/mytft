@@ -775,10 +775,24 @@ final class Panel {
                 if (p.length < 3) continue;
                 Prefs.Chip c = new Prefs.Chip(p[0], p[1], p[2]);
                 if (Prefs.chips.contains(c)) continue;
-                TextView t = Ui.chip(ctx, c.label, false);
+                // 칩 모양 그대로 + 오른쪽 ✕ (이름 누르면 검색에 넣고, ✕ 누르면 최근에서만 지움)
+                LinearLayout pill = Ui.row(ctx);
+                pill.setGravity(Gravity.CENTER_VERTICAL);
+                pill.setBackground(Ui.roundStroke(Ui.BG2, Ui.BG2, 16));
+                TextView t = Ui.line(ctx, c.label, 12.5f, Ui.TX2, false);
+                t.setPadding(Ui.dp(11), Ui.dp(5), Ui.dp(4), Ui.dp(5));
                 t.setOnClickListener(x -> addChip(c));
-                r.addView(t, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+                TextView del = Ui.line(ctx, "✕", 11, Ui.TX3, false);
+                del.setPadding(Ui.dp(4), Ui.dp(5), Ui.dp(9), Ui.dp(5));
+                del.setOnClickListener(x -> { Prefs.recent.remove(s); Prefs.save(); showRecent(); });
+                pill.addView(t);
+                pill.addView(del);
+                r.addView(pill, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
             }
+            TextView all = Ui.line(ctx, "모두 지우기", 12, Ui.TX3, false);
+            all.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(6), Ui.dp(5));
+            all.setOnClickListener(x -> { Prefs.recent.clear(); Prefs.save(); showRecent(); });
+            r.addView(all);
             recentBox.addView(hscroll(r));
         }
         recentBox.setVisibility(show ? View.VISIBLE : View.GONE);

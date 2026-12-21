@@ -29,7 +29,9 @@ import java.util.Set;
  *  - 캐리 = 조합 자료에서 가장 많이 쓴 아이템 묶음이 3개인 유닛(게임 3% 이상 — 조합 줄에 아이템 3개가 보이는 유닛). 절대 빼지 않음.
  *  - 계산한 단계가 조합 자료의 단계와 다른 특성(특수 조건 특성)을 가진 유닛도 빼지 않음.
  *  - 뺄 유닛 약함 = 코스트 낮음 + 이 조합에서의 평균 등수(unitStats) 나쁨.
- *  - 넣을 유닛 = 앱 유닛 목록(unitInfo)의 챔피언, 뺄 유닛보다 코스트가 같거나 높음.
+ *  - 넣을 유닛 = 앱 유닛 목록(unitInfo)의 챔피언. 뺄 유닛보다 코스트가 낮아도 됨 (예: 펜타킬 5 → 7 로 4코 케일·1코 나르).
+ *    코스트는 점수 가산으로만 반영 (같은 단계 이득이면 높은 코스트가 먼저).
+ *    단 특성 단계가 하나도 안 오르는 바꿈(「특성 유지」)은 코스트·성적 점수가 실제로 나아질 때만.
  *    해금 유닛·7코스트가 뽑히면, 같은 자리에서 그 바꿈이 올리는 특성 단계를 똑같이 맞추는 바로 쓸 수 있는 유닛 중 가장 좋은 것을
  *    「먼저」 넣고 「해금되면 ○○」을 같이 보여 줌 (맞출 유닛이 없으면 해금 유닛 그대로).
  *    가산: 코스트, 평균 등수(이 조합 unitStats, 없으면 전체 unitInfo), 이 조합에서 쓰인 비율(= 캐리와 같이 쓰인 비율), 캐리와 특성 공유.
@@ -38,6 +40,8 @@ import java.util.Set;
  *    상징 특성 갈래는 손해 없는 바꿈이 없으면 한 단계 손해까지 보여 줌(손해 표시).
  */
 final class ValueUp {
+    /** 갈래마다 보여 줄 바꿈 수 (넣을 챔피언이 서로 다른 것), 카드에 처음 보이는 줄 수 */
+    static final int PER = 3, SHOW = 3;
     /** 바꿈 한 줄: 빼는 유닛들 → 넣는 유닛들, 오르는 특성(「4 안무가」), 손해(「안무가 3→2」) */
     static final class Line {
         String kind; // plan / 특성 api / other
@@ -170,15 +174,15 @@ final class ValueUp {
         return b == null ? best : b;
     }
 
+    /** 한 자리 바꿈 후보. 코스트 제한 없음, 단계가 하나도 안 오르면 코스트·성적 점수(str)가 나아질 때만 */
     private static List<Cand> singles(Ctx x, List<String> B, Set<String> removed, int maxDrop) {
         List<Cand> r = new ArrayList<>();
         int[] n0 = x.count(B, x.emb);
+        int[] L0 = x.levels(n0);
         for (String u : B) {
             if (!x.outs.contains(u)) continue;
-            Data.Unit du = x.d.units.get(u);
-            int uc = du == null ? 1 : du.cost;
             for (String v : x.pool) {
-                if (B.contains(v) || removed.contains(v) || x.d.units.get(v).cost < uc) continue;
+                if (B.contains(v) || removed.contains(v)) continue;
                 int[] n = n0.clone();
                 int[] tu = uT.get(u), tw = uT.get(v);
                 if (tu != null) for (int t : tu) n[t] -= x.w(u, t);
@@ -188,11 +192,25 @@ final class ValueUp {
                 if (dr > maxDrop) continue;
                 Cand c = new Cand();
                 c.u = u; c.v = v; c.n = n; c.L = L; c.dr = dr; c.str = x.sv(v) - x.su(u);
+                boolean up = false;
+                for (int t = 0; t < L.length; t++) if (L[t] > L0[t]) up = true;
+                if (!up && c.str <= 0) continue; // 특성 유지뿐이면 실제로 나아질 때만
                 List<String> nb = new ArrayList<>(B);
                 nb.set(nb.indexOf(u), v);
                 c.nb = nb;
                 r.add(c);
             }
+        }
+        return r;
+    }
+
+    /** 캐리 = 조합 자료에서 가장 많이 쓴 아이템 묶음이 3개인 유닛 (게임 3% 이상 — 조합 줄에 아이템 3개가 보이는 유닛). 내 아이템 추천(ItemFit)도 씀 */
+    static Set<String> carries(Data d, Data.Comp c) {
+        Set<String> r = new LinkedHashSet<>();
+        for (String u : c.units) {
+            if (!d.units.containsKey(u)) continue;
+            Data.Build[] bs = c.builds.get(u);
+            if (bs != null && bs.length > 0 && bs[0].n >= c.bn * 0.03f && bs[0].items.length >= 3) r.add(u);
         }
         return r;
     }
@@ -238,13 +256,10 @@ final class ValueUp {
             if (e.getValue() > 0 && raw != e.getValue()) special.add(t);
         }
         // 캐리 = 아이템 3개 (조합 줄에 아이템이 보이는 기준과 같음: 가장 많이 쓴 묶음, 게임 3% 이상)
-        for (String u : B0) {
-            Data.Build[] bs = c.builds.get(u);
-            if (bs != null && bs.length > 0 && bs[0].n >= c.bn * 0.03f && bs[0].items.length >= 3) {
-                x.carries.add(u);
-                int[] ts = uT.get(u);
-                if (ts != null) for (int t : ts) x.carryTraits.add(t);
-            }
+        for (String u : carries(d, c)) {
+            x.carries.add(u);
+            int[] ts = uT.get(u);
+            if (ts != null) for (int t : ts) x.carryTraits.add(t);
         }
         r.carries.addAll(x.carries);
         for (String u : B0) {
@@ -310,10 +325,10 @@ final class ValueUp {
         List<Integer> keys = new ArrayList<>(new LinkedHashSet<>(extra));
         keys.add(-1);
         int uf0 = x.useful(nE);
+        List<List<Line>> groups = new ArrayList<>();
         for (int key : keys) {
-            Cand best = null, first = null;
-            for (int maxDrop = 0; maxDrop <= (key >= 0 ? 1 : 0) && best == null; maxDrop++) {
-                List<Cand> ok = new ArrayList<>();
+            List<Cand> ok = new ArrayList<>();
+            for (int maxDrop = 0; maxDrop <= (key >= 0 ? 1 : 0) && ok.isEmpty(); maxDrop++) {
                 for (Cand cd : singles(x, B0, new HashSet<>(), maxDrop)) {
                     if (key >= 0) { if (cd.L[key] <= LE[key]) continue; }
                     else {
@@ -325,19 +340,32 @@ final class ValueUp {
                     cd.sc = 10 * x.useful(cd.n) + 2 * x.gain(cd.L) + cd.str - 5 * cd.dr;
                     ok.add(cd);
                 }
-                best = top(ok);
-                if (best != null) first = easyFor(x, ok, best, LE);
             }
-            if (best == null || r.lines.size() >= 3) continue;
-            boolean dup = false;
-            for (Line l : r.lines) if (l.outs.size() == 1 && l.outs.get(0).equals(first.u) && l.ins.get(0).equals(first.v)) dup = true;
-            if (dup) continue;
-            Line l = new Line();
-            l.kind = key >= 0 ? String.valueOf(key) : "other";
-            l.outs.add(first.u); l.ins.add(first.v); l.later.add(first == best ? null : best.v);
-            fill(l, first.n, first.L, x, n0);
-            r.lines.add(l);
+            // 점수 순으로 넣을 챔피언이 서로 다른 것 PER 개 (해금·7코스트는 바로 쓸 수 있는 유닛 먼저)
+            List<Cand> sorted = new ArrayList<>(ok);
+            Collections.sort(sorted, (p1, p2) -> Float.compare(p2.sc, p1.sc));
+            List<Line> gl = new ArrayList<>();
+            Set<String> shown = new HashSet<>();
+            for (Cand best : sorted) {
+                if (gl.size() >= PER) break;
+                if (shown.contains(best.v)) continue;
+                Cand first = easyFor(x, ok, best, LE);
+                if (shown.contains(first.v)) continue;
+                boolean dup = false;
+                for (Line l : r.lines) if (l.outs.size() == 1 && l.outs.get(0).equals(first.u) && l.ins.get(0).equals(first.v)) dup = true;
+                for (List<Line> og : groups) for (Line l : og) if (l.outs.get(0).equals(first.u) && l.ins.get(0).equals(first.v)) dup = true;
+                if (dup) continue;
+                shown.add(first.v); shown.add(best.v);
+                Line l = new Line();
+                l.kind = key >= 0 ? String.valueOf(key) : "other";
+                l.outs.add(first.u); l.ins.add(first.v); l.later.add(first == best ? null : best.v);
+                fill(l, first.n, first.L, x, n0);
+                gl.add(l);
+            }
+            groups.add(gl);
         }
+        // 갈래마다 1등부터 돌아가며 (화면 기본 3줄에 여러 갈래가 먼저 보이게)
+        for (int i = 0; i < PER; i++) for (List<Line> gr : groups) if (i < gr.size()) r.lines.add(gr.get(i));
         return r;
     }
 
@@ -429,12 +457,25 @@ final class ValueUp {
             String s = "그대로 쓰면 됨" + (r.embUps.isEmpty() ? "" : " · 상징으로 " + String.join("·", r.embUps));
             box.addView(Ui.text(ctx, s, 12, Ui.TX2, false), Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 0));
         }
+        List<View> extra = new ArrayList<>();
         for (Line l : r.lines) {
             LinearLayout row = Ui.row(ctx);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.addView(Ui.tag(ctx, kindLabel(l), "plan".equals(l.kind) ? Ui.AC : Ui.TX2), Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
             row.addView(Ui.text(ctx, lineText(p, l), 12, Ui.TX, false), Ui.lpw(0, -2, 1));
             box.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 5, 0, 0));
+            if (box.getChildCount() > 2 + SHOW) { row.setVisibility(View.GONE); extra.add(row); }
+        }
+        if (!extra.isEmpty()) {
+            // 기본 SHOW 줄, 나머지는 「더 보기」
+            TextView more = Ui.line(ctx, "바꿈 " + extra.size() + "개 더 보기 ▾", 11.5f, Ui.AC, true);
+            more.setPadding(0, Ui.dp(6), Ui.dp(8), Ui.dp(2));
+            more.setOnClickListener(v -> {
+                boolean open = extra.get(0).getVisibility() != View.VISIBLE;
+                for (View e : extra) e.setVisibility(open ? View.VISIBLE : View.GONE);
+                more.setText(open ? "접기 ▴" : "바꿈 " + extra.size() + "개 더 보기 ▾");
+            });
+            box.addView(more);
         }
         if (!r.traits.isEmpty()) box.addView(traitRow(p, r), Ui.margins(Ui.lp(-1, -2), 0, 7, 0, 0));
         return box;

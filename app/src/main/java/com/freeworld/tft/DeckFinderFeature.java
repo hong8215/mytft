@@ -35,6 +35,7 @@ import java.util.Map;
  *  - 자료는 고를 때마다 휴대폰이 직접 받음 (lolchess 화면이 쓰는 자료 서버에 POST, 인증 없음). 같은 조건은 10분 동안 다시 받지 않음
  *  - 랭크는 자료 서버가 정함 (지금은 다이아+ 고정, 요청에 랭크 칸이 없음) → 앱의 랭크 선택과 무관하다고 적어 둠
  *  - 상징 목록·이름·아이콘은 앱 데이터(아이템 중 emblem)를 씀. 앱 키(DA_…_Emblem)가 자료 서버의 ingameKey 와 같음
+ * 「내 아이템」(완성 아이템·재료)을 고르면 조합 탭의 추천 조합에 아이템 점수를 매겨(ItemFit) 상징 없이도 「이 아이템이면 할 만한 덱」을 보여 줌.
  * 모양은 기존 화면 도우미만: card·chip·statStrip·IconRow(별·아이템)·Ui.avgColor·특성 칩 색(Ui.traitColor), 정렬은 조합 탭처럼 「▾」로 펼침
  */
 final class DeckFinderFeature {
@@ -50,6 +51,9 @@ final class DeckFinderFeature {
 
     // 고른 것 (메모리 + 작은 저장소: 패널을 닫았다 열어도 유지)
     static final LinkedHashSet<String> sel = new LinkedHashSet<>();
+    /** 내 아이템: 아이템 → 개수 (완성 아이템은 1, 재료는 누를 때마다 1~3) */
+    static final LinkedHashMap<String, Integer> mine = new LinkedHashMap<>();
+    static final int MAX_PART = 3;
     static String view = "all";                  // all = 덱 통계, recent = 최근 1위 덱
     static String sort = "avgPlacement";
     static int minPlays = 10;
@@ -71,7 +75,9 @@ final class DeckFinderFeature {
     private static String errKey, errMsg;
     private static int seq;
 
-    private Widgets.Flow grid;
+    private Widgets.Flow grid, partGrid, craftGrid;
+    private LinearLayout fitBox;
+    private TextView mineTitle;
     private LinearLayout resBox;
     private TextView sub, selTitle;
 
@@ -111,11 +117,24 @@ final class DeckFinderFeature {
         minPlays = s.getInt("minPlays", 10);
         sel.clear();
         for (String k : s.getString("sel", "").split(",")) if (!k.isEmpty() && sel.size() < MAX) sel.add(k);
+        mine.clear();
+        for (String k : s.getString("items", "").split(",")) {
+            int i = k.lastIndexOf(':');
+            if (i <= 0) continue;
+            try { int n = Integer.parseInt(k.substring(i + 1)); if (n > 0) mine.put(k.substring(0, i), Math.min(MAX_PART, n)); } catch (NumberFormatException ignored) {}
+        }
+    }
+
+    /** 「api:개수,…」 (저장·계산 다시 할지 판단) */
+    private static String mineKey() {
+        List<String> l = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : mine.entrySet()) l.add(e.getKey() + ":" + e.getValue());
+        return String.join(",", l);
     }
 
     private void savePrefs() {
         sp(p.ctx).edit().putString("view", view).putString("sort", sort).putInt("minPlays", minPlays)
-                .putString("sel", String.join(",", sel)).apply();
+                .putString("sel", String.join(",", sel)).putString("items", mineKey()).apply();
     }
 
     // ================= 자료 =================
@@ -254,12 +273,36 @@ final class DeckFinderFeature {
         c.addView(grid, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
         body.addView(c, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
 
+        // 내 아이템 카드: 상징 카드와 같은 모양. 재료(누를 때마다 개수 +1) / 완성 아이템
+        LinearLayout mc = Ui.card(p.ctx);
+        LinearLayout mr = Ui.row(p.ctx);
+        mr.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout mt = Ui.title(p.ctx, "내 아이템", "가진 아이템에 맞는 덱 추천");
+        mineTitle = (TextView) mt.getChildAt(1);
+        mr.addView(mt, Ui.lpw(0, -2, 1));
+        TextView mclr = Ui.line(p.ctx, "초기화", 12, Ui.TX2, false);
+        mclr.setPadding(Ui.dp(8), Ui.dp(4), Ui.dp(2), Ui.dp(4));
+        mclr.setOnClickListener(x -> { mine.clear(); changed(); });
+        mr.addView(mclr);
+        mc.addView(mr);
+        mc.addView(Ui.line(p.ctx, "재료 · 누를 때마다 개수 +1 (" + MAX_PART + "개 다음은 0)", 11, Ui.TX3, false), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 0));
+        partGrid = new Widgets.Flow(p.ctx, 5, 5);
+        mc.addView(partGrid, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        mc.addView(Ui.line(p.ctx, "완성 아이템", 11, Ui.TX3, false), Ui.margins(Ui.lp(-1, -2), 0, 10, 0, 0));
+        craftGrid = new Widgets.Flow(p.ctx, 5, 5);
+        mc.addView(craftGrid, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        body.addView(mc, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+
+        fitBox = Ui.col(p.ctx);
+        body.addView(fitBox);
         resBox = Ui.col(p.ctx);
         body.addView(resBox);
         v.addView(sv, Ui.lpw(-1, 0, 1));
         p.tierRefresh = null;
         p.setContent(v);
         drawGrid();
+        drawMine();
+        drawFit();
         drawResult();
     }
 
@@ -269,6 +312,8 @@ final class DeckFinderFeature {
         seq++; loadingKey = null; // 받던 것은 버림
         savePrefs();
         drawGrid();
+        drawMine();
+        drawFit();
         drawResult();
     }
 
@@ -300,11 +345,54 @@ final class DeckFinderFeature {
         }
     }
 
+    /** 내 아이템 고르기 칩 (상징 칩과 같은 모양): 재료 = 아이템 티어의 component, 완성 = craft (이름순) */
+    private void drawMine() {
+        partGrid.removeAllViews();
+        craftGrid.removeAllViews();
+        int total = 0;
+        for (int n : mine.values()) total += n;
+        mineTitle.setText("내 아이템" + (total > 0 ? " " + total + "개" : ""));
+        List<Data.Item> parts = new ArrayList<>(), crafts = new ArrayList<>();
+        for (Data.ItemTier t : p.data.itemTiers) {
+            Data.Item it = p.data.items.get(t.item);
+            if (it == null) continue;
+            if ("component".equals(t.cat)) parts.add(it);
+            else if ("craft".equals(t.cat) && ItemFit.crafted(p.data, it.api)) crafts.add(it);
+        }
+        Collections.sort(parts, (a, b) -> a.name.compareTo(b.name));
+        Collections.sort(crafts, (a, b) -> a.name.compareTo(b.name));
+        for (Data.Item it : parts) partGrid.addView(mineChip(it, true));
+        for (Data.Item it : crafts) craftGrid.addView(mineChip(it, false));
+    }
+
+    private View mineChip(Data.Item it, boolean part) {
+        Integer cnt = mine.get(it.api);
+        boolean on = cnt != null && cnt > 0;
+        LinearLayout chip = Ui.row(p.ctx);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setBackground(on ? Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 8) : Ui.roundStroke(Ui.BG2, Ui.BG2, 8));
+        chip.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(9), Ui.dp(3));
+        Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 22, false);
+        ic.es.add(Widgets.itemEntry(p.data, it.api, null));
+        chip.addView(ic);
+        chip.addView(Ui.line(p.ctx, " " + (on ? "✓ " : "") + it.name + (part && on && cnt > 1 ? " ×" + cnt : ""), 12.5f, on ? Ui.AC : Ui.TX, on));
+        chip.setOnClickListener(x -> {
+            int n = mine.containsKey(it.api) ? mine.get(it.api) : 0;
+            n = part ? (n >= MAX_PART ? 0 : n + 1) : (n > 0 ? 0 : 1);
+            if (n == 0) mine.remove(it.api); else mine.put(it.api, n);
+            changed();
+        });
+        chip.setOnLongClickListener(x -> { p.openItem(it.api); return true; }); // 길게 = 아이템 설명
+        return chip;
+    }
+
     private void drawResult() {
         resBox.removeAllViews();
         if (sel.isEmpty()) {
             sub.setText("lolchess.gg 자료 · 고른 상징을 모두 단 덱");
-            TextView n = p.note("위에서 상징을 1~" + MAX + "개 고르면, 그 상징을 모두 단 보드의 등수 분포와 덱 목록을 lolchess.gg 에서 불러옵니다 (인터넷 필요).\n상징을 길게 누르면 아이템 설명이 열립니다.");
+            TextView n = p.note(mine.isEmpty()
+                    ? "위에서 상징을 1~" + MAX + "개 고르면, 그 상징을 모두 단 보드의 등수 분포와 덱 목록을 lolchess.gg 에서 불러옵니다 (인터넷 필요).\n내 아이템만 골라도 조합 탭의 추천 조합 중 그 아이템에 맞는 덱을 보여 줍니다.\n상징·아이템을 길게 누르면 아이템 설명이 열립니다."
+                    : "상징을 고르면 그 상징을 모두 단 보드의 덱 통계도 lolchess.gg 에서 불러옵니다.");
             n.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), 0);
             resBox.addView(n);
             return;
@@ -377,7 +465,6 @@ final class DeckFinderFeature {
             TextView n = p.note("표본이 " + minPlays + "판 이상인 덱이 없습니다. 최소 표본을 낮춰 보세요.");
             n.setPadding(Ui.dp(4), 0, 0, 0);
             resBox.addView(n);
-            fitComps();
             return;
         }
         float[] wins = new float[r.decks.size()], tops = new float[r.decks.size()];
@@ -393,55 +480,93 @@ final class DeckFinderFeature {
                 resBox.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 4));
             }
         }
-        if (r.filtered < 5) fitComps(); // 표본이 적으면 앱 추천 조합에서도 골라 줌
     }
 
-    /** 밸류업 계산 결과 (같은 상징·같은 자료면 다시 계산하지 않음) */
+    /** 계산 결과 (같은 상징·같은 아이템·같은 자료면 다시 계산하지 않음) */
     private static String fitKey;
     private static Data fitData;
-    private static List<ValueUp.Res> fitRes;
+    private static List<ItemFit.Fit> fitRes;
+    /** 보여 주는 추천 조합 수 (「더 보기」마다 +10, 고른 것이 바뀌면 10) */
+    private static int fitShown = 10;
 
     /**
-     * 고른 상징을 잘 살리는 조합: 앱의 추천 조합(조합 탭) 하나하나에 고른 상징을 달고 밸류업(ValueUp)을 적용했을 때
-     * 살린 상징 수(조합이 원래 쓰는 상징 + 단계를 올리거나 지켜 준 상징) → 올라간 단계 가치 → 티어 → 평균 등수 순으로 5개까지.
-     * 카드 아래에 「상징 밸류업」 칸(캐리 그대로, 바꿀 자리·바뀐 특성)
+     * 고른 상징·아이템에 맞는 추천 조합: 앱의 추천 조합(조합 탭) 하나하나에
+     *  - 상징: 고른 상징을 달고 밸류업(ValueUp) — 살린 상징 수 ×10 + 올라간 단계 가치 ×2
+     *  - 아이템: ItemFit 점수 (핵심 아이템 가짐·재료로 만듦 가산, 핵심 없음 감점, 초반용은 0)
+     * 합이 큰 순 → 티어 → 평균 등수 순으로 10개 (「더 보기」로 10개씩 더). 카드 위에 맞는 아이템·경고, 아래에 「상징 밸류업」 칸
      */
-    private void fitComps() {
+    private void drawFit() {
+        fitBox.removeAllViews();
+        if (sel.isEmpty() && mine.isEmpty()) return;
         Data d = p.data;
-        List<String> es = new ArrayList<>(sel);
-        String key = String.join(",", es);
-        if (fitData != d || !key.equals(fitKey)) {
-            List<ValueUp.Res> rs = new ArrayList<>();
-            for (Data.Comp c : d.comps) {
-                ValueUp.Res r = ValueUp.compute(d, c, es);
-                if (r.used > 0) rs.add(r);
+        List<String> es = new ArrayList<>(sel), owned = new ArrayList<>();
+        Map<String, Integer> parts = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> e : mine.entrySet()) {
+            if (ItemFit.crafted(d, e.getKey())) owned.add(e.getKey());
+            else parts.put(e.getKey(), e.getValue());
+        }
+        String key = String.join(",", es) + "|" + mineKey();
+        if (fitData != d || !key.equals(fitKey)) { fitRes = ItemFit.fits(d, es, owned, parts); fitData = d; fitKey = key; fitShown = 10; }
+        String what = sel.isEmpty() ? "아이템" : mine.isEmpty() ? "상징" : "상징·아이템";
+        LinearLayout t = Ui.title(p.ctx, what + "과 맞는 추천 조합", "조합 탭의 추천 조합에서 · 잘 맞는 순");
+        t.setPadding(Ui.dp(4), Ui.dp(4), 0, Ui.dp(6));
+        fitBox.addView(t);
+        if (fitRes.isEmpty()) {
+            TextView n = p.note("고른 " + what + "과 맞는 추천 조합이 없습니다.");
+            n.setPadding(Ui.dp(4), 0, 0, Ui.dp(8));
+            fitBox.addView(n);
+            return;
+        }
+        for (int i = 0; i < Math.min(fitShown, fitRes.size()); i++) {
+            ItemFit.Fit f = fitRes.get(i);
+            Data.Comp c = f.c;
+            // 첫 줄: 「상징 1/2 활용 · 가진 아이템 2개 맞음 · 무한의 대검·피바라기」
+            List<String> head = new ArrayList<>();
+            if (f.v != null) head.add("상징 " + f.v.used + "/" + f.v.total + " 활용");
+            if (f.it != null && !f.it.have.isEmpty()) head.add("가진 아이템 " + f.it.have.size() + "개 맞음 · " + names(f.it.have));
+            if (!head.isEmpty()) {
+                TextView w = Ui.line(p.ctx, String.join(" · ", head), 11.5f, Ui.AC, true);
+                w.setPadding(Ui.dp(4), Ui.dp(2), 0, Ui.dp(3));
+                fitBox.addView(w);
             }
-            String tiers = "SABCD";
-            Collections.sort(rs, (a, b) -> {
-                if (a.used != b.used) return b.used - a.used;
-                if (Math.abs(a.gain - b.gain) > 1e-4f) return Float.compare(b.gain, a.gain);
-                int ta = a.c.tier == null ? 9 : tiers.indexOf(a.c.tier), tb = b.c.tier == null ? 9 : tiers.indexOf(b.c.tier);
-                if (ta < 0) ta = 9; if (tb < 0) tb = 9;
-                if (ta != tb) return ta - tb;
-                return Float.compare(a.c.avg, b.c.avg);
-            });
-            fitData = d; fitKey = key; fitRes = rs;
-        }
-        if (fitRes.isEmpty()) return;
-        LinearLayout t = Ui.title(p.ctx, "상징과 맞는 추천 조합", "표본이 적어 조합 탭의 추천 조합에서 골랐습니다 · 상징을 많이 살리는 순");
-        t.setPadding(Ui.dp(4), Ui.dp(12), 0, Ui.dp(6));
-        resBox.addView(t);
-        for (int i = 0; i < Math.min(5, fitRes.size()); i++) {
-            ValueUp.Res r = fitRes.get(i);
-            Data.Comp c = r.c;
-            TextView w = Ui.line(p.ctx, "상징 " + r.used + "/" + r.total + " 활용", 11.5f, Ui.AC, true);
-            w.setPadding(Ui.dp(4), Ui.dp(2), 0, Ui.dp(3));
-            resBox.addView(w);
-            View row = p.compRow(c, null, null, this::drawResult);
+            if (f.it != null) {
+                if (!f.it.made.isEmpty()) fitLine("재료로 만들 수 있음 · " + madeNames(f.it.made), Ui.TX2, false);
+                for (ItemFit.Core k : f.it.missing) // 주 캐리 핵심 = 빨강 (크게 감점), 다른 캐리 = 회색 (조금 감점)
+                    if (k.main) fitLine(name(k.item) + " 없음 — 이 덱에 중요 (" + ItemFit.reason(p, k) + ")", Ui.BAD, true);
+                    else fitLine(name(k.item) + " 없음 — " + p.unitName(k.unit) + " 핵심 (" + ItemFit.reason(p, k) + ")", Ui.TX2, false);
+                if (!f.it.early.isEmpty()) fitLine("초반용 · " + names(f.it.early) + " — 이 덱 최종 아이템엔 드묾 (감점 없음)", Ui.TX3, false);
+            }
+            View row = p.compRow(c, null, null, this::drawFit);
             row.setOnClickListener(x -> p.openComp(c.id));
-            resBox.addView(row);
-            resBox.addView(ValueUp.box(p, r), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 12));
+            fitBox.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 0));
+            if (f.v != null) fitBox.addView(ValueUp.box(p, f.v), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 12));
+            else fitBox.addView(Ui.space(p.ctx, 1, 12));
         }
+        if (fitRes.size() > fitShown) {
+            TextView more = Ui.button(p.ctx, "더 보기 (" + fitShown + " / " + fitRes.size() + ")");
+            more.setOnClickListener(x -> { fitShown += 10; drawFit(); });
+            fitBox.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 12));
+        }
+    }
+
+    private void fitLine(String s, int color, boolean bold) {
+        TextView w = Ui.line(p.ctx, s, 11.5f, color, bold);
+        w.setPadding(Ui.dp(4), 0, 0, Ui.dp(3));
+        fitBox.addView(w);
+    }
+
+    private String name(String api) { Data.Item it = p.data.items.get(api); return it == null ? api : it.name; }
+
+    private String names(List<String> l) { List<String> r = new ArrayList<>(); for (String s : l) r.add(name(s)); return String.join("·", r); }
+
+    /** 「구인수의 격노검(곡궁+쓸데없이 큰 지팡이)」 */
+    private String madeNames(List<String> l) {
+        List<String> r = new ArrayList<>();
+        for (String s : l) {
+            Data.Item it = p.data.items.get(s);
+            r.add(name(s) + (it != null && it.cp != null && it.cp.length == 2 ? "(" + name(it.cp[0]) + "+" + name(it.cp[1]) + ")" : ""));
+        }
+        return String.join("·", r);
     }
 
     private void drawRecent(Res r) {

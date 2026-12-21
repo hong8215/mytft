@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SEASON, loadSeason } from "./season/config.mjs";
 import { collectInfo } from "./info.mjs";
+import { descText, statText } from "./desc.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ASSETS = path.join(ROOT, "app", "src", "main", "assets");
@@ -514,6 +515,79 @@ async function main(DAYS, overlay = false) {
   for (const x of itemTierOut) (byCat[x.c] ||= []).push(x);
   for (const arr of Object.values(byCat)) arr.forEach((x, i) => { const q = (i + 0.5) / arr.length; x.t = q < 0.15 ? "S" : q < 0.4 ? "A" : q < 0.7 ? "B" : q < 0.9 ? "C" : "D"; });
 
+  // ---------- 아이템 상세: 챔피언별로 이 아이템을 들었을 때의 성적 (기본 기간·기본 랭크만) ----------
+  // 원본이 아이템 하나에 요청 하나라 기간·랭크마다 받으면 요청이 너무 많음 → 기본 파일(data.json)에만 넣음
+  // 한 줄: [유닛, 판 수, 평균 등수, 순방률, 승률, 이 아이템을 든 판 중 그 유닛 비중, 등수 변화(든 판 - 안 든 판), 등급]
+  let itemDetailOut = null;
+  if (!overlay && itemTierOut.length) {
+    console.log(`  아이템 상세 ${itemTierOut.length}개 받는 중 (아이템마다 1번 요청, 3개씩 차례로)`);
+    const out = {}, q = itemTierOut.map((x) => x.i);
+    let fail = 0, got = 0;
+    const one = async (api) => {
+      const j = await getJson(`${STAT}/item_detail?${statQuery}&itemName=${encodeURIComponent(api)}`, 2);
+      const all = {};
+      for (const u of j.units_overall || []) {
+        const n = (u.places || []).reduce((a, v) => a + v, 0);
+        if (n) all[u.unit] = { n, avg: u.places.reduce((a, v, i) => a + v * (i + 1), 0) / n };
+      }
+      const rows = (j.units || []).filter((u) => all[u.unit] && unitBy[u.unit]);
+      const cnt = (u) => u.places.reduce((a, v) => a + v, 0);
+      const h = rows.reduce((a, u) => a + cnt(u), 0);
+      if (!h) return [];
+      const p = Math.max(...rows.map((u) => cnt(u) / all[u.unit].n));
+      const res = [];
+      for (const u of rows) {
+        const x = cnt(u); if (!x) continue;
+        const pl = u.places, S = pl.reduce((a, v, i) => a + v * (i + 1), 0) / x, f = all[u.unit].n, T = all[u.unit].avg;
+        // 등급·등수 변화: 원본 화면과 같은 계산 (거의 늘 드는 유닛은 안 든 판이 적어 보정)
+        let y = x; if (x / f > 0.85) y = f * (0.85 + 0.1 * x / (3 * h));
+        const F = (T * f - S * y) / (f - y), k = S - F, L = x / h;
+        const w = L < 0.08 ? Math.pow(L / 0.08, 0.5) : 1;
+        const d = -(k - 0.5) * 0.7 * w * Math.pow(p, 0.1);
+        const t = d > 0.4 ? "S" : d > 0.3 ? "A" : d > 0.2 ? "B" : d > 0.1 ? "C" : "D";
+        // 판 수가 적은 유닛은 숫자가 크게 흔들려 뺌 (20판 미만, 또는 든 판의 0.3% 미만)
+        if (x < 20 || x < h * 0.003) continue;
+        res.push([U(u.unit), x, r2(S), r3((pl[0] + pl[1] + pl[2] + pl[3]) / x), r3(pl[0] / x), r3(L), Number.isFinite(k) ? r2(k) : 0, t]);
+      }
+      return res.sort((a, b) => a[2] - b[2]);
+    };
+    const worker = async () => {
+      while (q.length) {
+        const api = q.shift();
+        try { out[api] = await one(api); got++; } catch (e) { fail++; if (fail <= 3) console.warn("  아이템 상세 실패:", api, hide(e.message)); }
+        process.stdout.write(`  ${got + fail}/${itemTierOut.length}\r`);
+        await sleep(200);
+      }
+    };
+    await Promise.all(Array.from({ length: 3 }, worker));
+    console.log(`  아이템 상세 ${got}개 받음${fail ? `, ${fail}개 실패(그 아이템만 상세 없이)` : ""}        `);
+    if (got) itemDetailOut = { rank: RANK_LABEL, days: +DAYS, items: out };
+  }
+
+  // ---------- 증강 통계 (기본 기간·기본 랭크만). 원본이 오류(500)를 내면 빼고 계속 — 앱은 설명만 보여 줌 ----------
+  // 증강마다 [판 수, 평균 등수, 순방률, 승률, 선택률(판당), [첫·둘째·셋째 증강으로 골랐을 때 평균 등수]]
+  let augStatOut = null;
+  if (!overlay) {
+    try {
+      const j = await getJson(`${STAT}/augments_full2?${statQuery}`, 2);
+      const games = (j.games || [])[0]?.count || 0, a = {};
+      for (const [api, r] of Object.entries(j.results || {})) {
+        if (!augBy[api]) continue;
+        const sum = Array(8).fill(0), picks = [];
+        for (const k of ["first_pick", "second_pick", "third_pick"]) {
+          const pl = r[k]; const n = Array.isArray(pl) ? pl.reduce((s, v) => s + v, 0) : 0;
+          picks.push(n > 10 ? r2(pl.reduce((s, v, i) => s + v * (i + 1), 0) / n) : 0);
+          if (n) pl.slice(0, 8).forEach((v, i) => (sum[i] += v));
+        }
+        const n = sum.reduce((s, v) => s + v, 0);
+        if (n <= 10) continue;
+        a[api] = [n, r2(sum.reduce((s, v, i) => s + v * (i + 1), 0) / n), r3((sum[0] + sum[1] + sum[2] + sum[3]) / n), r3(sum[0] / n), games ? r3(n / games) : 0, picks];
+      }
+      if (Object.keys(a).length) { augStatOut = { rank: RANK_LABEL, days: +DAYS, a }; console.log(`  증강 통계 ${Object.keys(a).length}개`); }
+      else console.log("  증강 통계: 받았지만 증강이 비어 있어 뺌");
+    } catch (e) { console.warn("  증강 통계 실패 – 빼고 계속 (앱은 설명만):", hide(e.message)); }
+  }
+
   // ---------- 유닛별 정보: 전체 성적, 많이 드는 아이템, 3아이템 조합(삼신기) ----------
   // 삼신기는 모든 조합의 빌드 통계를 합쳐 계산 (같은 아이템 3개 묶음끼리 판수·평균 등수 합산)
   const agg = {};
@@ -573,8 +647,24 @@ async function main(DAYS, overlay = false) {
   const itemsOut = {};
   for (const a of usedItems) { const i = itemBy[a]; itemsOut[a] = { n: koName(i.name), cp: (i.composition || []).filter((c) => itemBy[c]), e: isEmblem(i) ? 1 : 0 }; for (const c of itemsOut[a].cp) usedItems.add(c); }
   for (const a of usedItems) if (!itemsOut[a]) { const i = itemBy[a]; itemsOut[a] = { n: koName(i.name), cp: [], e: isEmblem(i) ? 1 : 0 }; }
+  // 설명(d)·능력치 줄(s): 게임 자료 원문에서 수치 자리표시자를 실제 값으로 바꾼 평문. 못 바꾼 자리는 「?」
+  //  기간별 파일에는 넣지 않음 (기본 data.json 의 사전을 그대로 씀)
+  const descMiss = [];
+  if (!overlay) for (const a of Object.keys(itemsOut)) {
+    const i = itemBy[a], m = [];
+    const d = descText(i.desc, i, m), s = statText(i.statLine, i, m);
+    if (d) itemsOut[a].d = d;
+    if (s) itemsOut[a].s = s;
+    if (m.length) descMiss.push(a + "(" + m.join(",") + ")");
+  }
   const augsOut = {};
   for (const a of usedAugs) if (augBy[a]) augsOut[a] = { n: (() => { let n = koName(augBy[a].name); const m = a.match(/(Plus)+$/i); if (m && !n.endsWith("+")) n += "+".repeat(m[0].length / 4); return n; })(), ic: (augBy[a].icon || "").toLowerCase(), t: augTier[a] || "", r: (augBy[a].rarity || "").toLowerCase() };
+  if (!overlay) for (const a of Object.keys(augsOut)) {
+    const m = [], d = descText(augBy[a].desc, augBy[a], m);
+    if (d) augsOut[a].d = d;
+    if (m.length) descMiss.push(a + "(" + m.join(",") + ")");
+  }
+  if (descMiss.length) console.log(`  설명에서 값을 못 찾아 「?」로 남긴 자리 ${descMiss.length}곳: ${descMiss.slice(0, 6).join(", ")}${descMiss.length > 6 ? " …" : ""}`);
 
   const date = RUN_DATE;
   const patchName = (() => {
@@ -588,6 +678,8 @@ async function main(DAYS, overlay = false) {
     season: { set: SEASON.set, features: seasonFeats },
     units: unitsOut, traits: traitsOut, items: itemsOut, augs: augsOut, uL, tL, comps, ...seasonOut, itemTier: itemTierOut, augTier: augTierOut, unitInfo,
     ...(infoOut ? { info: infoOut } : {}),
+    ...(itemDetailOut ? { itemDetail: itemDetailOut } : {}),
+    ...(augStatOut ? { augStat: augStatOut } : {}),
   };
   fs.writeFileSync(TR_FILE, JSON.stringify(trCache, null, 1));
   const DATA_FILE = overlay ? path.join(PERIOD_DIR, `data-${DAYS}d.json`) : path.join(ASSETS, "data.json");

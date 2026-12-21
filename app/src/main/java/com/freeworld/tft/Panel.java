@@ -723,7 +723,7 @@ final class Panel {
         list.setSelector(new android.graphics.drawable.ColorDrawable(0x00000000));
         list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         list.setVerticalScrollBarEnabled(true);
-        list.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(8)); // 필터 줄과 첫 조합 사이도 검색창↔필터 줄 간격(6)과 같게
+        list.setPadding(Ui.dp(8), 0, Ui.dp(8), Ui.dp(8));
         list.setClipToPadding(false);
         adapter = new CompAdapter();
         if (shortH()) {
@@ -741,7 +741,8 @@ final class Panel {
                 if (vis > 0) { Prefs.listPos = first; View c0 = a.getChildAt(0); Prefs.listTop = c0 == null ? 0 : c0.getTop(); }
             }
         });
-        v.addView(list, Ui.lpw(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        // 필터 줄과 목록 사이 간격(검색창↔필터 줄과 같은 6)은 안쪽 여백이 아니라 바깥 여백으로: 내려도 그대로
+        v.addView(list, Ui.margins(Ui.lpw(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1), 0, 6, 0, 0));
         setContent(v);
         refreshChips();
         refreshList();

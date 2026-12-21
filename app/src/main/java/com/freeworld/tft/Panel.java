@@ -679,14 +679,9 @@ final class Panel {
         String[][] sorts = {{"avg", "평균 등수"}, {"pick", "픽률"}, {"win", "승률"}, {"top4", "순방률"}};
         String sortLabel = "평균 등수";
         for (String[] s : sorts) if (s[0].equals(Prefs.sort)) sortLabel = s[1];
-        TextView sort = Ui.button(ctx, "정렬: " + sortLabel + " ⇅");
-        sort.setOnClickListener(x -> {
-            int i = 0;
-            for (int k = 0; k < sorts.length; k++) if (sorts[k][0].equals(Prefs.sort)) i = k;
-            Prefs.sort = sorts[(i + 1) % sorts.length][0];
-            Prefs.listPos = 0; Prefs.listTop = 0;
-            render();
-        });
+        // 정렬: 누를 때마다 바뀌는 대신 랭크 단추처럼 「▾」로 펼쳐 고르기
+        TextView sort = Ui.button(ctx, "정렬: " + sortLabel + (sortOpen ? " ▴" : " ▾"));
+        sort.setOnClickListener(x -> { sortOpen = !sortOpen; render(); });
         fr.addView(sort);
         // 통계 티어 고르기 (티어별 통계가 있는 데이터일 때만). 낮은 화면에서는 필터 줄에 이어 붙임
         if (!data.multiRank() && data.ranks.size() > 1 && !shortH()) {
@@ -703,6 +698,19 @@ final class Panel {
             v.addView(hscroll(fr));
             v.addView(hscroll(rr), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         } else v.addView(hscroll(fr));
+        if (sortOpen) {
+            // 펼친 정렬 목록: 검색 추천 상자와 같은 모양, 고른 것은 파란 글씨
+            LinearLayout box = Ui.col(ctx);
+            box.setBackground(Ui.roundStroke(Ui.POP, Ui.LN, 10));
+            for (String[] so : sorts) {
+                boolean on = so[0].equals(Prefs.sort);
+                TextView o = Ui.line(ctx, (on ? "✓ " : "") + so[1], 13, on ? Ui.AC : Ui.TX, on);
+                o.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10));
+                o.setOnClickListener(x -> { Prefs.sort = so[0]; sortOpen = false; Prefs.listPos = 0; Prefs.listTop = 0; Prefs.save(); render(); });
+                box.addView(o);
+            }
+            v.addView(box, Ui.margins(Ui.lp(-1, -2), 10, 6, 10, 0));
+        }
 
         if (showSituHelp) {
             TextView help = Ui.text(ctx, "상황별 조합: 특정 증강·상징·아이템이 나왔을 때만 노려 볼 만한 조합입니다.\n체크를 끄면 언제든 쓰기 좋은 기본 조합만 보입니다.", 12, Ui.TX2, false);
@@ -758,10 +766,20 @@ final class Panel {
         main.post(() -> {
             if (edit == null) return;
             edit.requestFocus();
-            InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
-            imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT);
+            showIme(edit, 0);
             showRecent();
         });
+    }
+
+    /** 키보드 띄우기: 패널 창이 막 「입력 가능」으로 바뀐 직후엔 창 포커스가 아직 없어 키보드 요청이 무시됨
+     *  (그래서 한 번 눌러선 안 뜨고 두 번째에 뜨던 것) → 창 포커스가 올 때까지 잠깐씩 기다렸다가 띄움 */
+    private void showIme(EditText e, int tries) {
+        if (e != edit) return;
+        if (!e.hasWindowFocus() && tries < 12) { main.postDelayed(() -> showIme(e, tries + 1), 40); return; }
+        if (!e.isFocused()) e.requestFocus();
+        InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
+        imm.showSoftInput(e, InputMethodManager.SHOW_IMPLICIT);
+        if (android.os.Build.VERSION.SDK_INT >= 30 && e.getWindowInsetsController() != null) e.getWindowInsetsController().show(android.view.WindowInsets.Type.ime());
     }
 
     private void showRecent() {
@@ -1172,6 +1190,7 @@ final class Panel {
 
     // ================= 랭크 고르기 (여러 개 골라 합친 통계) =================
 
+    private boolean sortOpen = false;                                   // 정렬 목록을 펼쳤는지
     private boolean rankOpen = false;                                   // 랭크 고르기 판을 펼쳤는지
     private final java.util.LinkedHashSet<String> rankDraft = new java.util.LinkedHashSet<>(); // 적용 전 고른 것
 

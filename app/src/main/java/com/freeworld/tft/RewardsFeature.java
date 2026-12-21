@@ -244,8 +244,9 @@ final class RewardsFeature {
             return card;
         }
         int avail = p.widthDp - 44;
-        int colW = Math.max(64, avail / Math.max(1, n));
-        boolean wide = colW * n > avail;
+        final int GAP = 12; // 칸 사이 간격(dp): 긴 조건 글과 보상이 붙어 보이지 않게 (예: 트위스티드 페이트 특수 패)
+        int colW = Math.max(64, (avail - GAP * Math.max(0, n - 1)) / Math.max(1, n));
+        boolean wide = colW * n + GAP * Math.max(0, n - 1) > avail;
         if (wide) colW = 72;
         LinearLayout grid = Ui.col(p.ctx);
         if (head != null && head.length() > 0) {
@@ -254,7 +255,7 @@ final class RewardsFeature {
             for (int k = 0; k < n; k++) {
                 TextView t = Ui.text(p.ctx, head.optString(k), 11, Ui.TX3, false);
                 if (k > 0) t.setGravity(Gravity.END);
-                hr.addView(t, Ui.lp(Ui.dp(colW), -2));
+                hr.addView(t, Ui.margins(Ui.lp(Ui.dp(colW), -2), 0, 0, k < n - 1 ? GAP : 0, 0));
             }
             grid.addView(hr);
         }
@@ -270,7 +271,7 @@ final class RewardsFeature {
                 if (c == null) cell = new View(p.ctx); // 위 칸과 합친 칸
                 else if (k == 0 && c.length() == 1 && c.optJSONObject(0).has("s")) cell = Ui.text(p.ctx, c.optJSONObject(0).optString("s"), 12.5f, Ui.TX2, true);
                 else cell = parts(c, k > 0);
-                line.addView(cell, Ui.lp(Ui.dp(colW), -2));
+                line.addView(cell, Ui.margins(Ui.lp(Ui.dp(colW), -2), 0, 0, k < n - 1 ? GAP : 0, 0));
             }
             grid.addView(line);
         }

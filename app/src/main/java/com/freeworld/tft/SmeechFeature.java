@@ -556,7 +556,7 @@ final class SmeechFeature {
             return;
         }
         List<SmeechSolver.Result> rs = res;
-        LinearLayout t = Ui.title(ctx, "추천 조합 (" + rs.size() + ")", resRemoved != null ? "교체 추천 · 누르면 내 배치로" : "찾기 쉬운 챔피언 순 · 누르면 내 배치로");
+        LinearLayout t = Ui.title(ctx, "추천 조합 (" + rs.size() + ")", resRemoved != null ? "교체 추천 · 누르면 내 배치로" : "더할 인원 적은 순 · 누르면 내 배치로");
         t.setPadding(Ui.dp(4), Ui.dp(4), 0, Ui.dp(8));
         recBox.addView(t);
         if (rs.isEmpty()) {
@@ -695,6 +695,15 @@ final class SmeechFeature {
                     if (out.isEmpty()) removed = null;
                 }
             } catch (Throwable e) { out = new ArrayList<>(); cut = true; }
+            // 더할 인원 적은 순 (같으면 찾기 쉬운 순 그대로). 교체 추천의 뺀 챔피언 목록도 같은 순서로
+            Integer[] ord = new Integer[out.size()];
+            for (int i = 0; i < ord.length; i++) ord[i] = i;
+            final List<SmeechSolver.Result> o0 = out;
+            Arrays.sort(ord, (a, b) -> o0.get(a).add.length - o0.get(b).add.length);
+            List<SmeechSolver.Result> so = new ArrayList<>();
+            List<String> sr = removed == null ? null : new ArrayList<>();
+            for (int i : ord) { so.add(out.get(i)); if (sr != null) sr.add(removed.get(i)); }
+            out = so; removed = sr;
             List<SmeechSolver.Result> fo = out;
             List<String> fr = removed;
             boolean fc = cut;

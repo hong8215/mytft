@@ -1064,9 +1064,48 @@ final class Panel {
         h.avg.setText(Ui.f2(c.avg));
         h.avg.setTextColor(Ui.avgColor(c.avg));
         // 통계 사이트와 같은 순서: 평균 등수(위 큰 숫자) → 픽률 → 승률 → 순방률
-        h.stat.setText(wideRow ? "픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + "\n순방률 " + Ui.pct0(c.top4)
-                : "픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + " · 순방률 " + Ui.pct0(c.top4));
+        // 숫자마다 색: 지금 조합들 가운데 상위 1/3 초록 · 중간 노랑 · 하위 1/3 빨강 (평균 등수 색과 같은 색 묶음). 이름 글자는 그대로 회색
+        ensureStatCuts();
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        statPart(sb, "픽률 ", Ui.f2(c.pick), statColor(0, c.pick));
+        sb.append(" · ");
+        statPart(sb, "승률 ", Ui.pct(c.win), statColor(1, c.win));
+        sb.append(wideRow ? "\n" : " · ");
+        statPart(sb, "순방률 ", Ui.pct0(c.top4), statColor(2, c.top4));
+        h.stat.setText(sb);
         return conv;
+    }
+
+    private float[][] statCuts = new float[3][];
+    private Object statCutsFor; private float statCutsSum;
+
+    /** 픽률·승률·순방률의 1/3·2/3 경계 (랭크·기간을 바꿔 숫자가 바뀌면 다시 셈) */
+    private void ensureStatCuts() {
+        float sum = 0;
+        for (Data.Comp c : data.comps) sum += c.pick + c.win + c.top4;
+        if (statCutsFor == data.comps && sum == statCutsSum && statCuts[0] != null) return;
+        statCutsFor = data.comps; statCutsSum = sum;
+        int n = data.comps.size();
+        for (int k = 0; k < 3; k++) {
+            float[] v = new float[n];
+            for (int i = 0; i < n; i++) { Data.Comp c = data.comps.get(i); v[i] = k == 0 ? c.pick : k == 1 ? c.win : c.top4; }
+            Arrays.sort(v);
+            statCuts[k] = n < 3 ? null : new float[]{v[n / 3], v[(2 * n) / 3]};
+        }
+    }
+
+    private int statColor(int k, float v) {
+        float[] cut = statCuts[k];
+        if (cut == null) return Ui.TX;
+        return v >= cut[1] ? Ui.GOOD : v >= cut[0] ? Ui.OKAY : Ui.BAD;
+    }
+
+    private static void statPart(android.text.SpannableStringBuilder sb, String label, String num, int color) {
+        sb.append(label);
+        int st = sb.length();
+        sb.append(num);
+        sb.setSpan(new android.text.style.ForegroundColorSpan(color), st, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), st, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     /**

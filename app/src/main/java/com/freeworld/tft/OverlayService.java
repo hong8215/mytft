@@ -52,8 +52,9 @@ public class OverlayService extends Service {
         startAsForeground();
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return; }
         addBubble();
-        // 데이터는 미리 백그라운드에서 읽어 두면 첫 펼침이 빠릅니다 (한 번만, 이후 작업 없음)
-        new Thread(() -> Data.get(getApplicationContext()), "fw-data").start();
+        // 데이터와 조합 목록 첫 화면 아이콘을 미리 백그라운드에서 읽어 두면 첫 펼침이 빠릅니다 (한 번만, 이후 작업 없음)
+        // 아이콘 풀기는 가장 낮은 우선순위로 (게임과 CPU 를 다투지 않게)
+        new Thread(() -> { Data d = Data.get(getApplicationContext()); Icons.warm(d); }, "fw-data").start();
         ui.postDelayed(releaseData, RELEASE_AFTER_MS); // 켜 놓고 패널을 안 열면 미리 읽은 데이터도 내림
         // 하루 한 번 최신 데이터 확인 (앱을 켤 때만. 패널 사용 중에는 통신하지 않음)
         autoUpdate();
@@ -108,6 +109,7 @@ public class OverlayService extends Service {
     @Override public void onDestroy() {
         running = null;
         closePanel();
+        dropHidden();
         hideQuitMenu();
         try { if (bubble != null) wm.removeView(bubble); } catch (Exception ignored) {}
         try { if (closeTarget != null && closeTarget.getParent() != null) wm.removeView(closeTarget); } catch (Exception ignored) {}
@@ -451,7 +453,8 @@ public class OverlayService extends Service {
     // 다시 열면 잠깐 "불러오는 중"이 보인 뒤 그대로 이어서 씀 (고른 랭크·탭은 Prefs 에 남아 있음)
     // 예전 1분: 게임 중 라운드마다 패널을 열면 매번 data.json(2.5MB)을 다시 읽어 한 번에 약 80MB 를 만들고 버려 GC 로 게임이 끊겼음.
     // → 한 판(약 30~40분) 동안 자주 여는 경우를 생각해 15분으로. 대신 휴대폰 메모리가 모자라다는 신호(onTrimMemory)가 오면 바로 내림
-    private final Runnable releaseData = () -> { if (panel == null) { Data.reset(); Icons.trim(); } };
+    // 닫아 둔 패널 화면(hidden)도 옛 데이터를 붙잡고 있으므로 데이터를 내릴 때 같이 버림
+    private final Runnable releaseData = () -> { if (panel == null) { dropHidden(); Data.reset(); Icons.trim(); } };
     private static final long RELEASE_AFTER_MS = 15 * 60_000;
 
     @Override public void onTrimMemory(int level) {
@@ -461,25 +464,33 @@ public class OverlayService extends Service {
         // 안드로이드 14+ 는 RUNNING_* 신호를 보내지 않음 → 그때는 15분 타이머만으로 내림. 패널이 열려 있으면 쓰는 중이라 그대로 둠
         if (level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN && panel == null) {
             ui.removeCallbacks(releaseData);
+            dropHidden();
             Data.reset();
             Icons.trim();
         }
     }
 
+    // 닫은 패널은 버리지 않고 창에서만 떼어 둠: 다시 누르면 새로 만들지 않고 그대로 붙여 바로 보여 줌
+    // (바뀐 게 있을 때만 다시 그림 — Panel.show). 데이터를 내릴 때(15분·메모리 부족) 같이 버림
+    private Panel hidden;
+
+    private void dropHidden() { if (hidden != null) { hidden.close(); hidden = null; } }
+
     void openPanel() {
         if (panel != null || bubble == null) return;
         ui.removeCallbacks(releaseData);
-        panel = new Panel(this);
-        panel.open();
+        if (hidden != null) { panel = hidden; hidden = null; panel.show(); }
+        else { panel = new Panel(this); panel.open(); }
         // 패널을 열 때 새 앱 판만 가볍게 확인 (작은 version.json 하나, 10분에 한 번까지). 데이터는 받지 않음
         Updater.checkApp(this, () -> { if (panel != null) panel.render(); });
     }
 
     void closePanel() {
         if (panel == null) return;
-        panel.close();
+        panel.hide();
+        hidden = panel;
         panel = null;
-        Icons.trim(); // 패널을 닫으면 아이콘 메모리를 비워 게임에 메모리를 양보
+        // 아이콘 캐시는 비우지 않음 (닫아 둔 화면이 어차피 아이콘을 들고 있음). 15분 뒤·메모리 부족 때 데이터와 같이 비움
         Prefs.save();
         ui.removeCallbacks(releaseData);
         ui.postDelayed(releaseData, RELEASE_AFTER_MS);

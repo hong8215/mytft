@@ -43,7 +43,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** 게임 위에 뜨는 패널. 열 때 만들고 닫으면 통째로 버립니다. */
+/** 게임 위에 뜨는 패널. 처음 열 때 만들고, 닫으면 창에서만 떼어 두었다가 다시 열 때 그대로 보여 줍니다 (데이터를 내릴 때 같이 버림). */
 final class Panel {
     final OverlayService svc;   // 시즌 기능 화면(CollabFeature 등)이 같이 씀
     final Context ctx;
@@ -76,6 +76,8 @@ final class Panel {
     /** 빌더 「스미치」: 스미치 해금 도우미 (SmeechFeature, lolchess 스미치 해금과 같은 계산) */
     private final SmeechFeature smeech = new SmeechFeature(this);
     void openSmeech() { itemAug.push(); Prefs.screen = SmeechFeature.ID; Prefs.tierQuery = ""; render(); }
+    /** 순위 탭: 사람 상세 (최근 10판) — 뒤로 가기로 순위표로 */
+    void openRanker() { itemAug.push(); Prefs.screen = LeaderboardFeature.DETAIL; render(); }
     View rootView() { return root; }
     void openItem(String api) { itemAug.openItem(api); }
     void openAug(String api) { itemAug.openAug(api); }
@@ -150,8 +152,42 @@ final class Panel {
 
     void close() {
         hideKeyboard();
-        try { if (root != null) wm.removeView(root); } catch (Exception ignored) {}
+        try { if (root != null && root.isAttachedToWindow()) wm.removeView(root); } catch (Exception ignored) {}
         root = null;
+    }
+
+    /** 마지막으로 그렸을 때의 데이터·랭크·기간·화면 밀도·글자 크기·테마 — 다시 열 때 바뀌었는지 비교 */
+    private String drawnKey;
+
+    private String drawKey() {
+        return Prefs.rank + "|" + Prefs.rankSel + "|" + Prefs.period + "|" + Ui.density + "|" + Ui.scale + "|" + Prefs.dark + "|" + Prefs.opacity;
+    }
+
+    /** 닫기: 만든 화면은 그대로 두고 창에서만 뗌 (OverlayService 가 보관했다가 show 로 다시 붙임) */
+    void hide() {
+        hideKeyboard();
+        // 키보드를 닫은 뒤 늦게 「입력 안 받음」으로 바꾸는 예약은 떼어 낸 창에 하면 오류라 지금 바로 처리 (다시 붙일 때 입력 안 받는 창으로)
+        main.removeCallbacks(unfocus);
+        focusable = false;
+        lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        try { if (root != null && root.isAttachedToWindow()) wm.removeView(root); } catch (Exception ignored) {}
+    }
+
+    /** 다시 열기: 버블 위치·화면 방향에 맞춰 붙이고, 바뀐 게 있을 때만 다시 그림 (스크롤·검색어·뒤로 가기 쌓임은 그대로) */
+    void show() {
+        if (root == null) { open(); return; }
+        int old = widthDp; boolean oldShort = shortH();
+        computeLayout();
+        try { wm.addView(root, lp); } catch (Exception e) { root = null; open(); return; }
+        Data cur = Data.peek();
+        if (cur == null) { // 새 데이터를 받았거나 기간을 바꿔 데이터를 내렸음: 다시 읽음
+            setContent(Ui.text(ctx, "  데이터 불러오는 중...", 13, Ui.TX2, false));
+            new Thread(() -> {
+                Data d = Data.get(ctx.getApplicationContext());
+                main.post(() -> { if (root != null) { data = d; dict = null; render(); } });
+            }).start();
+        } else if (cur != data) { data = cur; dict = null; render(); }
+        else if (Math.abs(old - widthDp) > 20 || oldShort != shortH() || !drawKey().equals(drawnKey)) render();
     }
 
     /** 패널이 열린 동안 새 데이터를 받았으면 바로 다시 그림 */
@@ -232,7 +268,7 @@ final class Panel {
     // 안드로이드가 「포커스 없는 창의 요청」이라며 무시해 키보드가 남는다. 그래서 닫은 뒤 조금 있다가 바꾼다.
     private final Runnable unfocus = () -> setFocusable(false);
 
-    private void hideKeyboard() {
+    void hideKeyboard() {
         if (root == null) return;
         main.removeCallbacks(unfocus);
         InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -259,6 +295,7 @@ final class Panel {
 
     void render() {
         if (root == null || data == null) return;
+        drawnKey = drawKey();
         hideKeyboard();
         // 고른 랭크들을 합친 통계 적용 (랭크별 통계가 없는 데이터면 예전처럼 티어 하나). 같은 선택이면 아무것도 안 함
         data.applySelection(Prefs.rankSel, Prefs.rank);
@@ -274,6 +311,7 @@ final class Panel {
         else if (AugPickFeature.ID.equals(Prefs.screen)) augPick.render();
         else if (DeckFinderFeature.ID.equals(Prefs.screen) && DeckFinderFeature.available(data)) deckFinder.render();
         else if (SmeechFeature.ID.equals(Prefs.screen) && SmeechFeature.available(data)) smeech.render();
+        else if (LeaderboardFeature.DETAIL.equals(Prefs.screen) && LeaderboardFeature.pick != null) leaderboard.renderDetail();
         else if ("settings".equals(Prefs.screen)) renderSettings();
         else { Prefs.screen = "list"; ItemAugFeature.clearStack(); renderList(); }
     }

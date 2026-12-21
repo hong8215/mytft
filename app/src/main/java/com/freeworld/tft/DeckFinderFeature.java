@@ -651,7 +651,7 @@ final class DeckFinderFeature {
     }
 
     /** 보드 → 특성 칩 줄 (조합 목록과 같은 칩: 「단계 숫자 이름」, 색 = 특성 단계 색). 활성 특성만 */
-    private View traitChips(JSONArray ts) {
+    View traitChips(JSONArray ts) {
         LinearLayout tr = Ui.row(p.ctx);
         List<JSONObject> l = new ArrayList<>();
         if (ts != null) for (int i = 0; i < ts.length(); i++) { JSONObject t = ts.optJSONObject(i); if (t != null && t.optInt("style") > 0) l.add(t); }
@@ -668,7 +668,7 @@ final class DeckFinderFeature {
     }
 
     /** 보드 → 챔피언 초상화 줄 (별·아이템, 누르면 챔피언/아이템 화면) */
-    private Widgets.IconRow units(JSONObject board) {
+    Widgets.IconRow units(JSONObject board) {
         Widgets.IconRow ur = new Widgets.IconRow(p.ctx, 36, false);
         ur.oneLine = true;
         ur.smallNames = true;

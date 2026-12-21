@@ -15,8 +15,8 @@ import java.util.Set;
 final class Icons {
     private static AssetManager am;
     private static java.io.File dl; // 내려받은 아이콘 폴더
-    private static final Set<String> missing = new HashSet<>();
-    private static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(8 * 1024 * 1024) {
+    private static final Set<String> missing = java.util.Collections.synchronizedSet(new HashSet<>()); // 미리 풀기 스레드와 같이 씀
+    private static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(12 * 1024 * 1024) {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
     };
 
@@ -108,4 +108,27 @@ final class Icons {
     private static int[] rgb(int c) { return new int[]{(c >> 16) & 255, (c >> 8) & 255, c & 255}; }
 
     static void trim() { cache.evictAll(); }
+
+    private static boolean warmed;
+
+    /**
+     * 조합 목록 첫 화면에 보일 유닛·아이템 아이콘을 미리 풀어 둠 (버블을 처음 눌렀을 때 버벅임 방지).
+     * 앱이 켜져 있는 동안 한 번만. 게임과 CPU 를 다투지 않게 가장 낮은 우선순위로 돎 (부르는 스레드의 우선순위를 낮춤 — 전용 스레드에서만 부를 것)
+     */
+    static void warm(Data d) {
+        synchronized (Icons.class) { if (d == null || warmed) return; warmed = true; }
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_LOWEST);
+        try {
+            int n = Math.min(20, d.comps.size()); // 첫 화면에 보이는 조합 수보다 조금 넉넉히
+            for (int c = 0; c < n; c++) {
+                Data.Comp cp = d.comps.get(c);
+                if (cp.units == null) continue;
+                for (String u : cp.units) {
+                    get('u', u);
+                    Data.Build[] bs = cp.builds.get(u);
+                    if (bs != null && bs.length > 0 && bs[0].items != null) for (String it : bs[0].items) get('i', it);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
 }

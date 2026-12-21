@@ -281,7 +281,7 @@ final class Updater {
             try {
                 JSONObject ver = new JSONObject(new String(get(BASE + "version.json"), StandardCharsets.UTF_8));
                 JSONObject ap = ver.optJSONObject("app");
-                savePeriods(sp, ver); // 기간 목록도 같이 (기간 고르기 단추를 보일지)
+                try { savePeriods(sp, ver); } catch (Exception ignored) {} // 기간 목록도 같이 (기간 고르기 단추를 보일지). 실패해도 판 확인은 계속
                 long code = ap == null ? 0 : ap.optLong("code");
                 if (code == sp.getLong("appCode", 0)) return;
                 sp.edit().putLong("appCode", code).putString("appUrl", ap == null ? "" : ap.optString("url"))

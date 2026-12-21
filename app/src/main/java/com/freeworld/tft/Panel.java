@@ -160,7 +160,8 @@ final class Panel {
     private String drawnKey;
 
     private String drawKey() {
-        return Prefs.rank + "|" + Prefs.rankSel + "|" + Prefs.period + "|" + Ui.density + "|" + Ui.scale + "|" + Prefs.dark + "|" + Prefs.opacity;
+        return Prefs.rank + "|" + Prefs.rankSel + "|" + Prefs.period + "|" + Ui.density + "|" + Ui.scale + "|" + Prefs.dark + "|" + Prefs.opacity
+                + "|" + Updater.sp(ctx).getLong("appCode", 0) + "|" + Updater.sp(ctx).getString("noticeId", ""); // 닫혀 있는 동안 새 앱 판·공지가 들어오면 다시 그려 「새 버전」 띠가 보이게
     }
 
     /** 닫기: 만든 화면은 그대로 두고 창에서만 뗌 (OverlayService 가 보관했다가 show 로 다시 붙임) */
@@ -2792,7 +2793,17 @@ final class Panel {
         dc.addView(infoRow("조합 수", "메타 " + data.comps.size() + "개" + (CollabFeature.available(data) ? " · " + CollabFeature.LABEL + " " + data.collabs.size() + "개" : "")
                 + (RewardsFeature.available(data) ? " · " + RewardsFeature.LABEL + " " + RewardsFeature.count(data) + "개" : "")));
         int bt = ctx.getResources().getIdentifier("build_time", "string", Panel.class.getPackage().getName());
-        dc.addView(infoRow("앱 버전", bt != 0 ? ctx.getString(bt) : String.valueOf(Updater.myVersionCode(ctx))));
+        android.content.SharedPreferences vsp = Updater.sp(ctx);
+        long myCode = Updater.myVersionCode(ctx), newCode = vsp.getLong("appCode", 0);
+        dc.addView(infoRow("앱 버전", myCode + (bt != 0 ? " (" + ctx.getString(bt) + ")" : "")));
+        // 최신 판: 마지막으로 확인한 서버 판 번호. 새 판이면 여기서도 바로 받기 (메인 화면 「새 버전」 띠를 못 봤을 때)
+        dc.addView(infoRow("최신 판", newCode == 0 ? "아직 확인 안 함 · 「지금 확인」을 누르세요" : newCode > myCode ? newCode + " · 새 판이 있습니다" : newCode + " · 최신입니다"));
+        if (newCode > myCode && !vsp.getString("appUrl", "").isEmpty()) {
+            TextView get = Ui.primary(ctx, "새 판 받기 (" + newCode + ")");
+            String url = vsp.getString("appUrl", "");
+            get.setOnClickListener(x -> openUrl(url));
+            dc.addView(get, Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 4));
+        }
         dc.addView(bullets("매일 자정에 통계 데이터가 새로 만들어집니다",
                 "앱을 켤 때 새 데이터가 있으면 받아 옵니다 (1시간에 한 번 확인)",
                 "게임 중에는 통신하지 않습니다"), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 2));
@@ -2810,6 +2821,7 @@ final class Panel {
                 res.setText(msg);
                 // 새 data.json 읽기(휴대폰에서 1초 안팎)는 백그라운드에서 — 예전엔 여기서 화면 스레드가 멈췄음
                 if (changed) { toast("최신 데이터를 적용했습니다"); reloadData(); }
+                else if (usp.getLong("appCode", 0) > Updater.myVersionCode(ctx)) render(); // 새 앱 판 정보가 들어왔으면 「최신 판」 줄·받기 단추를 보이게
             });
         });
         ur.setGravity(Gravity.CENTER_VERTICAL);

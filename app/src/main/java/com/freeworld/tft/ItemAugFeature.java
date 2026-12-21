@@ -132,12 +132,12 @@ final class ItemAugFeature {
     }
 
     /** 수집 기준 (예: 「에메랄드+ 최근 3일」) */
-    private static String basis(String rank, int days) {
+    static String basis(String rank, int days) {
         return Data.rankName(rank) + " 최근 " + days + "일";
     }
 
     /** 지금 고른 랭크·기간이 수집 기준과 같은지 */
-    private boolean sameBasis(String rank, int days) {
+    boolean sameBasis(String rank, int days) {
         String sel = p.data.multiRank() ? p.data.selLabel() : Data.rankName(p.data.rank);
         return sel.equals(Data.rankName(rank)) && p.data.days == days;
     }

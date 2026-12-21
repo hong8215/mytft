@@ -31,7 +31,11 @@ final class Data {
     /** 증강 통계: picks = 첫·둘째·셋째 증강으로 골랐을 때 평균 등수 (표본이 적으면 0) */
     static final class AugStat { int n; float avg, top4, win, pick; float[] picks; }
     static final class Emb { String item, trait; float p, avg; int n; Stat[] holders; }
-    static final class UnitInfo { float avg, pick; int n; String[] items; Build[] builds; float[] base; }
+    /** niN·niAvg: 아이템 0·1·2·3개일 때 판 수·평균 등수 (기본 랭크·기간만 수집, 옛 데이터는 null) */
+    static final class UnitInfo { float avg, pick; int n; String[] items; Build[] builds; float[] base; int[] niN; float[] niAvg; }
+    /** 초반 조합 한 보드: 유닛·많이 쓴 별, 교전 수·교전 승률·평균 남은 체력·교전당 체력 차·최종 평균 등수·1등 비율 */
+    static final class EarlyBoard { String[] u; int[] s; int n; float w, hp, d, avg, top1; }
+    static final class EarlyStage { long g; float avg; EarlyBoard[] c; }
     static final class ItemTier { String item, cat, tier, baseTier; float avg, top4, win, f; int n; String[] units; float[] base; boolean hidden; }
     static final class AugTier { String aug, tier, rarity; String[] rounds, tags; }
     static final class CollabLv { int lv, n; float avg; String[] u; float[] f; }
@@ -66,6 +70,11 @@ final class Data {
         String[] counterId; float[] counterD;
         Pro[] pro;
         Stat[] alts; Emb[] embl;
+        String[] recAug = new String[0], recAugTier = new String[0];  // 통계 사이트 추천 증강 (S·A)
+        String[] trDay = new String[0]; int[] trN = new int[0]; float[] trAvg = new float[0], trPick = new float[0]; // 날짜별 추세
+        String[] rsRank = new String[0]; int[] rsN = new int[0]; float[] rsAvg = new float[0], rsPick = new float[0]; // 랭크별 성적
+        /** 상승세 정렬 값: 최근 2일 픽률 ÷ 그 앞 날들 픽률 - 1 (추세가 모자라면 NaN) */
+        float rise = Float.NaN;
         // 검색용
         Set<String> sUnits = new HashSet<>(), sTraits = new HashSet<>(), sItems = new HashSet<>();
         String sText = "";
@@ -250,6 +259,11 @@ final class Data {
     /** 증강 통계 (기본 기간·기본 랭크만. 원본 오류로 못 받으면 비어 있음) */
     final Map<String, AugStat> augStats = new HashMap<>();
     String augStatRank = ""; int augStatDays;
+    /** 아이템 개수별 성적의 수집 기준 (UnitInfo.niN) */
+    String unitDistRank = ""; int unitDistDays;
+    /** 초반 조합 (단계 → 보드들). 옛 데이터·수집 실패면 비어 있음 */
+    final TreeMap<Integer, EarlyStage> earlyStages = new TreeMap<>();
+    String earlyAt = "";
     /** 시즌 기능 「보상표」 (특성·기물별 무작위 보상) – 화면에서 바로 읽도록 JSON 그대로 */
     JSONArray rewardTables;
     /** 보상표 (lolchess 형식): 메뉴 순서대로 페이지들. 없으면 null — 옛 데이터는 rewardTables 만 있음 */
@@ -478,6 +492,24 @@ final class Data {
                 String r = it.next(); JSONArray a = rk.optJSONArray(r);
                 if (a != null && a.length() >= 5) c2.rk.put(r, new float[]{(float) a.optDouble(0), (float) a.optDouble(1), (float) a.optDouble(2), (float) a.optDouble(3), (float) a.optDouble(4)});
             }
+            JSONArray ra = o.optJSONArray("ra");
+            int rn = ra == null ? 0 : ra.length();
+            c2.recAug = new String[rn]; c2.recAugTier = new String[rn];
+            for (int j = 0; j < rn; j++) { JSONArray x = ra.getJSONArray(j); c2.recAug[j] = x.optString(0); c2.recAugTier[j] = x.optString(1); }
+            JSONArray trd = o.optJSONArray("tr");
+            int trn = trd == null ? 0 : trd.length();
+            c2.trDay = new String[trn]; c2.trN = new int[trn]; c2.trAvg = new float[trn]; c2.trPick = new float[trn];
+            for (int j = 0; j < trn; j++) { JSONArray x = trd.getJSONArray(j); c2.trDay[j] = x.optString(0); c2.trN[j] = x.optInt(1); c2.trAvg[j] = (float) x.optDouble(2); c2.trPick[j] = (float) x.optDouble(3); }
+            if (trn >= 4) {
+                float rec = (c2.trPick[trn - 1] + c2.trPick[trn - 2]) / 2f, prev = 0;
+                for (int j = 0; j < trn - 2; j++) prev += c2.trPick[j];
+                prev /= trn - 2;
+                if (prev > 0) c2.rise = rec / prev - 1f;
+            }
+            JSONArray rsd = o.optJSONArray("rs");
+            int rsn = rsd == null ? 0 : rsd.length();
+            c2.rsRank = new String[rsn]; c2.rsN = new int[rsn]; c2.rsAvg = new float[rsn]; c2.rsPick = new float[rsn];
+            for (int j = 0; j < rsn; j++) { JSONArray x = rsd.getJSONArray(j); c2.rsRank[j] = x.optString(0); c2.rsN[j] = x.optInt(1); c2.rsAvg[j] = (float) x.optDouble(2); c2.rsPick[j] = (float) x.optDouble(3); }
             d.comps.add(c2);
             d.byId.put(c2.id, c2);
         }
@@ -491,6 +523,11 @@ final class Data {
             x.builds = new Build[bn];
             for (int j = 0; j < bn; j++) { JSONObject b = bs.getJSONObject(j); Build bd = new Build(); bd.items = strs(b.optJSONArray("i")); bd.avg = (float) b.optDouble("avg"); bd.n = b.optInt("n"); x.builds[j] = bd; }
             x.base = new float[]{x.avg, x.pick, x.n};
+            JSONArray ni = o.optJSONArray("ni");
+            if (ni != null && ni.length() == 4) {
+                x.niN = new int[4]; x.niAvg = new float[4];
+                for (int j = 0; j < 4; j++) { JSONArray q = ni.optJSONArray(j); if (q == null) continue; x.niN[j] = q.optInt(0); x.niAvg[j] = (float) q.optDouble(1); }
+            }
             d.unitInfo.put(k, x);
         }
         JSONArray it2 = root.optJSONArray("itemTier");
@@ -568,6 +605,28 @@ final class Data {
                 x.picks = new float[m];
                 for (int j = 0; j < m; j++) x.picks[j] = (float) pk.optDouble(j);
                 d.augStats.put(k, x);
+            }
+        }
+        JSONObject udm = root.optJSONObject("unitDist");
+        if (udm != null) { d.unitDistRank = udm.optString("rank"); d.unitDistDays = udm.optInt("days"); }
+        JSONObject ec = root.optJSONObject("earlyComps");
+        JSONObject ecs = ec == null ? null : ec.optJSONObject("st");
+        if (ecs != null) {
+            d.earlyAt = ec.optString("at");
+            for (Iterator<String> it = ecs.keys(); it.hasNext(); ) {
+                String k = it.next(); JSONObject so = ecs.optJSONObject(k); JSONArray arr = so == null ? null : so.optJSONArray("c");
+                if (arr == null || arr.length() == 0) continue;
+                EarlyStage es = new EarlyStage();
+                es.g = so.optLong("g"); es.avg = (float) so.optDouble("avg");
+                es.c = new EarlyBoard[arr.length()];
+                for (int j = 0; j < es.c.length; j++) {
+                    JSONObject bo2 = arr.getJSONObject(j); EarlyBoard x = new EarlyBoard();
+                    x.u = strs(bo2.optJSONArray("u")); x.s = ints(bo2.optJSONArray("s")); x.n = bo2.optInt("n");
+                    x.w = (float) bo2.optDouble("w"); x.hp = (float) bo2.optDouble("hp"); x.d = (float) bo2.optDouble("d");
+                    x.avg = (float) bo2.optDouble("avg"); x.top1 = (float) bo2.optDouble("top1");
+                    es.c[j] = x;
+                }
+                try { d.earlyStages.put(Integer.parseInt(k), es); } catch (NumberFormatException ignored) {}
             }
         }
         root = null;

@@ -671,7 +671,12 @@ final class Panel {
         // 필터 줄
         LinearLayout fr = Ui.row(ctx);
         fr.setPadding(Ui.dp(10), 0, Ui.dp(10), 0);
-        String[][] fs = {{"all", "전체"}, {"reroll", "리롤"}, {"fast", "빠른 레벨업"}, {"pinned", "📌 고정됨"}};
+        boolean earlyOn = !data.earlyStages.isEmpty();
+        if ("early".equals(Prefs.filter) && !earlyOn) Prefs.filter = "all";
+        boolean earlyMode = "early".equals(Prefs.filter);
+        earlyRefresh = null;
+        String[][] fs = earlyOn ? new String[][]{{"all", "전체"}, {"reroll", "리롤"}, {"fast", "빠른 레벨업"}, {"early", "초반"}, {"pinned", "📌 고정됨"}}
+                : new String[][]{{"all", "전체"}, {"reroll", "리롤"}, {"fast", "빠른 레벨업"}, {"pinned", "📌 고정됨"}};
         for (String[] f : fs) {
             TextView c = Ui.chip(ctx, f[1], f[0].equals(Prefs.filter));
             c.setOnClickListener(x -> { Prefs.filter = f[0]; Prefs.listPos = 0; Prefs.listTop = 0; render(); });
@@ -679,21 +684,33 @@ final class Panel {
         }
         View sep = new View(ctx); sep.setBackgroundColor(Ui.LN);
         fr.addView(sep, Ui.margins(Ui.lp(Math.max(1, Ui.dp(1)), Ui.dp(20)), 4, 0, 9, 0));
+        if (earlyMode) {
+            // 초반: 상황별·정렬 대신 단계 고르기
+            for (int stg : data.earlyStages.keySet()) {
+                TextView c = Ui.chip(ctx, stg + "단계", stg == earlyStage());
+                c.setOnClickListener(x -> { earlyStageSel = stg; render(); });
+                fr.addView(c, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+            }
+        }
         TextView situ = Ui.chip(ctx, (Prefs.situ ? "☑ " : "☐ ") + "상황별 조합", Prefs.situ);
         situ.setOnClickListener(x -> { Prefs.situ = !Prefs.situ; Prefs.save(); render(); });
-        fr.addView(situ, Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
+        if (!earlyMode) fr.addView(situ, Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
         TextView sq = Ui.line(ctx, "?", 12, showSituHelp ? Ui.ON_AC : Ui.TX2, true);
         sq.setGravity(Gravity.CENTER);
         sq.setBackground(Ui.round(showSituHelp ? Ui.AC : Ui.BG2, 14));
         sq.setOnClickListener(x -> { showSituHelp = !showSituHelp; render(); });
-        fr.addView(sq, Ui.margins(Ui.lp(Ui.dp(26), Ui.dp(26)), 0, 0, 8, 0));
-        String[][] sorts = {{"avg", "평균 등수"}, {"pick", "픽률"}, {"win", "승률"}, {"top4", "순방률"}};
+        if (!earlyMode) fr.addView(sq, Ui.margins(Ui.lp(Ui.dp(26), Ui.dp(26)), 0, 0, 8, 0));
+        // 상승세: 날짜별 추세가 있는 데이터일 때만
+        boolean riseOn = false;
+        for (Data.Comp c : data.comps) if (!Float.isNaN(c.rise)) { riseOn = true; break; }
+        String[][] sorts = riseOn ? new String[][]{{"avg", "평균 등수"}, {"pick", "픽률"}, {"win", "승률"}, {"top4", "순방률"}, {"rise", "상승세"}}
+                : new String[][]{{"avg", "평균 등수"}, {"pick", "픽률"}, {"win", "승률"}, {"top4", "순방률"}};
         String sortLabel = "평균 등수";
         for (String[] s : sorts) if (s[0].equals(Prefs.sort)) sortLabel = s[1];
         // 정렬: 누를 때마다 바뀌는 대신 랭크 단추처럼 「▾」로 펼쳐 고르기
         TextView sort = Ui.button(ctx, "정렬: " + sortLabel + (sortOpen ? " ▴" : " ▾"));
         sort.setOnClickListener(x -> { sortOpen = !sortOpen; render(); });
-        fr.addView(sort);
+        if (!earlyMode) fr.addView(sort);
         // 통계 티어 고르기 (티어별 통계가 있는 데이터일 때만). 낮은 화면에서는 필터 줄에 이어 붙임
         if (!data.multiRank() && data.ranks.size() > 1 && !shortH()) {
             LinearLayout rr = Ui.row(ctx);
@@ -709,7 +726,7 @@ final class Panel {
             v.addView(hscroll(fr));
             v.addView(hscroll(rr), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         } else v.addView(hscroll(fr));
-        if (sortOpen) {
+        if (sortOpen && !earlyMode) {
             // 펼친 정렬 목록: 검색 추천 상자와 같은 모양, 고른 것은 파란 글씨
             LinearLayout box = Ui.col(ctx);
             box.setBackground(Ui.roundStroke(Ui.POP, Ui.LN, 10));
@@ -736,6 +753,7 @@ final class Panel {
         countLine.setPadding(Ui.dp(12), Ui.dp(6), Ui.dp(12), Ui.dp(4));
         countLine.setVisibility(View.GONE);
         if (!shortH()) v.addView(countLine); // 낮은 화면에서는 목록 머리에 넣어 함께 스크롤
+        if (earlyMode) { renderEarly(v); return; }
 
         list = new ListView(ctx);
         list.setDivider(null);
@@ -766,6 +784,95 @@ final class Panel {
         refreshChips();
         refreshList();
         list.setSelectionFromTop(Prefs.listPos, Prefs.listTop);
+    }
+
+    // ================= 초반 조합 (조합 탭 필터 줄 「초반」 칩) =================
+
+    /** 초반 화면일 때 목록 대신 다시 그리는 일 (검색 조건이 바뀌면 refreshList 가 이걸 부름). 다른 화면이면 null */
+    private Runnable earlyRefresh;
+    private int earlyStageSel = 2;
+    private int earlyStage() { return data.earlyStages.containsKey(earlyStageSel) ? earlyStageSel : data.earlyStages.firstKey(); }
+
+    private void renderEarly(LinearLayout v) {
+        ScrollView sv = new ScrollView(ctx);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout body = Ui.col(ctx);
+        body.setPadding(Ui.dp(8), 0, Ui.dp(8), Ui.dp(8));
+        sv.addView(body);
+        earlyRefresh = () -> {
+            body.removeAllViews();
+            if (shortH()) body.addView(countLine); // 낮은 화면: 조건 안내도 같이 스크롤
+            int stg = earlyStage();
+            Data.EarlyStage es = data.earlyStages.get(stg);
+            Set<String> want = chipUnits();
+            List<Data.EarlyBoard> rows = new ArrayList<>();
+            for (Data.EarlyBoard b : es.c) if (Arrays.asList(b.u).containsAll(want)) rows.add(b);
+            countLine.setVisibility(Prefs.chips.isEmpty() ? View.GONE : View.VISIBLE);
+            if (!Prefs.chips.isEmpty()) countLine.setText("유닛 " + want.size() + "명을 모두 포함하는 초반 보드 " + rows.size() + "개"
+                    + (Prefs.chips.size() > want.size() ? " · 특성·아이템 조건은 초반 보드에 적용되지 않습니다" : ""));
+            TextView nt = note(stg + "단계에 많이 쓰는 보드 · 큰 숫자 = 그 보드로 시작한 판의 최종 평균 등수 · 교전 승률·남은 체력 = " + stg + "단계 교전 기준"
+                    + (data.earlyAt.isEmpty() ? "" : " · " + data.earlyAt + " 집계"));
+            nt.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(8));
+            body.addView(nt);
+            // 숫자 색: 이 단계 보드들 가운데 상위 1/3 초록 · 중간 노랑 · 하위 1/3 빨강 (조합 목록 숫자와 같은 규칙)
+            int n = es.c.length;
+            float[] w = new float[n], hp = new float[n], sh = new float[n];
+            for (int i = 0; i < n; i++) { w[i] = es.c[i].w; hp[i] = es.c[i].hp; sh[i] = share(es.c[i], es); }
+            float[] cw = cutsOf(w), ch = cutsOf(hp), cs = cutsOf(sh);
+            for (Data.EarlyBoard b : rows) body.addView(earlyRow(b, share(b, es), cw, ch, cs));
+            if (rows.isEmpty()) body.addView(note("조건에 맞는 초반 보드가 없습니다."));
+        };
+        v.addView(sv, Ui.margins(Ui.lpw(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1), 0, 6, 0, 0));
+        setContent(v);
+        refreshChips();
+        earlyRefresh.run();
+    }
+
+    /** 그 단계 교전 가운데 이 보드의 비중 */
+    private static float share(Data.EarlyBoard b, Data.EarlyStage es) { return es.g > 0 ? b.n / (float) es.g : 0; }
+
+    /** 초반 보드 한 장 (조합 목록 카드와 같은 모양): 초상화(누르면 유닛 화면) | 최종 평균 등수, 아래 교전 승률·남은 체력·비중 */
+    private View earlyRow(Data.EarlyBoard b, float share, float[] cw, float[] ch, float[] cs) {
+        LinearLayout cardV = Ui.col(ctx);
+        cardV.setBackground(Ui.round(Ui.CARD, 12));
+        cardV.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(8));
+        LinearLayout top = Ui.row(ctx);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        Widgets.IconRow ic = new Widgets.IconRow(ctx, 36, false);
+        ic.oneLine = true;
+        ic.smallNames = true;
+        for (int i = 0; i < b.u.length; i++) {
+            Widgets.IconRow.E e = Widgets.unitEntry(data, b.u[i], null, null, null);
+            if (i < b.s.length && b.s[i] >= 2) e.stars = b.s[i]; // 이 보드에서 가장 많이 쓴 별
+            ic.es.add(e);
+        }
+        ic.tap = itemAug.nav;
+        top.addView(ic, Ui.lpw(0, -2, 1));
+        LinearLayout st = Ui.col(ctx);
+        st.setGravity(Gravity.END);
+        TextView big = Ui.line(ctx, Ui.f2(b.avg), 18, Ui.avgColor(b.avg), true);
+        big.setGravity(Gravity.END);
+        st.addView(big);
+        TextView bs = Ui.line(ctx, "최종 평균 등수", 10, Ui.TX3, false);
+        bs.setGravity(Gravity.END);
+        bs.setPadding(0, Ui.dp(2), 0, 0);
+        st.addView(bs);
+        top.addView(st, Ui.margins(Ui.lp(-2, -2), 8, 0, 0, 0));
+        cardV.addView(top);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        statPart(sb, "교전 승률 ", Ui.pct(b.w), cutColor(cw, b.w));
+        sb.append(" · ");
+        statPart(sb, "남은 체력 ", String.format(Locale.ROOT, "%.1f", b.hp), cutColor(ch, b.hp));
+        sb.append(" · ");
+        statPart(sb, "비중 ", Ui.pct(share), cutColor(cs, share));
+        sb.append(String.format(Locale.ROOT, " · %,d교전", b.n));
+        TextView stat = Ui.text(ctx, sb, 11, Ui.TX2, false);
+        stat.setPadding(0, Ui.dp(6), 0, 0);
+        cardV.addView(stat);
+        FrameLayout wrap = new FrameLayout(ctx);
+        wrap.setPadding(0, 0, 0, Ui.dp(8));
+        wrap.addView(cardV);
+        return wrap;
     }
 
     /** 이 검색칸으로 입력 시작 (한 화면에 검색칸이 여럿일 때) */
@@ -925,11 +1032,13 @@ final class Panel {
             case "top4": return -c.top4;
             case "win": return -c.win;
             case "pick": return -c.pick;
+            case "rise": return Float.isNaN(c.rise) ? Float.MAX_VALUE : -c.rise; // 추세가 모자란 조합은 맨 아래
             default: return c.avg;
         }
     }
 
     private void refreshList() {
+        if (earlyRefresh != null) { earlyRefresh.run(); return; }
         shown.clear();
         for (Data.Comp c : data.comps) {
             boolean pinned = Prefs.pins.contains(c.id);
@@ -1100,13 +1209,23 @@ final class Panel {
         for (int k = 0; k < 3; k++) {
             float[] v = new float[n];
             for (int i = 0; i < n; i++) { Data.Comp c = data.comps.get(i); v[i] = k == 0 ? c.pick : k == 1 ? c.win : c.top4; }
-            Arrays.sort(v);
-            statCuts[k] = n < 3 ? null : new float[]{v[n / 3], v[(2 * n) / 3]};
+            statCuts[k] = cutsOf(v);
         }
     }
 
-    private int statColor(int k, float v) {
-        float[] cut = statCuts[k];
+    private int statColor(int k, float v) { return cutColor(statCuts[k], v); }
+
+    /** 값들의 1/3·2/3 경계 (3개 미만이면 null). 조합 목록 숫자 색과 같은 규칙을 다른 숫자에도 쓰려고 뺌 */
+    static float[] cutsOf(float[] vals) {
+        int n = vals.length;
+        if (n < 3) return null;
+        float[] v = vals.clone();
+        Arrays.sort(v);
+        return new float[]{v[n / 3], v[(2 * n) / 3]};
+    }
+
+    /** 상위 1/3 초록 · 중간 노랑 · 하위 1/3 빨강 (높을수록 좋은 값) */
+    static int cutColor(float[] cut, float v) {
         if (cut == null) return Ui.TX;
         return v >= cut[1] ? Ui.GOOD : v >= cut[0] ? Ui.OKAY : Ui.BAD;
     }
@@ -1685,6 +1804,23 @@ final class Panel {
                 r.addView(st);
                 bc.addView(r, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4));
             }
+            if (ui.niN != null) {
+                long tot = 0;
+                for (int k = 0; k < 4; k++) tot += ui.niN[k];
+                if (tot > 0) {
+                    LinearLayout nc2 = card(b, "아이템 개수별 성적", "위 = 평균 등수 · 아래 = 판 비중");
+                    String[][] cells = new String[4][];
+                    int[] cols = new int[4];
+                    for (int k = 0; k < 4; k++) {
+                        boolean ok = ui.niN[k] > 0;
+                        cells[k] = new String[]{ok ? Ui.f2(ui.niAvg[k]) : "-", "아이템 " + k + "개 · " + Ui.pct0(ui.niN[k] / (float) tot)};
+                        cols[k] = ok ? Ui.avgColor(ui.niAvg[k]) : Ui.TX3;
+                    }
+                    nc2.addView(statStrip(cells, cols));
+                    if (!itemAug.sameBasis(data.unitDistRank, data.unitDistDays))
+                        nc2.addView(note("고른 랭크·기간과 상관없이 " + ItemAugFeature.basis(data.unitDistRank, data.unitDistDays) + " 기준입니다."), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+                }
+            }
             if (ui.items.length > 0) {
                 LinearLayout ic2 = card(b, "자주 드는 아이템", "왼쪽일수록 많이 씀");
                 Widgets.IconRow ir = new Widgets.IconRow(ctx, 30, true);
@@ -1986,8 +2122,10 @@ final class Panel {
         right.addView(carouselRow(c, 24));
         String[] topAugs = null;
         for (Data.Pro p : c.pro) if (p.tierLabel.length > 0 && p.tierAugs[0].length > 0) { topAugs = p.tierAugs[0]; break; }
+        boolean proAugs = topAugs != null;
+        if (topAugs == null && c.recAug.length > 0) topAugs = c.recAug; // 프로 추천이 없으면 통계 사이트 추천 (S·A)
         if (topAugs != null) {
-            right.addView(smallTitle("추천 증강 (프로)"));
+            right.addView(smallTitle(proAugs ? "추천 증강 (프로)" : "추천 증강"));
             Widgets.IconRow ar = new Widgets.IconRow(ctx, 26, true);
             for (String a : topAugs) {
                 Data.Aug da = data.augs.get(a);
@@ -2265,6 +2403,27 @@ final class Panel {
 
     private View tabTraits(Data.Comp c) {
         LinearLayout b = bodyCol();
+        if (c.trDay.length >= 2) {
+            int last = c.trDay.length - 1;
+            LinearLayout tc0 = card(b, "최근 추세", c.trDay[0] + " ~ " + c.trDay[last] + " · 날짜별");
+            tc0.addView(trendRow("평균 등수", c.trAvg, true, Ui.f2(c.trAvg[0]), Ui.f2(c.trAvg[last]), Ui.avgColor(c.trAvg[last])));
+            tc0.addView(trendRow("픽률", c.trPick, false, Ui.f2(c.trPick[0]), Ui.f2(c.trPick[last]), Ui.TX));
+            tc0.addView(note("출처의 날짜별 집계 · 판이 덜 쌓인 날(오늘 등)은 뺌 · 고른 랭크·기간과 상관없음"), Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 0));
+        }
+        if (c.rsRank.length > 0) {
+            LinearLayout rc = card(b, "랭크별 성적", "위 = 평균 등수 · 아래 = 픽률");
+            Widgets.Flow f = new Widgets.Flow(ctx, 6, 6);
+            for (int i = 0; i < c.rsRank.length; i++) {
+                LinearLayout cell = Ui.col(ctx);
+                cell.setGravity(Gravity.CENTER);
+                cell.setBackground(Ui.round(Ui.BG2, 8));
+                cell.setPadding(Ui.dp(10), Ui.dp(5), Ui.dp(10), Ui.dp(5));
+                cell.addView(Ui.line(ctx, Data.tierName(c.rsRank[i]) + "  " + Ui.f2(c.rsAvg[i]), 12.5f, Ui.avgColor(c.rsAvg[i]), true));
+                cell.addView(Ui.line(ctx, "픽률 " + Ui.f2(c.rsPick[i]) + String.format(Locale.ROOT, " · %,d판", c.rsN[i]), 11, Ui.TX2, false));
+                f.addView(cell);
+            }
+            rc.addView(f);
+        }
         LinearLayout tc = card(b, "특성 단계별 평균 등수", "괄호 = 비율");
         for (Data.TraitStat ts : c.traitStats) {
             Data.Trait t = data.traits.get(ts.trait);
@@ -2316,10 +2475,46 @@ final class Panel {
         return b;
     }
 
+    /** 추세 한 줄: 이름 | 작은 꺾은선 | 처음 → 마지막 (↑↓). better = 좋아졌는지 (평균 등수는 내려가면 좋음) */
+    private View trendRow(String label, float[] vals, boolean lowerBetter, String from, String to, int toColor) {
+        LinearLayout r = Ui.row(ctx);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+        r.addView(Ui.line(ctx, label, 12.5f, Ui.TX, true), Ui.lp(Ui.dp(64), -2));
+        Widgets.Spark sp = new Widgets.Spark(ctx);
+        sp.v = vals; sp.invert = lowerBetter;
+        float d = vals[vals.length - 1] - vals[0];
+        boolean better = lowerBetter ? d < 0 : d > 0;
+        boolean flat = Math.abs(d) < (lowerBetter ? 0.01f : 0.005f);
+        sp.color = flat ? Ui.TX2 : better ? Ui.GOOD : Ui.BAD;
+        r.addView(sp, Ui.margins(Ui.lpw(0, Ui.dp(26), 1), 0, 0, 10, 0));
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(from + " → ");
+        statPart(sb, "", to, toColor);
+        sb.append(flat ? "  ―" : d > 0 ? "  ↑" : "  ↓");
+        sb.setSpan(new android.text.style.ForegroundColorSpan(sp.color), sb.length() - 1, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        r.addView(Ui.line(ctx, sb, 12, Ui.TX2, false));
+        return r;
+    }
+
     // ---- 프로 증강 & 팁 ----
 
     private View tabPro(Data.Comp c) {
         LinearLayout b = bodyCol();
+        if (c.recAug.length > 0) {
+            // 통계 사이트가 이 조합에 고른 증강 (등급별, 누르면 설명)
+            LinearLayout rc = card(b, "추천 증강", "통계 사이트 추천 · 누르면 설명");
+            for (String tl : new String[]{"S", "A"}) {
+                List<String> list = new ArrayList<>();
+                for (int i = 0; i < c.recAug.length; i++) if (tl.equals(c.recAugTier[i])) list.add(c.recAug[i]);
+                if (list.isEmpty()) continue;
+                LinearLayout tr = Ui.row(ctx);
+                tr.setGravity(Gravity.TOP);
+                tr.setPadding(0, Ui.dp(3), 0, Ui.dp(3));
+                tr.addView(Ui.badge(ctx, tl));
+                tr.addView(augRow(list.toArray(new String[0]), 26), Ui.margins(Ui.lpw(0, -2, 1), 8, 0, 0, 0));
+                rc.addView(tr);
+            }
+        }
         if (c.pro.length == 0) {
             LinearLayout cd = card(b, "프로 증강 & 팁", null);
             cd.addView(note("이 조합에 연결된 프로 추천이 없습니다."));

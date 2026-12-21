@@ -392,6 +392,35 @@ final class Widgets {
         }
     }
 
+    /** 작은 꺾은선 (날짜별 추세). invert = 값이 작을수록 위 (평균 등수). 선은 강조색, 마지막 점은 color */
+    static final class Spark extends View {
+        float[] v = new float[0]; boolean invert; int color = Ui.AC;
+        private final Path p = new Path();
+        Spark(Context c) { super(c); }
+        @Override protected void onDraw(Canvas c) {
+            if (v.length < 2) return;
+            float w = getWidth(), h = getHeight(), pad = Ui.dp(3);
+            float mn = Float.MAX_VALUE, mx = -Float.MAX_VALUE;
+            for (float x : v) { mn = Math.min(mn, x); mx = Math.max(mx, x); }
+            float span = Math.max(mx - mn, Math.abs(mx) * 0.02f + 1e-4f); // 거의 같은 값이면 납작하게
+            stroke.setColor(Ui.LN); stroke.setStrokeWidth(Math.max(1, Ui.dp(1)));
+            c.drawLine(pad, h - pad, w - pad, h - pad, stroke);
+            p.reset();
+            float lx = 0, ly = 0;
+            for (int i = 0; i < v.length; i++) {
+                float t = (v[i] - (mn + mx) / 2f) / span; // -0.5 ~ 0.5
+                if (invert) t = -t;
+                lx = pad + (w - pad * 2) * i / (v.length - 1);
+                ly = h / 2f - t * (h - pad * 3);
+                if (i == 0) p.moveTo(lx, ly); else p.lineTo(lx, ly);
+            }
+            stroke.setColor(Ui.AC); stroke.setStrokeWidth(Ui.dp(1.6f)); stroke.setStrokeCap(Paint.Cap.ROUND); stroke.setStrokeJoin(Paint.Join.ROUND);
+            c.drawPath(p, stroke);
+            fill.setColor(color);
+            c.drawCircle(lx, ly, Ui.dp(2.6f), fill);
+        }
+    }
+
     /** 유닛 목록 → 아이콘 줄 항목 */
     static IconRow units(Context c, Data d, String[] us, float sizeDp, boolean labels, Set<String> stars, Data.Comp itemsFrom, Set<String> highlight) {
         IconRow row = new IconRow(c, sizeDp, labels);

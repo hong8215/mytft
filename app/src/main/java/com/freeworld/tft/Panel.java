@@ -1726,6 +1726,9 @@ final class Panel {
         return Icons.aug(api, da == null ? null : da.rarity);
     }
 
+    /** 증강 등급 순서: 실버 0 · 골드 1 · 프리즘 2 (모르면 맨 뒤) */
+    static int rarityRank(String r) { return "silver".equals(r) ? 0 : "gold".equals(r) ? 1 : "prismatic".equals(r) ? 2 : 3; }
+
     static int rarityColor(String r) {
         switch (r) {
             case "silver": return 0xFFAEB9C4;
@@ -1821,6 +1824,14 @@ final class Panel {
                 List<Data.AugTier> l = by.get(a.tier);
                 if (l != null) { l.add(a); shownN++; }
             }
+            // 같은 티어 안에서는 실버 → 골드 → 프리즘, 그 안에서는 이름 가나다순
+            java.text.Collator ko = java.text.Collator.getInstance(java.util.Locale.KOREAN);
+            for (List<Data.AugTier> l : by.values()) Collections.sort(l, (x, y) -> {
+                int rx = rarityRank(x.rarity), ry = rarityRank(y.rarity);
+                if (rx != ry) return rx - ry;
+                Data.Aug ax = data.augs.get(x.aug), ay = data.augs.get(y.aug);
+                return ko.compare(ax == null ? x.aug : ax.name, ay == null ? y.aug : ay.name);
+            });
             for (Map.Entry<String, List<Data.AugTier>> e : by.entrySet()) {
                 if (e.getValue().isEmpty()) continue;
                 LinearLayout row = Ui.row(ctx);

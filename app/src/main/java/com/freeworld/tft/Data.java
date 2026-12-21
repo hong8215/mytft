@@ -320,7 +320,8 @@ final class Data {
         int n;
         while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
         in.close();
-        JSONObject root = new JSONObject(new String(bo.toByteArray(), StandardCharsets.UTF_8));
+        // bo.toString: 받은 바이트를 한 번 더 복사(toByteArray, 2.5MB)하지 않고 바로 글자로 바꿈
+        JSONObject root = new JSONObject(bo.toString("UTF-8"));
         bo = null;
         Data d = new Data();
 
@@ -516,7 +517,10 @@ final class Data {
             for (int j = 0; j < rsn; j++) { JSONArray x = rsd.getJSONArray(j); c2.rsRank[j] = x.optString(0); c2.rsN[j] = x.optInt(1); c2.rsAvg[j] = (float) x.optDouble(2); c2.rsPick[j] = (float) x.optDouble(3); }
             d.comps.add(c2);
             d.byId.put(c2.id, c2);
+            // 다 옮긴 조합의 JSON 은 바로 놓아 줌: comps 가 JSON 트리(약 23MB)의 약 18MB 라, 읽는 동안 메모리 최고치가 그만큼 낮아짐
+            cs.put(i, JSONObject.NULL);
         }
+        root.remove("comps");
         d.traitList = tL;
         JSONObject ui2 = root.optJSONObject("unitInfo");
         if (ui2 != null) for (Iterator<String> it = ui2.keys(); it.hasNext(); ) {
@@ -654,7 +658,7 @@ final class Data {
             byte[] buf = new byte[1 << 16];
             int n;
             while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-            JSONObject ov = new JSONObject(new String(bo.toByteArray(), StandardCharsets.UTF_8));
+            JSONObject ov = new JSONObject(bo.toString("UTF-8"));
             JSONObject bm = root.getJSONObject("meta"), om = ov.getJSONObject("meta");
             if (!bm.optString("date").equals(om.optString("date")) || !bm.optString("time").equals(om.optString("time"))) return false;
             root.put("meta", om);
@@ -699,7 +703,7 @@ final class Data {
             int n;
             while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
             in.close();
-            JSONObject root = new JSONObject(new String(bo.toByteArray(), StandardCharsets.UTF_8));
+            JSONObject root = new JSONObject(bo.toString("UTF-8"));
             if (!date.equals(root.optString("date"))) return;
             if (root.has("time") && !time.equals(root.optString("time"))) return;
             JSONObject rs = root.optJSONObject("ranks");

@@ -35,6 +35,21 @@ final class Widgets {
             boolean lock;
             /** 누를 때 넘길 것: kind = 'u' 유닛 / 'i' 아이템 / 'a' 증강, api = 이름. itemApis = 아래 작은 아이템 아이콘들 (items 와 같은 순서) */
             char kind; String api; String[] itemApis;
+            /** 그릴 때마다 줄이지 않게 「…」로 줄인 이름을 기억 (폭·글자 크기가 같으면 다시 씀) */
+            CharSequence nameCut; float nameCutW = -1, nameCutTs = -1; String nameCutSrc;
+            CharSequence cutName(float w, float ts) {
+                if (nameCut == null || nameCutW != w || nameCutTs != ts || nameCutSrc != label) {
+                    nameCut = TextUtils.ellipsize(label, txt, w, TextUtils.TruncateAt.END);
+                    nameCutW = w; nameCutTs = ts; nameCutSrc = label;
+                }
+                return nameCut;
+            }
+        }
+        /** 별 문자열 (★★, ★★★ …) — 그릴 때마다 만들지 않게 미리 */
+        private static final String[] STARS = {"", "★", "★★", "★★★", "★★★★", "★★★★★"};
+        private static String stars(int n) {
+            if (n >= 0 && n < STARS.length) return STARS[n];
+            StringBuilder s = new StringBuilder(); for (int k = 0; k < n; k++) s.append('★'); return s.toString();
         }
         /** 아이콘 하나를 눌렀을 때 (유닛 아래 작은 아이템을 누르면 그 아이템) */
         interface Tap { void on(char kind, String api); }
@@ -175,8 +190,7 @@ final class Widgets {
                 }
                 if (e.stars > 1) {
                     txt.setColor(Ui.STAR); txt.setTextSize(Ui.dp(10)); txt.setTextAlign(Paint.Align.CENTER);
-                    StringBuilder s = new StringBuilder(); for (int k = 0; k < e.stars; k++) s.append('★');
-                    c.drawText(s.toString(), x + size / 2, y - Ui.dp(0.5f), txt);
+                    c.drawText(stars(e.stars), x + size / 2, y - Ui.dp(0.5f), txt);
                 }
                 float by = y + size;
                 if (e.items != null && e.items.length > 0) {
@@ -195,12 +209,12 @@ final class Widgets {
                 if (anyItems()) by += itemSize() + Ui.dp(2);
                 if (labels && e.label != null) {
                     txt.setColor(Ui.TX2); txt.setTextSize(Ui.dp(10.5f)); txt.setTextAlign(Paint.Align.CENTER);
-                    CharSequence s = TextUtils.ellipsize(e.label, txt, size + gap, TextUtils.TruncateAt.END);
+                    CharSequence s = e.cutName(size + gap, txt.getTextSize());
                     by += Ui.dp(12);
                     c.drawText(s, 0, s.length(), x + size / 2, by, txt);
                 } else if (smallNames && e.label != null) {
                     txt.setColor(Ui.TX2); txt.setTextSize(Math.min(Ui.dp(9), size * 0.3f)); txt.setTextAlign(Paint.Align.CENTER);
-                    CharSequence s = TextUtils.ellipsize(e.label, txt, size, TextUtils.TruncateAt.END);
+                    CharSequence s = e.cutName(size, txt.getTextSize());
                     by += Ui.dp(10);
                     c.drawText(s, 0, s.length(), x + size / 2, by, txt);
                 }

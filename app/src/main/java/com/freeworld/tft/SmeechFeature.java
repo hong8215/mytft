@@ -599,18 +599,26 @@ final class SmeechFeature {
         cardV.addView(p.hscroll(tr), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         Map<Integer, String> badge = new HashMap<>();
         for (int[] pl : r.ev.placements) badge.put(pl[1], rules.get(pl[0]).api);
-        Widgets.IconRow ur = new Widgets.IconRow(ctx, 36, false);
-        ur.oneLine = true;
-        ur.smallNames = true;
+        // 고른 챔피언 + 더할 챔피언 (lolchess 처럼 사이에 「+」). 두 줄 폭을 인원 수 비율로 나눠 아이콘 크기를 같게
+        Widgets.IconRow mineRow = new Widgets.IconRow(ctx, 36, false), addRow = new Widgets.IconRow(ctx, 36, false);
+        for (Widgets.IconRow ir : new Widgets.IconRow[]{mineRow, addRow}) { ir.oneLine = true; ir.smallNames = true; }
         for (int k = 0; k < r.team.length; k++) {
             String u = r.team[k];
             Widgets.IconRow.E e = Widgets.unitEntry(p.data, u, null, null, null);
-            e.hl = !mine.contains(u); // 더할 챔피언
             e.stars = starOf(u);
             String b = badge.get(k);
             if (b != null) e.badge = Icons.get('t', b);
-            ur.es.add(e);
+            (mine.contains(u) ? mineRow : addRow).es.add(e);
         }
+        LinearLayout ur = Ui.row(ctx);
+        ur.setGravity(Gravity.CENTER_VERTICAL);
+        if (!mineRow.es.isEmpty()) {
+            ur.addView(mineRow, Ui.lpw(0, -2, mineRow.es.size()));
+            TextView plus = Ui.line(ctx, "+", 15, Ui.TX2, true);
+            plus.setPadding(Ui.dp(5), 0, Ui.dp(5), Ui.dp(10));
+            ur.addView(plus);
+        }
+        if (!addRow.es.isEmpty()) ur.addView(addRow, Ui.lpw(0, -2, addRow.es.size()));
         cardV.addView(ur, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
         cardV.setOnClickListener(x -> {
             board.clear();

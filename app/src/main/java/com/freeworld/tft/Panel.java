@@ -35,6 +35,7 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -1121,7 +1122,11 @@ final class Panel {
             h.units = new Widgets.IconRow(ctx, 28, false);
             h.units.oneLine = true;
             h.units.smallNames = true; // 초상화·아이템 아래 이름
-            r.addView(h.units, Ui.lpw(0, -2, 1));
+            LinearLayout uc = Ui.col(ctx);
+            uc.addView(h.units);
+            h.traits = Ui.row(ctx);
+            uc.addView(h.traits, Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 0));
+            r.addView(uc, Ui.lpw(0, -2, 1));
             LinearLayout st = Ui.col(ctx);
             st.setGravity(Gravity.END);
             h.avg = Ui.line(ctx, "", 16, Ui.GOOD, true);
@@ -1173,6 +1178,8 @@ final class Panel {
             h.units.oneLine = true;
             h.units.smallNames = true; // 초상화·아이템 아래 이름
             cardV.addView(h.units, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+            h.traits = Ui.row(ctx);
+            cardV.addView(h.traits, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
             FrameLayout wrap = new FrameLayout(ctx);
             wrap.setPadding(0, 0, 0, Ui.dp(8));
             wrap.addView(cardV);
@@ -1197,6 +1204,7 @@ final class Panel {
         for (String u : c.units) h.units.es.add(Widgets.unitEntry(data, u, stars, c, hl));
         h.units.requestLayout();
         h.units.invalidate();
+        bindTraits(h.traits, c);
         h.avg.setText(Ui.f2(c.avg));
         h.avg.setTextColor(Ui.avgColor(c.avg));
         // 통계 사이트와 같은 순서: 평균 등수(위 큰 숫자) → 픽률 → 승률 → 순방률
@@ -1302,7 +1310,37 @@ final class Panel {
 
     private static final class ItemRowHolder { TextView badge, name, a, s2, s3; Widgets.IconRow ic, ur; }
 
-    private static final class Holder { TextView badge, name, avg, stat; LinearLayout tags, nameRow; Widgets.IconRow units; FrameLayout pin; }
+    private static final class Holder { TextView badge, name, avg, stat; LinearLayout tags, nameRow, traits; Widgets.IconRow units; FrameLayout pin; }
+
+    /**
+     * 조합 줄의 시너지 칩 (상징 덱 카드와 같은 모양: 「수 이름」, 색 = 특성 단계 색). 켜진 특성만, 높은 단계부터.
+     * 수 = 조합 유닛 중 그 특성을 가진 수 + 조합 상징 (별 합으로 세는 특성 등은 단계 기준 수보다 작으면 기준 수)
+     * 한 줄로만 (넘치면 잘림) — 목록 줄 누르기가 막히지 않게 가로 스크롤은 안 씀
+     */
+    private void bindTraits(LinearLayout row, Data.Comp c) {
+        row.removeAllViews();
+        if (c.traitApi == null || c.traitLv == null) return;
+        Map<String, Integer> cnt = new HashMap<>();
+        for (String u : c.units) { Data.Unit du = data.units.get(u); if (du != null) for (String t : du.traits) cnt.merge(t, 1, Integer::sum); }
+        if (c.emblems != null) for (String e : c.emblems) { String t = BuilderFeature.emblemTrait(data, e); if (t != null) cnt.merge(t, 1, Integer::sum); }
+        List<int[]> l = new ArrayList<>(); // {i, style, count}
+        for (int i = 0; i < c.traitApi.length && i < c.traitLv.length; i++) {
+            int lv = c.traitLv[i];
+            Data.Trait dt = data.traits.get(c.traitApi[i]);
+            if (lv <= 0 || dt == null || dt.st == null || lv > dt.st.length) continue;
+            int n = cnt.getOrDefault(c.traitApi[i], 0);
+            if (lv <= dt.bp.length && n < dt.bp[lv - 1]) n = dt.bp[lv - 1];
+            l.add(new int[]{i, dt.st[lv - 1], n});
+        }
+        Collections.sort(l, (a, b) -> a[1] != b[1] ? b[1] - a[1] : b[2] - a[2]);
+        for (int[] x : l) {
+            Data.Trait dt = data.traits.get(c.traitApi[x[0]]);
+            TextView tv = Ui.line(ctx, x[2] + " " + dt.name, 11, 0xFF15161A, true);
+            tv.setPadding(Ui.dp(6), Ui.dp(3), Ui.dp(6), Ui.dp(3));
+            tv.setBackground(Ui.round(Ui.traitColor(x[1]), 5));
+            row.addView(tv, Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
+        }
+    }
 
     /** 목록 줄 오른쪽의 고정 단추 자리: 줄 높이만큼 세로로 늘어나 누르기 쉬움 (줄 높이는 늘리지 않음) */
     private FrameLayout pinSlot() {

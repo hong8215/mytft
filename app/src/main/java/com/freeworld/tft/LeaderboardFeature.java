@@ -721,7 +721,7 @@ final class LeaderboardFeature {
             for (JSONObject g : w.games) { int pl = g.optInt("placement"); sum += pl; if (pl == 1) wins++; if (pl <= 4) tops++; }
             float avg = sum / (float) w.games.size();
             gc.addView(p.statStrip(new String[][]{{Ui.f2(avg), "평균 등수"}, {wins + "번", "1등"}, {tops + "번", "순방 (4등 안)"}},
-                    new int[]{Ui.avgColor(avg), Ui.avgColor(1), Ui.avgColor(4)}));
+                    new int[]{Ui.avgColor(avg), placeColor(1), placeColor(4)}));
             for (JSONObject g : w.games) {
                 View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN);
                 gc.addView(sep, Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(0.5f))), 0, 8, 0, 0));
@@ -742,6 +742,9 @@ final class LeaderboardFeature {
         }
     }
 
+    /** 판 등수 색: 1등 초록 · 2~4등(순방) 파랑 · 5~8등 회색 */
+    static int placeColor(int pl) { return pl == 1 ? Ui.GOOD : pl >= 2 && pl <= 4 ? Ui.AC : Ui.TX3; }
+
     /** 한 판: 「#등수 · 랭크 · 레벨 9 · 3시간 전 · 32분」 + 특성 칩 + 챔피언 초상(별·아이템) + 증강 */
     private View gameView(JSONObject g) {
         LinearLayout c = Ui.col(p.ctx);
@@ -749,7 +752,7 @@ final class LeaderboardFeature {
         LinearLayout top = Ui.row(p.ctx);
         top.setGravity(Gravity.CENTER_VERTICAL);
         int pl = g.optInt("placement");
-        top.addView(Ui.line(p.ctx, "#" + pl, 15, Ui.avgColor(pl), true), Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
+        top.addView(Ui.line(p.ctx, "#" + pl, 15, placeColor(pl), true), Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
         List<String> info = new ArrayList<>();
         info.add(queueName(g.optInt("queueId")));
         if (g.optInt("level") > 0) info.add("레벨 " + g.optInt("level"));

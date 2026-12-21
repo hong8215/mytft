@@ -38,10 +38,15 @@ import java.util.Map;
  *  - 엔터나 「찾기」: lolchess 프로필 화면이 부르는 GET /summoners/{지역}/{이름-태그}/profile (인증 없음, 순위표 밖 사람도 됨)
  *    → 티어·LP·지역 순위(rating.tier.rank)·시즌 판수. 404 면 lolchess 처럼 /rpc/summoner-sync/by-name 으로 한 번 갱신을 부탁하고 다시 봄.
  *    자료 서버가 오류면 순위표 2000위(20쪽)를 다 받아 그 안에서 찾음. 같은 사람은 5분 동안 다시 받지 않음
- *  - 태그를 안 쓰면 자동으로 붙이지 않고 받은 순위표에서만 거름 (lolchess 로 찾기는 「이름#태그」일 때만)
+ *  - 태그 없이 이름만 쓰고 엔터·「찾기」: lolchess 검색 화면이 부르는 GET /summoners-by-riotid/{이름} (전 서버, 많아야 20명, meta.totalCount = 전체 수)
+ *    → 지금 지역 + 이름이 같은 사람(대소문자·띄어쓰기 무시)만. 1명이면 바로 그 사람 카드, 여러 명이면 「이름#태그 · 티어 LP」 목록에서 고름.
+ *    자료 서버 오류면 순위표 2000위 안에서 같은 이름을 모두 찾음 (2000위 밖은 「이름#태그」로). 입력 중 자동완성은 하지 않음 (요청이 많아짐). 같은 검색은 5분 캐시
  * 상세 (순위표 줄·찾은 사람 카드를 누르면, 뒤로 가기로 돌아옴):
- *  - GET /summoners/{지역}/{이름-태그}/matches?page=1&size=10 (lolchess 프로필 「최근 게임」과 같은 자료) → 최근 10판
+ *  - GET /summoners/{지역}/{이름-태그}/matches?page=N&size=10 (lolchess 프로필 「최근 게임」과 같은 자료) → 최근 n판, 맨 아래 「더 보기」로 다음 10판
  *    등수·게임 종류·레벨·○시간 전·특성 칩·챔피언 초상(별·아이템)·증강 — 칩/초상 줄은 상징 덱 카드(DeckFinderFeature)의 것을 그대로 씀
+ *  - GET /summoners/{지역}/{이름-태그}/overviews → 랭크(1100) 「last20」 묶음 = lolchess 「최근 20 매치 랭크 통계」 (챔피언·시너지·아이템)
+ *  - 한 판을 누르면 판 상세: GET /summoners/{지역}/{이름-태그}/matches/{지역}/{matchId}?season={시즌} (lolchess 판 펼치기와 같은 자료) → 8명 등수 순
+ *    뒤로 가기는 ItemAugFeature 화면 쌓기에 (사람, 판) 을 같이 넣어 돌아옴 (snapshot/restore)
  */
 final class LeaderboardFeature {
     static final String ID = "ranking";          // Prefs.mode 값
@@ -86,10 +91,47 @@ final class LeaderboardFeature {
         boolean notFound, scanned, loading, gamesLoading;
         String err, gamesErr;
         long at, gamesAt;
+        int gamesPage, gamesTotal = -1; boolean gamesEnd, moreLoading; String moreErr;   // 「더 보기」 쪽 넘김
+        JSONObject ov; boolean ovLoading; String ovErr; long ovAt;                      // 최근 20판 랭크 통계 (overviews last20)
         static String key(String r, String n, String t) { return r + "/" + (n + "-" + t).replace(" ", "").toLowerCase(Locale.ROOT); }
     }
     private static final Map<String, Who> people = new HashMap<>();
     static Who pick;                  // 상세 화면에 띄운 사람
+
+    /** 태그 없이 이름으로 찾은 결과 (지금 지역 + 같은 이름만). 열쇠 = 지역/소문자 이름 */
+    private static final class Names {
+        final List<JSONObject> hits = new ArrayList<>();
+        int total; boolean loading, board; String err; long at;
+    }
+    private static final Map<String, Names> names = new HashMap<>();
+    static final String BY_NAME = "https://tft.dakgg.io/api/v1/summoners-by-riotid/";
+
+    /** 판 상세 (한 판의 8명) */
+    static final class Match {
+        String region, name, tag, season, mePuuid; long id;
+        JSONObject seed;              // 최근 전적 목록의 내 줄 (등수·게임 종류·시각·길이·패치)
+        JSONObject data;              // match
+        final Map<String, JSONObject> sum = new HashMap<>(), lg = new HashMap<>();
+        boolean loading; String err; long at;
+    }
+    private static final Map<String, Match> matches = new HashMap<>();
+    static Match pickMatch;           // 판 상세를 띄웠으면 (아니면 사람 상세)
+    private static Object[] pendingPrev;
+    static String statTab = "champ"; static boolean statAll;
+
+    /** 화면 쌓기(ItemAugFeature.push)가 부름: 떠나기 전의 (사람, 판) */
+    static Object snapshot() {
+        Object[] o = pendingPrev != null ? pendingPrev : new Object[]{pick, pickMatch};
+        pendingPrev = null;
+        return o;
+    }
+
+    /** 뒤로 가기(ItemAugFeature.goBack)가 부름 */
+    static void restore(Object o) {
+        if (!(o instanceof Object[])) return;
+        Object[] a = (Object[]) o;
+        pick = (Who) a[0]; pickMatch = (Match) a[1];
+    }
 
     LeaderboardFeature(Panel p) { this.p = p; df = new DeckFinderFeature(p); }
 
@@ -191,7 +233,7 @@ final class LeaderboardFeature {
             region = REGIONS[i][0];
             sp(p.ctx).edit().putString("region", region).apply();
         })));
-        View sb = p.nameFilter("이름#태그 검색 (엔터로 lolchess 에서 찾기)");
+        View sb = p.nameFilter("이름 또는 이름#태그 (엔터로 lolchess 에서 찾기)");
         if (sb instanceof LinearLayout && ((LinearLayout) sb).getChildAt(1) instanceof android.widget.EditText)
             ((android.widget.EditText) ((LinearLayout) sb).getChildAt(1)).setOnEditorActionListener((x, a, e) -> { p.hideKeyboard(); search(); return true; });
         top.addView(sb, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
@@ -387,8 +429,14 @@ final class LeaderboardFeature {
     private void search() {
         String[] nt = parse(Prefs.tierQuery.trim());
         if (nt[0].isEmpty()) return;
-        // 태그는 자동으로 붙이지 않음 (12-21 사용자): 태그가 없으면 받은 순위표에서만 거름
-        if (nt[1] == null || nt[1].isEmpty()) { p.toast("「이름#태그」로 쓰면 순위표 밖 사람도 찾습니다"); return; }
+        // 태그는 자동으로 붙이지 않음 (12-21 사용자): 태그가 없으면 lolchess 이름 검색으로 같은 이름을 모두 찾음
+        if (nt[1] == null || nt[1].isEmpty()) {
+            Names ns = names.get(nameKey(region, nt[0]));
+            if (ns != null && ns.err != null) ns.err = null;
+            loadNames(region, nt[0]);
+            if (box != null && box.isAttachedToWindow()) draw();
+            return;
+        }
         Who w = who(region, nt[0], nt[1]);
         w.tagGuessed = false;
         w.err = null;
@@ -431,25 +479,7 @@ final class LeaderboardFeature {
                 err = errText(e);
                 // 프로필 자료를 못 받으면 순위표 2000위(20쪽)를 받아 그 안에서 찾음
                 try {
-                    full = new Res();
-                    for (int pg = 1; pg <= 20; pg++) {
-                        JSONObject o = get(API + w.region + "?hl=ko&tier=ALL&queueId=1100&page=" + pg);
-                        if (pg == 1) {
-                            JSONObject m = o.optJSONObject("meta");
-                            if (m != null) { full.total = m.optInt("totalCount"); full.updatedAt = m.optLong("updatedAt"); }
-                            JSONArray cs = o.optJSONArray("summonerTierCutoffs");
-                            if (cs != null) for (int i = 0; i < cs.length(); i++) {
-                                JSONObject c = cs.optJSONObject(i);
-                                if (c == null) continue;
-                                if ("CHALLENGER".equals(c.optString("tier"))) full.chal = c.optInt("leaguePoints", -1);
-                                else if ("GRANDMASTER".equals(c.optString("tier"))) full.gm = c.optInt("leaguePoints", -1);
-                            }
-                        }
-                        JSONArray rs = o.optJSONArray("summonerRankings");
-                        if (rs == null || rs.length() == 0) break;
-                        for (int i = 0; i < rs.length(); i++) { JSONObject x = rs.optJSONObject(i); if (x != null) full.rows.add(x); }
-                    }
-                    full.at = System.currentTimeMillis();
+                    full = scanBoard(w.region);
                     scanned = true;
                     for (int i = 0; i < full.rows.size(); i++) {
                         JSONObject x = full.rows.get(i);
@@ -476,54 +506,247 @@ final class LeaderboardFeature {
         }, "fw-ranker").start();
     }
 
-    /** 최근 10판 받기 (lolchess 「최근 게임」과 같은 자료) */
+    /** 순위표 2000위(20쪽)를 모두 받음 (자료 서버 프로필·검색이 안 될 때만) */
+    private static Res scanBoard(String region) throws Exception {
+        Res full = new Res();
+        for (int pg = 1; pg <= 20; pg++) {
+            JSONObject o = get(API + region + "?hl=ko&tier=ALL&queueId=1100&page=" + pg);
+            if (pg == 1) {
+                JSONObject m = o.optJSONObject("meta");
+                if (m != null) { full.total = m.optInt("totalCount"); full.updatedAt = m.optLong("updatedAt"); }
+                JSONArray cs = o.optJSONArray("summonerTierCutoffs");
+                if (cs != null) for (int i = 0; i < cs.length(); i++) {
+                    JSONObject c = cs.optJSONObject(i);
+                    if (c == null) continue;
+                    if ("CHALLENGER".equals(c.optString("tier"))) full.chal = c.optInt("leaguePoints", -1);
+                    else if ("GRANDMASTER".equals(c.optString("tier"))) full.gm = c.optInt("leaguePoints", -1);
+                }
+            }
+            JSONArray rs = o.optJSONArray("summonerRankings");
+            if (rs == null || rs.length() == 0) break;
+            for (int i = 0; i < rs.length(); i++) { JSONObject x = rs.optJSONObject(i); if (x != null) full.rows.add(x); }
+        }
+        full.at = System.currentTimeMillis();
+        return full;
+    }
+
+    private static String nameKey(String r, String n) { return r + "/" + norm(n); }
+
+    private static boolean fresh(Names ns) { return ns != null && ns.at > 0 && System.currentTimeMillis() - ns.at < CACHE_MS; }
+
+    /** 태그 없이 이름만: lolchess 이름 검색 → 지금 지역의 같은 이름. 안 되면 순위표 2000위에서 같은 이름 */
+    private void loadNames(String region, String name) {
+        String k = nameKey(region, name);
+        Names have = names.get(k);
+        if (have != null && (have.loading || fresh(have) || have.err != null)) return;
+        if (names.size() > 30) names.clear();
+        Names ns = new Names();
+        ns.loading = true;
+        names.put(k, ns);
+        new Thread(() -> {
+            List<JSONObject> hits = new ArrayList<>(); int total = 0; boolean board = false; String err = null; Res full = null;
+            try {
+                JSONObject d = get(BY_NAME + enc(name));
+                JSONObject m = d.optJSONObject("meta");
+                total = m == null ? 0 : m.optInt("totalCount");
+                JSONArray ss = d.optJSONArray("summoners");
+                if (ss == null) throw new org.json.JSONException("summoners");
+                for (int i = 0; i < ss.length(); i++) {
+                    JSONObject s = ss.optJSONObject(i);
+                    if (s != null && region.equalsIgnoreCase(s.optString("shard")) && norm(s.optString("gameName")).equals(norm(name))) hits.add(s);
+                }
+            } catch (Exception e) {
+                if (is404(e)) total = 0; // 없는 이름
+                else {
+                    err = errText(e);
+                    try { // 자료 서버 오류: 순위표 2000위 안에서 같은 이름
+                        full = scanBoard(region);
+                        for (int i = 0; i < full.rows.size(); i++) {
+                            JSONObject x = full.rows.get(i);
+                            if (!norm(x.optString("gameName")).equals(norm(name))) continue;
+                            JSONObject c = new JSONObject(x.toString());
+                            c.put("_rank", i + 1);
+                            hits.add(c);
+                        }
+                        board = true; err = null;
+                    } catch (Exception ignore) { full = null; }
+                }
+            }
+            final List<JSONObject> fh = hits; final int ft = total; final boolean fb = board; final String fe = err; final Res ff = full;
+            main.post(() -> {
+                ns.loading = false;
+                if (ff != null) { Res cur = cache.get(region); if (cur == null || cur.rows.size() < ff.rows.size()) cache.put(region, ff); }
+                if (fe != null) ns.err = fe;
+                else {
+                    ns.hits.addAll(fh); ns.total = ft; ns.board = fb; ns.at = System.currentTimeMillis();
+                    if (fh.size() == 1) loadProfile(whoFrom(region, fh.get(0), fb)); // 한 명이면 바로 그 사람
+                }
+                refresh();
+            });
+        }, "fw-ranker-names").start();
+    }
+
+    /** 이름 검색 결과 한 줄 → 사람 (검색 자료면 puuid, 순위표 자료면 순위 줄도 같이) */
+    private static Who whoFrom(String region, JSONObject o, boolean board) {
+        Who w = who(region, o.optString("gameName"), o.optString("tagLine"));
+        if (w.puuid == null) w.puuid = o.optString("puuid", null);
+        if (w.showName == null) { w.showName = o.optString("gameName"); w.showTag = o.optString("tagLine"); }
+        if (board && w.profile == null) {
+            w.boardRow = o; w.boardRank = o.optInt("_rank", -1);
+            w.scanned = true; w.notFound = false;
+            if (w.at == 0) w.at = System.currentTimeMillis();
+        }
+        return w;
+    }
+
+    /** matches 한 쪽 받기 → 내 참가 정보 + 게임 정보. res[0] = 전체 판 수(모르면 -1), res[1] = 받은 판 수 */
+    private static List<JSONObject> fetchGames(Who w, int page, int[] res, String[] pu) throws Exception {
+        JSONObject g = get(SUM + w.region + "/" + enc(w.name + "-" + w.tag) + "/matches?hl=ko&page=" + page + "&size=10");
+        JSONObject meta = g.optJSONObject("meta");
+        res[0] = meta == null ? -1 : meta.optInt("totalCount", -1);
+        if (pu[0] == null) { // 프로필 없이 열었으면 응답의 참가자 이름으로 나를 찾음
+            JSONArray ss = g.optJSONArray("summoners");
+            if (ss != null) for (int i = 0; i < ss.length(); i++) {
+                JSONObject s = ss.optJSONObject(i);
+                if (s != null && norm(s.optString("gameName")).equals(norm(w.name)) && norm(s.optString("tagLine")).equals(norm(w.tag))) { pu[0] = s.optString("puuid"); break; }
+            }
+        }
+        JSONArray ms = g.optJSONArray("matches");
+        if (ms == null) throw new org.json.JSONException("matches");
+        res[1] = ms.length();
+        List<JSONObject> out = new ArrayList<>();
+        for (int i = 0; i < ms.length(); i++) {
+            JSONObject m = ms.optJSONObject(i);
+            JSONArray ps = m == null ? null : m.optJSONArray("participants");
+            if (ps == null) continue;
+            for (int k = 0; k < ps.length(); k++) {
+                JSONObject x = ps.optJSONObject(k);
+                if (x == null || pu[0] == null || !pu[0].equals(x.optString("puuid"))) continue;
+                JSONObject me = new JSONObject(x.toString());
+                me.put("queueId", m.optInt("queueId"));
+                me.put("gameCreatedAt", m.optLong("gameCreatedAt"));
+                me.put("gameLength", m.optInt("gameLength"));
+                me.put("matchId", m.optLong("matchId"));
+                me.put("season", m.optString("season"));
+                me.put("patchVersion", m.optString("patchVersion"));
+                out.add(me);
+                break;
+            }
+        }
+        return out;
+    }
+
+    /** 최근 10판 받기 (lolchess 「최근 게임」과 같은 자료). 「더 보기」로 더 받았으면 5분이 지나도 첫 쪽으로 되돌리지 않음 */
     private void loadGames(Who w) {
         if (w.gamesLoading || w.gamesErr != null || w.notFound) return;
-        if (w.games != null && System.currentTimeMillis() - w.gamesAt < CACHE_MS) return;
+        if (w.games != null && (w.gamesPage > 1 || System.currentTimeMillis() - w.gamesAt < CACHE_MS)) return;
         w.gamesLoading = true;
         new Thread(() -> {
-            List<JSONObject> out = null; String err = null; String pu = w.puuid;
-            try {
-                JSONObject g = get(SUM + w.region + "/" + enc(w.name + "-" + w.tag) + "/matches?hl=ko&page=1&size=10");
-                if (pu == null) { // 프로필 없이 열었으면 응답의 참가자 이름으로 나를 찾음
-                    JSONArray ss = g.optJSONArray("summoners");
-                    if (ss != null) for (int i = 0; i < ss.length(); i++) {
-                        JSONObject s = ss.optJSONObject(i);
-                        if (s != null && norm(s.optString("gameName")).equals(norm(w.name)) && norm(s.optString("tagLine")).equals(norm(w.tag))) { pu = s.optString("puuid"); break; }
-                    }
-                }
-                JSONArray ms = g.optJSONArray("matches");
-                if (ms == null) throw new org.json.JSONException("matches");
-                out = new ArrayList<>();
-                for (int i = 0; i < ms.length(); i++) {
-                    JSONObject m = ms.optJSONObject(i);
-                    JSONArray ps = m == null ? null : m.optJSONArray("participants");
-                    if (ps == null) continue;
-                    for (int k = 0; k < ps.length(); k++) {
-                        JSONObject x = ps.optJSONObject(k);
-                        if (x == null || pu == null || !pu.equals(x.optString("puuid"))) continue;
-                        JSONObject me = new JSONObject(x.toString());
-                        me.put("queueId", m.optInt("queueId"));
-                        me.put("gameCreatedAt", m.optLong("gameCreatedAt"));
-                        me.put("gameLength", m.optInt("gameLength"));
-                        out.add(me);
-                        break;
-                    }
-                }
-            } catch (Exception e) { err = is404(e) ? "lolchess 에 없는 이름입니다." : errText(e); out = null; }
-            final List<JSONObject> fo = out; final String fe = err; final String fp = pu;
+            List<JSONObject> out = null; String err = null; String[] pu = {w.puuid}; int[] res = new int[2];
+            try { out = fetchGames(w, 1, res, pu); }
+            catch (Exception e) { err = is404(e) ? "lolchess 에 없는 이름입니다." : errText(e); out = null; }
+            final List<JSONObject> fo = out; final String fe = err; final String fp = pu[0];
             main.post(() -> {
                 w.gamesLoading = false;
-                if (fo != null) { w.games = fo; w.gamesAt = System.currentTimeMillis(); if (w.puuid == null) w.puuid = fp; }
+                if (fo != null) {
+                    w.games = fo; w.gamesAt = System.currentTimeMillis(); w.gamesPage = 1; w.gamesTotal = res[0];
+                    w.gamesEnd = res[1] < 10 || (res[0] >= 0 && res[0] <= 10); w.moreErr = null;
+                    if (w.puuid == null) w.puuid = fp;
+                }
                 else w.gamesErr = fe;
                 refresh();
             });
         }, "fw-ranker-games").start();
     }
 
+    /** 「더 보기」: 다음 10판 */
+    private void loadMore(Who w) {
+        if (w.moreLoading || w.gamesEnd || w.games == null || w.gamesLoading) return;
+        w.moreLoading = true; w.moreErr = null;
+        int page = w.gamesPage + 1;
+        new Thread(() -> {
+            List<JSONObject> out = null; String err = null; String[] pu = {w.puuid}; int[] res = new int[2];
+            try { out = fetchGames(w, page, res, pu); }
+            catch (Exception e) { err = errText(e); out = null; }
+            final List<JSONObject> fo = out; final String fe = err;
+            main.post(() -> {
+                w.moreLoading = false;
+                if (fo != null) {
+                    java.util.Set<Long> have = new java.util.HashSet<>();
+                    for (JSONObject g : w.games) have.add(g.optLong("matchId"));
+                    for (JSONObject g : fo) if (have.add(g.optLong("matchId"))) w.games.add(g);
+                    w.gamesPage = page;
+                    if (res[0] >= 0) w.gamesTotal = res[0];
+                    w.gamesEnd = res[1] < 10 || (w.gamesTotal >= 0 && page * 10 >= w.gamesTotal);
+                } else w.moreErr = fe;
+                refresh();
+            });
+        }, "fw-ranker-more").start();
+    }
+
+    /** 최근 20판 랭크 통계: overviews 의 랭크(1100)·가장 최근 시즌·「last20」 묶음 */
+    private void loadOverview(Who w) {
+        if (w.ovLoading || w.ovErr != null || w.notFound) return;
+        if (w.ovAt > 0 && System.currentTimeMillis() - w.ovAt < CACHE_MS) return;
+        w.ovLoading = true;
+        new Thread(() -> {
+            JSONObject got = null; String err = null;
+            try {
+                JSONObject d = get(SUM + w.region + "/" + enc(w.name + "-" + w.tag) + "/overviews?hl=ko");
+                JSONArray os = d.optJSONArray("summonerSeasonOverviews");
+                if (os == null) throw new org.json.JSONException("overviews");
+                JSONObject best = null;
+                for (int i = 0; i < os.length(); i++) {
+                    JSONObject o = os.optJSONObject(i);
+                    if (o != null && o.optInt("queueId") == 1100 && (best == null || o.optString("season").compareTo(best.optString("season")) > 0)) best = o;
+                }
+                JSONArray st = best == null ? null : best.optJSONArray("matchStats");
+                if (st != null) for (int i = 0; i < st.length(); i++) {
+                    JSONObject s = st.optJSONObject(i);
+                    if (s != null && "last20".equals(s.optString("key"))) { got = s; break; }
+                }
+            } catch (Exception e) { err = is404(e) ? "lolchess 에 없는 이름입니다." : errText(e); }
+            final JSONObject fg = got; final String fe = err;
+            main.post(() -> {
+                w.ovLoading = false;
+                if (fe != null) w.ovErr = fe;
+                else { w.ov = fg; w.ovAt = System.currentTimeMillis(); }
+                refresh();
+            });
+        }, "fw-ranker-ov").start();
+    }
+
+    /** 판 상세 받기 */
+    private void loadMatch(Match m) {
+        if (m.loading || m.err != null || m.data != null) return;
+        m.loading = true;
+        new Thread(() -> {
+            JSONObject got = null; String err = null;
+            try {
+                got = get(SUM + m.region + "/" + enc(m.name + "-" + m.tag) + "/matches/" + m.region + "/" + m.id + "?season=" + enc(m.season) + "&hl=ko");
+                if (got.optJSONObject("match") == null) throw new org.json.JSONException("match");
+            } catch (Exception e) { err = is404(e) ? "lolchess 에 이 판 자료가 없습니다." : errText(e); got = null; }
+            final JSONObject fg = got; final String fe = err;
+            main.post(() -> {
+                m.loading = false;
+                if (fg != null) {
+                    m.data = fg.optJSONObject("match"); m.at = System.currentTimeMillis();
+                    JSONArray ss = fg.optJSONArray("summoners");
+                    if (ss != null) for (int i = 0; i < ss.length(); i++) { JSONObject s = ss.optJSONObject(i); if (s != null) m.sum.put(s.optString("puuid"), s); }
+                    JSONArray ls = fg.optJSONArray("summonerLeagues");
+                    if (ls != null) for (int i = 0; i < ls.length(); i++) {
+                        JSONObject l = ls.optJSONObject(i);
+                        if (l != null && (l.optInt("queueId") == 1100 || !m.lg.containsKey(l.optString("puuid")))) m.lg.put(l.optString("puuid"), l);
+                    }
+                } else m.err = fe;
+                refresh();
+            });
+        }, "fw-ranker-match").start();
+    }
+
     private void refresh() {
         if (alive()) draw();
-        else if (aliveDetail()) drawDetail();
+        else if (aliveDetail()) { if (pickMatch != null) drawMatch(); else drawDetail(); }
     }
 
     private boolean aliveDetail() {
@@ -541,13 +764,7 @@ final class LeaderboardFeature {
     private void searchBox(String q) {
         String[] nt = parse(q);
         if (nt[0].isEmpty()) return;
-        if (nt[1] == null || nt[1].isEmpty()) { // 태그 없음: 찾기 단추 없이 안내만 (태그 자동으로 안 붙임)
-            TextView n = p.note("「이름#태그」로 쓰면 순위표 밖 사람도 찾습니다 · 아래는 받은 순위표에서 이름이 맞는 사람");
-            n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale);
-            n.setTextColor(Ui.TX3);
-            box.addView(n, Ui.margins(Ui.lp(-1, -2), 2, 0, 2, 8));
-            return;
-        }
+        if (nt[1] == null || nt[1].isEmpty()) { nameBox(nt[0]); return; } // 태그 없음: 같은 이름 모두 (태그 자동으로 안 붙임)
         String tag = nt[1];
         Who w = people.get(Who.key(region, nt[0], tag));
         if (w != null && w.loading) { loadingBox(box, "lolchess 에서 「" + nt[0] + "#" + tag + "」 찾는 중…"); return; }
@@ -556,6 +773,76 @@ final class LeaderboardFeature {
         TextView b = Ui.primary(p.ctx, "「" + nt[0] + "#" + tag + "」 찾기");
         b.setOnClickListener(x -> { p.hideKeyboard(); search(); });
         box.addView(b, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 8));
+    }
+
+    /** 태그 없이 이름만 썼을 때: 찾기 단추 / 찾는 중 / 1명이면 그 사람 카드 / 여러 명이면 고르는 목록 */
+    private void nameBox(String name) {
+        Names ns = names.get(nameKey(region, name));
+        if (ns != null && ns.loading) { loadingBox(box, "lolchess 에서 「" + name + "」 찾는 중…"); return; }
+        if (ns != null && ns.err != null) { errorBox(box, ns.err, () -> { ns.err = null; loadNames(region, name); draw(); }); return; }
+        if (!fresh(ns)) {
+            TextView b = Ui.primary(p.ctx, "「" + name + "」 찾기 (같은 이름 모두)");
+            b.setOnClickListener(x -> { p.hideKeyboard(); search(); });
+            box.addView(b, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 8));
+            return;
+        }
+        String outside = ns.board ? "lolchess 이름 검색 자료를 받지 못해 순위표 2000위 안에서만 찾음 · 2000위 밖 사람은 「이름#태그」로 쓰세요." : null;
+        if (ns.hits.size() == 1) {
+            Who w = whoFrom(region, ns.hits.get(0), ns.board);
+            if (w.loading) loadingBox(box, "불러오는 중…");
+            else if (w.err != null) errorBox(box, w.err, () -> { w.err = null; loadProfile(w); draw(); });
+            else if (fresh(w)) resultCard(w);
+            else { loadProfile(w); loadingBox(box, "불러오는 중…"); }
+            if (outside != null) { TextView n = p.note(outside); n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale); n.setTextColor(Ui.TX3); box.addView(n, Ui.margins(Ui.lp(-1, -2), 2, 0, 2, 8)); }
+            return;
+        }
+        LinearLayout c = p.card(box, ns.hits.isEmpty() ? "찾은 사람" : "같은 이름 " + ns.hits.size() + "명",
+                regionName(region) + " 서버" + (ns.hits.isEmpty() ? "" : " · 누르면 최근 전적"));
+        if (ns.hits.isEmpty()) {
+            c.addView(p.note(ns.board ? "2000위 안에 「" + name + "」 이(가) 없습니다. 2000위 밖 사람은 「이름#태그」로 쓰세요."
+                    : "lolchess 에 " + regionName(region) + " 서버 「" + name + "」 이(가) 없습니다."
+                      + (ns.total > 20 ? " 이름이 같은 사람이 많아(전 서버 " + String.format(Locale.ROOT, "%,d", ns.total) + "명) 다 보지 못했을 수 있습니다 — 「이름#태그」로 쓰세요." : "")));
+            return;
+        }
+        for (int i = 0; i < ns.hits.size(); i++) {
+            if (i > 0) { View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN); c.addView(sep, Ui.lp(-1, Math.max(1, Ui.dp(0.5f)))); }
+            c.addView(nameRow(ns.hits.get(i), ns.board));
+        }
+        String tail = outside != null ? outside
+                : ns.total > 20 ? "이름이 같은 사람이 전 서버에 " + String.format(Locale.ROOT, "%,d", ns.total) + "명 — lolchess 가 20명까지만 알려 줘서 빠진 사람은 「이름#태그」로 쓰세요." : null;
+        if (tail != null) { TextView n = p.note(tail); n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale); n.setTextColor(Ui.TX3); n.setPadding(0, Ui.dp(6), 0, 0); c.addView(n); }
+    }
+
+    /** 같은 이름 목록 한 줄: 이름#태그 / 티어(·레벨) … LP › */
+    private View nameRow(JSONObject o, boolean board) {
+        LinearLayout r = Ui.row(p.ctx);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(7), 0, Ui.dp(7));
+        String tier, rank; int lpv;
+        if (board) { tier = o.optString("tier"); rank = o.optString("rank"); lpv = o.optInt("leaguePoints", -1); }
+        else {
+            JSONObject lg = null;
+            JSONArray ls = o.optJSONArray("summonerLeagues");
+            if (ls != null) for (int i = 0; i < ls.length(); i++) { JSONObject x = ls.optJSONObject(i); if (x != null && x.optInt("queueId") == 1100) lg = x; }
+            tier = lg == null ? "" : lg.optString("tier"); rank = lg == null ? "" : lg.optString("rank"); lpv = lg == null ? -1 : lg.optInt("leaguePoints", -1);
+        }
+        LinearLayout nc = Ui.col(p.ctx);
+        LinearLayout nr = Ui.row(p.ctx);
+        nr.addView(Ui.line(p.ctx, o.optString("gameName", "?"), 13, Ui.TX, true));
+        nr.addView(Ui.line(p.ctx, " #" + o.optString("tagLine"), 11, Ui.TX3, false));
+        nc.addView(nr);
+        LinearLayout sr = Ui.row(p.ctx);
+        boolean apex = "MASTER".equals(tier) || "GRANDMASTER".equals(tier) || "CHALLENGER".equals(tier);
+        sr.addView(Ui.line(p.ctx, tier.isEmpty() ? "랭크 기록 없음" : tierName(tier) + (apex || rank.isEmpty() ? "" : " " + rank), 11, tier.isEmpty() ? Ui.TX3 : tierColor(tier), true));
+        if (board && o.optInt("_rank") > 0) sr.addView(Ui.line(p.ctx, "  " + String.format(Locale.ROOT, "%,d위", o.optInt("_rank")), 11, Ui.TX2, false));
+        else if (o.optInt("summonerLevel") > 0) sr.addView(Ui.line(p.ctx, "  레벨 " + o.optInt("summonerLevel"), 11, Ui.TX2, false));
+        sr.setPadding(0, Ui.dp(2), 0, 0);
+        nc.addView(sr);
+        r.addView(nc, Ui.lpw(0, -2, 1));
+        if (lpv >= 0 && !tier.isEmpty()) r.addView(Ui.line(p.ctx, String.format(Locale.ROOT, "%,d LP", lpv), 13, Ui.TX, true), Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        r.addView(Ui.line(p.ctx, "  ›", 16, Ui.TX3, false));
+        r.setOnClickListener(x -> open(whoFrom(region, o, board)));
+        return r;
     }
 
     /** 찾은 사람 카드: 이름#태그 / 티어·LP / 지역 순위 · 시즌 요약. 누르면 상세 */
@@ -658,12 +945,33 @@ final class LeaderboardFeature {
     // ================= 상세 (최근 10판) =================
 
     private void open(Who w) {
-        pick = w;
+        pendingPrev = new Object[]{pick, pickMatch}; // 화면 쌓기에 떠나기 전 상태를 넣음 (snapshot)
+        pick = w; pickMatch = null; statAll = false;
         p.hideKeyboard();
         p.openRanker();
     }
 
+    /** 최근 전적의 한 판을 누르면: 그 판 상세 */
+    private void openMatch(Who w, JSONObject g) {
+        long id = g.optLong("matchId");
+        if (id <= 0) return;
+        String k = w.region + "/" + id;
+        Match m = matches.get(k);
+        if (m == null) {
+            if (matches.size() > 40) matches.clear();
+            m = new Match(); matches.put(k, m);
+            m.region = w.region; m.id = id; m.season = g.optString("season");
+            m.name = w.name; m.tag = w.tag;
+        }
+        m.seed = g; m.mePuuid = g.optString("puuid", w.puuid);
+        if (m.err != null) m.err = null;
+        pendingPrev = new Object[]{pick, pickMatch};
+        pickMatch = m;
+        p.openRanker();
+    }
+
     void renderDetail() {
+        if (pickMatch != null) { renderMatch(); return; }
         Who w = pick;
         LinearLayout v = Ui.col(p.ctx);
         LinearLayout h = p.header();
@@ -696,6 +1004,7 @@ final class LeaderboardFeature {
         dbox.removeAllViews();
         loadProfile(w);
         loadGames(w);
+        loadOverview(w);
 
         // 랭크 카드
         LinearLayout rc = p.card(dbox, "랭크", "이번 시즌 랭크 게임");
@@ -716,8 +1025,11 @@ final class LeaderboardFeature {
         else if (w.notFound) rc.addView(p.note(w.scanned ? "2000위 안에 없습니다." : "lolchess 에 없는 이름입니다."));
         else if (w.err != null) errorBox(rc, w.err, () -> { w.err = null; drawDetail(); });
 
-        // 최근 10판
-        LinearLayout gc = p.card(dbox, "최근 10판", "랭크·일반 모두 · lolchess 「최근 게임」과 같은 자료");
+        statsCard(w);
+
+        // 최근 n판 (「더 보기」로 10판씩 더)
+        int n = w.games == null ? 10 : w.games.size();
+        LinearLayout gc = p.card(dbox, "최근 " + n + "판", "랭크·일반 모두 · 누르면 판 상세");
         if (w.games != null) {
             if (w.games.isEmpty()) { gc.addView(p.note("최근 게임이 없습니다.")); return; }
             int sum = 0, wins = 0, tops = 0;
@@ -728,7 +1040,18 @@ final class LeaderboardFeature {
             for (JSONObject g : w.games) {
                 View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN);
                 gc.addView(sep, Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(0.5f))), 0, 8, 0, 0));
-                gc.addView(gameView(g));
+                View gv = gameView(g);
+                gv.setOnClickListener(x -> openMatch(w, g));
+                gc.addView(gv);
+            }
+            if (!w.gamesEnd) {
+                if (w.moreLoading) loadingBox(gc, "다음 10판 불러오는 중…");
+                else if (w.moreErr != null) errorBox(gc, w.moreErr, () -> { w.moreErr = null; loadMore(w); drawDetail(); });
+                else {
+                    TextView more = Ui.button(p.ctx, "더 보기" + (w.gamesTotal > 0 ? " (" + w.games.size() + " / " + w.gamesTotal + ")" : ""));
+                    more.setOnClickListener(x -> { loadMore(w); drawDetail(); });
+                    gc.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+                }
             }
         } else if (w.gamesLoading) loadingBox(gc, "최근 게임 불러오는 중…");
         else if (w.gamesErr != null) errorBox(gc, w.gamesErr, () -> { w.gamesErr = null; drawDetail(); });
@@ -764,7 +1087,15 @@ final class LeaderboardFeature {
         top.addView(Ui.line(p.ctx, String.join(" · ", info), 12, Ui.TX2, false), Ui.lpw(0, -2, 1));
         c.addView(top);
 
-        // 상징 덱 카드의 보드 모양으로 바꿔 같은 칩·초상 줄을 씀
+        JSONObject board = boardOf(g);
+        c.addView(df.traitChips(board.optJSONArray("traits")), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        c.addView(df.units(board), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+        augRow(c, g);
+        return c;
+    }
+
+    /** 참가 정보 → 상징 덱 카드의 보드 모양 (같은 칩·초상 줄을 쓰려고) */
+    private static JSONObject boardOf(JSONObject g) {
         JSONObject board = new JSONObject();
         try {
             JSONArray cs = new JSONArray(), ts = new JSONArray();
@@ -792,9 +1123,11 @@ final class LeaderboardFeature {
             board.put("champions", cs);
             board.put("traits", ts);
         } catch (Exception ignore) {}
-        c.addView(df.traitChips(board.optJSONArray("traits")), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
-        c.addView(df.units(board), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+        return board;
+    }
 
+    /** 증강 줄 (있을 때만) */
+    private void augRow(LinearLayout c, JSONObject g) {
         JSONArray ag = g.optJSONArray("augments");
         if (ag != null && ag.length() > 0) {
             Widgets.IconRow ar = new Widgets.IconRow(p.ctx, 26, false);
@@ -814,6 +1147,261 @@ final class LeaderboardFeature {
             }
             c.addView(ar, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         }
+    }
+
+    // ================= 최근 20판 랭크 통계 =================
+
+    private static final String[][] STAT_TABS = {{"champ", "챔피언"}, {"trait", "시너지"}, {"item", "아이템"}};
+
+    /** lolchess 「최근 20 매치 랭크 통계」: 챔피언·시너지·아이템 칩으로 바꿔 보고, 각 5개 + 「더 보기」 */
+    private void statsCard(Who w) {
+        String hint = w.ov != null ? "랭크 " + w.ov.optInt("plays") + "판 · lolchess 와 같은 자료" : "랭크 게임만";
+        LinearLayout sc = p.card(dbox, "최근 20판 랭크 통계", hint);
+        if (w.ov == null) {
+            if (w.ovLoading) loadingBox(sc, "통계 불러오는 중…");
+            else if (w.ovErr != null) errorBox(sc, w.ovErr, () -> { w.ovErr = null; drawDetail(); });
+            else if (w.ovAt > 0) sc.addView(p.note("이번 시즌 랭크 게임이 없습니다."));
+            else if (w.notFound) sc.addView(p.note("자료가 없습니다."));
+            return;
+        }
+        LinearLayout tabs = Ui.row(p.ctx);
+        for (String[] t : STAT_TABS) {
+            TextView c = Ui.chip(p.ctx, t[1], t[0].equals(statTab));
+            c.setOnClickListener(x -> { statTab = t[0]; statAll = false; drawDetail(); });
+            tabs.addView(c, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        }
+        sc.addView(tabs, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4));
+        String arr = "trait".equals(statTab) ? "traitStyleStats" : "item".equals(statTab) ? "itemStats" : "championStats";
+        JSONArray a = w.ov.optJSONArray(arr);
+        List<JSONObject> l = new ArrayList<>();
+        if (a != null) for (int i = 0; i < a.length(); i++) { JSONObject o = a.optJSONObject(i); if (o != null && o.optInt("plays") > 0) l.add(o); }
+        java.util.Collections.sort(l, (x, y) -> x.optInt("plays") != y.optInt("plays") ? y.optInt("plays") - x.optInt("plays")
+                : Float.compare(x.optInt("placements") / (float) x.optInt("plays"), y.optInt("placements") / (float) y.optInt("plays")));
+        if (l.isEmpty()) { sc.addView(p.note("랭크 게임 기록이 없습니다.")); return; }
+        TextView hd = Ui.line(p.ctx, "게임 수 · 평균 등수", 10.5f, Ui.TX3, false);
+        hd.setGravity(Gravity.END);
+        sc.addView(hd, Ui.lp(-1, -2));
+        int lim = statAll ? l.size() : Math.min(5, l.size());
+        for (int i = 0; i < lim; i++) {
+            if (i > 0) { View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN); sc.addView(sep, Ui.lp(-1, Math.max(1, Ui.dp(0.5f)))); }
+            sc.addView(statRow(l.get(i)));
+        }
+        if (l.size() > 5) {
+            TextView more = Ui.button(p.ctx, statAll ? "접기" : "더 보기 (" + l.size() + ")");
+            more.setOnClickListener(x -> { statAll = !statAll; drawDetail(); });
+            sc.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        }
+    }
+
+    /** 특성 단계 짧은 이름 (칩 글자) */
+    private static String styleShort(int s) {
+        switch (s) { case 1: return "동"; case 2: return "은"; case 3: return "금"; case 4: return "프리즘"; default: return "고유"; }
+    }
+
+    /** 통계 한 줄: (초상) 이름 / 단계별 횟수 또는 선호 챔피언 … 평균 등수 · n게임 */
+    private View statRow(JSONObject o) {
+        LinearLayout r = Ui.row(p.ctx);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
+        String key = o.optString("key");
+        int plays = o.optInt("plays");
+        float avg = o.optInt("placements") / (float) Math.max(1, plays);
+        String name;
+        if ("trait".equals(statTab)) {
+            Data.Trait dt = p.data.traits.get(key);
+            name = dt == null ? key : dt.name;
+        } else {
+            Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 30, false);
+            ic.tap = p.nav();
+            Widgets.IconRow.E e;
+            if ("item".equals(statTab)) {
+                e = new Widgets.IconRow.E();
+                e.b = Icons.get('i', key); e.border = Ui.LN; e.kind = 'i'; e.api = key;
+                name = p.itemName(key);
+            } else {
+                e = Widgets.unitEntry(p.data, key, null, null, null);
+                name = p.unitName(key);
+            }
+            ic.es.add(e);
+            r.addView(ic, Ui.margins(Ui.lp(Ui.dp(32), -2), 0, 0, 8, 0));
+        }
+        LinearLayout nc = Ui.col(p.ctx);
+        nc.addView(Ui.line(p.ctx, name, 13, Ui.TX, true));
+        if ("trait".equals(statTab)) { // 단계 색별 횟수 (금3 동6 …)
+            JSONObject st = o.optJSONObject("styles");
+            LinearLayout sr = Ui.row(p.ctx);
+            if (st != null) for (int s = 6; s >= 1; s--) {
+                int n = st.optInt(String.valueOf(s));
+                if (n <= 0) continue;
+                TextView tv = Ui.line(p.ctx, styleShort(s) + n, 10.5f, 0xFF15161A, true);
+                tv.setPadding(Ui.dp(5), Ui.dp(1), Ui.dp(5), Ui.dp(1));
+                tv.setBackground(Ui.round(Ui.traitColor(s), 5));
+                sr.addView(tv, Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
+            }
+            nc.addView(sr, Ui.margins(Ui.lp(-2, -2), 0, 3, 0, 0));
+        } else if ("item".equals(statTab)) { // 선호 챔피언 3
+            JSONArray cs = o.optJSONArray("itemChampionStats");
+            if (cs != null && cs.length() > 0) {
+                Widgets.IconRow cr = new Widgets.IconRow(p.ctx, 20, false);
+                cr.tap = p.nav();
+                for (int i = 0; i < cs.length() && i < 3; i++) { JSONObject c = cs.optJSONObject(i); if (c != null) cr.es.add(Widgets.unitEntry(p.data, c.optString("key"), null, null, null)); }
+                nc.addView(cr, Ui.margins(Ui.lp(Ui.dp(72), -2), 0, 3, 0, 0));
+            }
+        }
+        r.addView(nc, Ui.lpw(0, -2, 1));
+        LinearLayout rc = Ui.col(p.ctx);
+        rc.setGravity(Gravity.END);
+        rc.addView(Ui.line(p.ctx, Ui.f2(avg), 13, Ui.avgColor(avg), true));
+        rc.addView(Ui.line(p.ctx, plays + "게임", 11, Ui.TX2, false));
+        r.addView(rc, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        return r;
+    }
+
+    // ================= 판 상세 =================
+
+    private static String mmss(int sec) { return sec <= 0 ? "-" : String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60); }
+
+    /** 마지막 라운드 번호 → 「6-6」 (1단계는 4라운드, 그다음은 단계마다 7라운드) */
+    static String roundName(int r) {
+        if (r <= 0) return "-";
+        if (r <= 4) return "1-" + r;
+        return ((r - 5) / 7 + 2) + "-" + ((r - 5) % 7 + 1);
+    }
+
+    /** 티어 짧게: 에메랄드 3 → E3, 마스터 → M */
+    static String tierShort(String t, String rank) {
+        String s;
+        switch (t == null ? "" : t) {
+            case "CHALLENGER": return "C";
+            case "GRANDMASTER": return "GM";
+            case "MASTER": return "M";
+            case "DIAMOND": s = "D"; break;
+            case "EMERALD": s = "E"; break;
+            case "PLATINUM": s = "P"; break;
+            case "GOLD": s = "G"; break;
+            case "SILVER": s = "S"; break;
+            case "BRONZE": s = "B"; break;
+            case "IRON": s = "I"; break;
+            default: return "";
+        }
+        switch (rank == null ? "" : rank) { case "I": return s + "1"; case "II": return s + "2"; case "III": return s + "3"; case "IV": return s + "4"; default: return s; }
+    }
+
+    private void renderMatch() {
+        Match m = pickMatch;
+        JSONObject g = m.seed;
+        LinearLayout v = Ui.col(p.ctx);
+        LinearLayout h = p.header();
+        h.addView(p.circleBtn("‹", x -> p.goBack()), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 8, 0));
+        LinearLayout nc = Ui.col(p.ctx);
+        LinearLayout nr = Ui.row(p.ctx);
+        int pl = g == null ? 0 : g.optInt("placement");
+        if (pl > 0) nr.addView(Ui.line(p.ctx, "#" + pl + " ", 16, placeColor(pl), true));
+        nr.addView(Ui.line(p.ctx, queueName(g == null ? 0 : g.optInt("queueId")), 16, Ui.TX, true));
+        nc.addView(nr);
+        Who w = pick;
+        String who = w == null ? "" : (w.showName != null ? w.showName : w.name) + "#" + (w.showTag != null ? w.showTag : w.tag) + " · ";
+        TextView sub = Ui.line(p.ctx, who + "판 상세 · lolchess.gg 자료", 11, Ui.TX2, false);
+        sub.setPadding(0, Ui.dp(3), 0, 0);
+        nc.addView(sub);
+        h.addView(nc, Ui.lpw(0, -2, 1));
+        h.addView(p.circleBtn("✕", x -> p.svc.closePanel()));
+        v.addView(h);
+
+        ScrollView sv = new ScrollView(p.ctx);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        dbox = Ui.col(p.ctx);
+        dbox.setPadding(Ui.dp(8), Ui.dp(2), Ui.dp(8), Ui.dp(8));
+        sv.addView(dbox);
+        v.addView(sv, Ui.lpw(-1, 0, 1));
+        p.setContent(v);
+        drawMatch();
+    }
+
+    private void drawMatch() {
+        Match m = pickMatch;
+        if (m == null || dbox == null) return;
+        dbox.removeAllViews();
+        loadMatch(m);
+        JSONObject g = m.seed != null ? m.seed : new JSONObject();
+        JSONObject d = m.data;
+        long at = d != null ? d.optLong("gameCreatedAt") : g.optLong("gameCreatedAt");
+        int len = d != null ? d.optInt("gameLength") : g.optInt("gameLength");
+        String patch = d != null ? d.optString("patchVersion") : g.optString("patchVersion");
+        int pl = g.optInt("placement");
+
+        // 맨 위: #등수 게임 종류 | 길이 | ○시간 전 · 일시 (패치)
+        LinearLayout ic = p.card(dbox, null, null);
+        ic.addView(p.statStrip(new String[][]{{pl > 0 ? "#" + pl : "-", "내 등수"}, {queueName(d != null ? d.optInt("queueId") : g.optInt("queueId")), "게임"}, {mmss(len), "게임 길이"}},
+                new int[]{placeColor(pl), Ui.TX, Ui.TX}));
+        if (at > 0) {
+            String when = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(new java.util.Date(at));
+            TextView n = p.note(DeckFinderFeature.ago(at) + " · 일시 " + when + (patch.isEmpty() ? "" : " (v" + patch + ")"));
+            n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f * Ui.scale);
+            n.setPadding(0, Ui.dp(8), 0, 0);
+            ic.addView(n);
+        }
+
+        LinearLayout pc = p.card(dbox, "참가자 8명", "등수 순 · 이름을 누르면 그 사람 최근 전적");
+        if (d != null) {
+            JSONArray ps = d.optJSONArray("participants");
+            List<JSONObject> l = new ArrayList<>();
+            if (ps != null) for (int i = 0; i < ps.length(); i++) { JSONObject x = ps.optJSONObject(i); if (x != null) l.add(x); }
+            java.util.Collections.sort(l, (a, b) -> a.optInt("placement") - b.optInt("placement"));
+            for (int i = 0; i < l.size(); i++) {
+                if (i > 0) { View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN); pc.addView(sep, Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(0.5f))), 0, 2, 0, 2)); }
+                pc.addView(partView(m, l.get(i)));
+            }
+        } else if (m.loading) loadingBox(pc, "판 상세 불러오는 중…");
+        else if (m.err != null) errorBox(pc, m.err, () -> { m.err = null; drawMatch(); });
+    }
+
+    /** 참가자 한 명 (두 줄): 위 = 등수 · 이름#태그 / 티어 짧게 · 레벨 … 라운드 · 시간, 아래 = 특성 칩 + 챔피언(별·아이템). 내 줄은 배경 강조 */
+    private View partView(Match m, JSONObject pt) {
+        String pu = pt.optString("puuid");
+        boolean me = m.mePuuid != null && m.mePuuid.equals(pu);
+        LinearLayout c = Ui.col(p.ctx);
+        c.setPadding(Ui.dp(me ? 6 : 0), Ui.dp(7), Ui.dp(me ? 6 : 0), Ui.dp(6));
+        if (me) c.setBackground(Ui.round(Ui.AC_SOFT, 8));
+        LinearLayout top = Ui.row(p.ctx);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        int pl = pt.optInt("placement");
+        TextView pv = Ui.line(p.ctx, "#" + pl, 15, placeColor(pl), true);
+        top.addView(pv, Ui.lp(Ui.dp(30), -2));
+
+        JSONObject s = m.sum.get(pu);
+        String gn = s == null ? "" : s.optString("gameName"), tl = s == null ? "" : s.optString("tagLine");
+        LinearLayout nc = Ui.col(p.ctx);
+        LinearLayout nr = Ui.row(p.ctx);
+        nr.addView(Ui.line(p.ctx, gn.isEmpty() ? "(이름 없음)" : gn, 13, Ui.TX, true));
+        if (!tl.isEmpty()) nr.addView(Ui.line(p.ctx, " #" + tl, 10.5f, Ui.TX3, false));
+        nc.addView(nr);
+        LinearLayout sr = Ui.row(p.ctx);
+        JSONObject lg = m.lg.get(pu);
+        String ts = lg == null ? "" : tierShort(lg.optString("tier"), lg.optString("rank"));
+        if (!ts.isEmpty()) sr.addView(Ui.line(p.ctx, ts + "  ", 11, tierColor(lg.optString("tier")), true));
+        if (pt.optInt("level") > 0) sr.addView(Ui.line(p.ctx, "레벨 " + pt.optInt("level"), 11, Ui.TX2, false));
+        sr.setPadding(0, Ui.dp(2), 0, 0);
+        nc.addView(sr);
+        if (!gn.isEmpty() && !me) nc.setOnClickListener(x -> {
+            Who w = who(m.region, gn, tl);
+            if (w.puuid == null) w.puuid = pu;
+            if (w.showName == null) { w.showName = gn; w.showTag = tl; }
+            open(w);
+        });
+        else if (me && pick != null) nc.setOnClickListener(x -> p.goBack());
+        top.addView(nc, Ui.lpw(0, -2, 1));
+
+        LinearLayout rc = Ui.col(p.ctx);
+        rc.setGravity(Gravity.END);
+        rc.addView(Ui.line(p.ctx, roundName(pt.optInt("lastRound")), 12.5f, Ui.TX, true));
+        rc.addView(Ui.line(p.ctx, mmss(pt.optInt("timeEliminated")), 11, Ui.TX2, false));
+        top.addView(rc, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        c.addView(top);
+
+        JSONObject board = boardOf(pt);
+        c.addView(df.traitChips(board.optJSONArray("traits")), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        c.addView(df.units(board), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         return c;
     }
 }

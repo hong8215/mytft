@@ -35,6 +35,7 @@ final class ItemAugFeature {
     private static final class Snap {
         String screen, compId, tab, level, embPick, unitPick, itemPick, augPick; int boardPick;
         int scrollY = -1, listPos = -1, listTop;
+        Object ranker;   // 순위 탭 상세: (사람, 판) — LeaderboardFeature.snapshot/restore
     }
     private static final List<Snap> stack = new ArrayList<>();
 
@@ -46,6 +47,7 @@ final class ItemAugFeature {
         Snap s = new Snap();
         s.screen = Prefs.screen; s.compId = Prefs.compId; s.tab = Prefs.tab; s.level = Prefs.level; s.embPick = Prefs.embPick;
         s.boardPick = Prefs.boardPick; s.unitPick = Prefs.unitPick; s.itemPick = itemPick; s.augPick = augPick;
+        s.ranker = LeaderboardFeature.snapshot();
         View sc = firstScroller(p.rootView());
         if (sc instanceof ScrollView) s.scrollY = sc.getScrollY();
         else if (sc instanceof ListView) {
@@ -64,6 +66,7 @@ final class ItemAugFeature {
         Snap s = stack.remove(stack.size() - 1);
         Prefs.screen = s.screen; Prefs.compId = s.compId; Prefs.tab = s.tab; Prefs.level = s.level; Prefs.embPick = s.embPick;
         Prefs.boardPick = s.boardPick; Prefs.unitPick = s.unitPick; itemPick = s.itemPick; augPick = s.augPick;
+        LeaderboardFeature.restore(s.ranker);
         p.render();
         // 조합 상세 「선택지」 탭은 왼쪽 목록이 스스로 위치를 지킴(keptScroll), 조합 목록은 Prefs.listPos 로 지킴
         if ("detail".equals(s.screen) && "options".equals(s.tab)) return;

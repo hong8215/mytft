@@ -143,7 +143,7 @@ async function main(DAYS, overlay = false) {
   // 추천 아이템에서 뺄 것 (시즌 파일의 notRecommended)
   const NOT_RECOMMENDED = new Set(season.notRecommended || []);
   const statQuery = `queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`;
-  const [lookup, compsData, compsStats, patch, seasonRaw, augTiers, itemStats, unitItems] = await Promise.all([
+  const [lookup, compsData, compsStats, patch, seasonRaw, augTiers, itemStats, unitItems, compAugTiers, unitDist, earlyRaw] = await Promise.all([
     once("lookup", () => getJson(`https://data.${SRC}/lookups/TFTSet${SEASON.set}_latest_ko_kr.json`).catch(async () => {
       // 세트가 바뀌면 latest 파일 이름이 바뀌므로 comps_data의 세트명을 보고 다시 시도
       const cd = await getJson(`${API}/comps_data?queue=${QUEUE}`);
@@ -156,6 +156,12 @@ async function main(DAYS, overlay = false) {
     once("augTiers", () => getJson(`${STAT}/augments_tiers`).catch(() => null)),
     getJson(`${STAT}/items_matches?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`).catch(() => null),
     once("unitItems", () => getJson(`${API}/unit_items_processed`).catch(() => null)),
+    // 조합별 추천 증강 (하루 1번이면 충분, 기간 인자 없음). 실패하면 그 칸만 빠짐
+    once("compAugTiers", () => getJson(`${API}/comp_augment_tiers`).catch((e) => (console.warn("  조합별 추천 증강 실패 – 빼고 계속:", hide(e.message)), null))),
+    // 유닛 아이템 개수별 성적 (기본 기간·기본 랭크만)
+    overlay ? null : getJson(`${STAT}/units_distribution?${statQuery}`).catch((e) => (console.warn("  아이템 개수별 성적 실패 – 빼고 계속:", hide(e.message)), null)),
+    // 초반 조합 (2·3단계 보드, 기간 인자 없음 → 기본 파일만). 다른 주소(api.)에 있음
+    overlay ? null : once("early", () => getJson(`https://api.${SRC}/tft-early-comps/comps_overview`).catch((e) => (console.warn("  초반 조합 실패 – 빼고 계속:", hide(e.message)), null))),
   ]);
   // ---------- 랭크별 통계: 한 랭크씩 차례로 (몰리지 않게 쉬어 가며). 실패한 랭크는 빼고 계속 ----------
   const perRank = {};
@@ -198,6 +204,7 @@ async function main(DAYS, overlay = false) {
   if (!overlay) { // 원본 보관은 기본 기간만
     saveRaw("items.json", itemStats); saveRaw("unit_items.json", unitItems);
     seasonFeats.forEach((f, i) => saveRaw(`${f}.json`, seasonRaw[i])); saveRaw("augtiers.json", augTiers);
+    saveRaw("comp_aug_tiers.json", compAugTiers); saveRaw("units_distribution.json", unitDist); saveRaw("early_comps.json", earlyRaw);
     saveRaw("lookup.json", lookup); saveRaw("comps_data.json", compsData); saveRaw("comps_stats.json", compsStats); saveRaw("patch.json", patch);
   }
 
@@ -458,7 +465,15 @@ async function main(DAYS, overlay = false) {
         i: I(x.itemNames), t: (() => { const t = embTrait(x.itemNames); if (t) usedTraits.add(t); return t; })(), p: r3(x.pcnt), avg: r2(x.avg), n: x.count,
         u: (x.units || []).filter((y) => unitBy[y.units] && y.count >= 20).slice(0, 3).map((y) => ({ u: U(y.units), avg: r2(y.avg), p: r2(y.item_pick) })),
       }));
-    // 추천 증강: 조합 특성 관련 증강 + 전체 상위 증강
+    // 추천 증강 (통계 사이트가 조합마다 고른 S·A 등급, 최대 6개): [[증강, 등급]]
+    const recAugs = (compAugTiers?.results?.[id]?.augments || []).filter((x) => augBy[x.id] && (x.tier === "S" || x.tier === "A"))
+      .slice(0, 6).map((x) => { usedAugs.add(x.id); return [x.id, x.tier]; });
+    // 최근 추세: 날짜별 [월-일, 판 수, 평균 등수, 픽률(로비당)]. 오늘처럼 아직 판이 덜 쌓인 날(가장 많은 날의 30% 미만)은 뺌, 최근 7일만
+    const trRaw = [...(det.trends || [])].filter((x) => x?.day && x.count > 0).sort((a, b) => (a.day < b.day ? -1 : 1));
+    const trMax = Math.max(0, ...trRaw.map((x) => x.count));
+    const trends = trRaw.filter((x) => x.count >= trMax * 0.3).slice(-7).map((x) => [x.day.slice(5, 10), x.count, r2(x.avg), r2(x.pick * 8)]);
+    // 랭크별 성적: [랭크, 판 수, 평균 등수, 픽률(로비당)] (아이언 → 챌린저, 50판 미만은 뺌)
+    const rankRows = TIERS.map((t) => (det.ranks || []).find((x) => x.rank === t)).filter((x) => x && x.count >= 50).map((x) => [x.rank, x.count, r2(x.avg), r2(x.pick * 8)]);
 
     // 팀 코드
     const code = (() => {
@@ -474,6 +489,7 @@ async function main(DAYS, overlay = false) {
       avg: r2(avg), pick: r2(st ? (st.count / totalGames) * 8 : 0), win: r3(st ? st.win : 0), top4: r3(st ? st.top4 : 0), n: st ? st.count : ov.count || 0, bn: ov.count || 0,
       rk: Object.fromEntries(Object.entries(rankStats).filter(([, v]) => v.m[id]).map(([r, v]) => { const x = v.m[id]; return [r, [r2(x[0]), r2((x[1] / v.tg) * 8), r3(x[2]), r3(x[3]), x[1]]]; })),
       units, stars, traits, alts, embl, builds: buildOut, early, options, finalLevels, levelUp, rerolls, pos, carousel, topItems, unitStats, traitStats, counters, pro, code,
+      ...(recAugs.length ? { ra: recAugs } : {}), ...(trends.length >= 2 ? { tr: trends } : {}), ...(rankRows.length ? { rs: rankRows } : {}),
     });
   }
   comps.sort((a, b) => a.avg - b.avg);
@@ -611,6 +627,40 @@ async function main(DAYS, overlay = false) {
     };
   }
 
+  // ---------- 아이템 개수별 성적: 유닛마다 아이템 0·1·2·3개일 때 [판 수, 평균 등수] (기본 기간·기본 랭크만) ----------
+  let unitDistOut = 0;
+  for (const r of unitDist?.results || []) {
+    const ui = unitInfo[r.unit], k = +r.numItems;
+    if (!ui || !(k >= 0 && k <= 3)) continue;
+    const pl = r.places || [], n = pl.reduce((a, v) => a + v, 0);
+    if (!n) continue;
+    (ui.ni ||= [[0, 0], [0, 0], [0, 0], [0, 0]])[k] = [n, r2(pl.reduce((a, v, i) => a + v * (i + 1), 0) / n)];
+    unitDistOut++;
+  }
+  if (unitDist) console.log(`  아이템 개수별 성적: 유닛 ${Object.values(unitInfo).filter((u) => u.ni).length}개`);
+
+  // ---------- 초반 조합: 2·3단계에 많이 쓰는 보드 (판 수 많은 순 최대 25개, 500번 미만 교전은 뺌) ----------
+  // 단계마다 { g: 전체 교전 수, avg: 전체 최종 평균 등수, c: [{ u: 유닛, s: 많이 쓴 별, n: 교전 수, w: 교전 승률, hp: 평균 남은 체력, d: 교전당 체력 차, avg: 최종 평균 등수, top1: 1등 비율 }] }
+  let earlyOut = null;
+  if (earlyRaw?.comps_overview) {
+    const st = {};
+    for (const stg of ["2", "3"]) {
+      const s = earlyRaw.comps_overview["stage-" + stg];
+      if (!s?.comps) continue;
+      const rows = s.comps.filter((c) => c.stats?.matchup_count >= 500).sort((a, b) => b.stats.matchup_count - a.stats.matchup_count).slice(0, 25).map((c) => {
+        const us = splitList(c.name, ",").filter((u) => unitBy[u]).sort((a, b) => (unitBy[b].cost - unitBy[a].cost) || a.localeCompare(b));
+        const star = (u) => { const m = c.units?.[u] || {}; let best = 1, bn = -1; for (const k of ["1", "2", "3"]) { const v = m[k + "-star"]?.matchup_count || 0; if (v > bn) { bn = v; best = +k; } } return best; };
+        const x = c.stats;
+        return { u: us.map(U), s: us.map(star), n: x.matchup_count, w: r3(x.matchup_winrate), hp: Math.round(x.avg_hp * 10) / 10, d: Math.round(x.matchup_avg_hp_delta * 10) / 10, avg: r2(x.final_place_avg), top1: r3(x.final_place_winrate) };
+      }).filter((c) => c.u.length);
+      if (rows.length) st[stg] = { g: s.stats?.matchup_count || 0, avg: r2(s.stats?.final_place_avg || 0), c: rows };
+    }
+    if (Object.keys(st).length) {
+      earlyOut = { at: String(earlyRaw.clustering_created_at || "").slice(0, 10), st };
+      console.log(`  초반 조합: ${Object.entries(st).map(([k, v]) => k + "단계 " + v.c.length + "개").join(", ")}`);
+    }
+  }
+
   // ---------- 증강 티어 (전문가 티어 + 등급/라운드/유형) ----------
   const augTierOut = [];
   for (const a of lookup.augments) {
@@ -680,6 +730,8 @@ async function main(DAYS, overlay = false) {
     ...(infoOut ? { info: infoOut } : {}),
     ...(itemDetailOut ? { itemDetail: itemDetailOut } : {}),
     ...(augStatOut ? { augStat: augStatOut } : {}),
+    ...(unitDistOut ? { unitDist: { rank: RANK_LABEL, days: +DAYS } } : {}),
+    ...(earlyOut ? { earlyComps: earlyOut } : {}),
   };
   fs.writeFileSync(TR_FILE, JSON.stringify(trCache, null, 1));
   const DATA_FILE = overlay ? path.join(PERIOD_DIR, `data-${DAYS}d.json`) : path.join(ASSETS, "data.json");

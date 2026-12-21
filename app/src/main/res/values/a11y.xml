@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 접근성 서비스(화면에서 인식) 문구. values/strings.xml 은 빌드가 매번 새로 쓰고 git 에서 무시되므로 따로 둠 -->
-<resources>
-    <string name="a11y_capture_desc">증강 고르는 화면에서 \'인식\'을 누를 때만 화면 한 장을 찍어 증강 3개를 찾습니다. 다른 때는 아무것도 하지 않습니다.</string>
-</resources>

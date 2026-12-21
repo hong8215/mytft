@@ -63,6 +63,9 @@ final class SmeechFeature {
     private static String smeechApi;
 
     private LinearLayout goalBox, boardBox, traitBox, embBox, recBox;
+    private static boolean collabOpen;   // 콜라보 챔피언 고르기 판을 펼쳤는지
+    private static String collabApi;     // 콜라보 특성 키 (없으면 null)
+    private static final List<String> collabPool = new ArrayList<>(); // 콜라보가 될 수 있는 챔피언 (코스트 순)
     private ScrollView sv;
 
     SmeechFeature(Panel p) { this.p = p; }
@@ -103,6 +106,22 @@ final class SmeechFeature {
             ruleIdx.put(t, rules.size());
             rules.add(r);
         }
+        // 콜라보: 판마다 정해지는 챔피언 묶음. 고른 챔피언(Prefs.collabPick, 콜라보 탭과 같이 씀)에 이 특성을 붙여 셈
+        collabApi = null; collabPool.clear();
+        for (String t : d.traits.keySet()) if (t.contains("Collab")) collabApi = t;
+        if (collabApi != null && !ruleIdx.containsKey(collabApi)) {
+            Data.Trait dt = d.traits.get(collabApi);
+            if (dt.bp.length > 0 && dt.bp[0] > 0 && !unique(dt)) {
+                SmeechSolver.Rule r = new SmeechSolver.Rule();
+                r.api = collabApi; r.min = dt.bp[0]; r.collab = true;
+                ruleIdx.put(collabApi, rules.size());
+                rules.add(r);
+            }
+        }
+        Set<String> cp = new LinkedHashSet<>();
+        for (Data.Collab c : d.collabs) for (String u : c.units) if (d.units.containsKey(u)) cp.add(u);
+        collabPool.addAll(cp);
+        Collections.sort(collabPool, (x, y) -> { Data.Unit ux = d.units.get(x), uy = d.units.get(y); return ux.cost != uy.cost ? ux.cost - uy.cost : ux.name.compareTo(uy.name); });
         Pattern lv = Pattern.compile("요구 사항:\\s*(\\d+)\\s*레벨");
         JSONArray pg = d.rewardPages;
         for (int i = 0; pg != null && i < pg.length(); i++) {
@@ -136,10 +155,14 @@ final class SmeechFeature {
         u.akali = api.contains("Akali");
         List<Integer> rs = new ArrayList<>();
         for (String t : du.traits) { Integer k = ruleIdx.get(t); if (k != null) { rs.add(k); if (rules.get(k).kda) u.kda = true; } }
+        if (collabApi != null && Prefs.collabPick.contains(api)) { Integer k = ruleIdx.get(collabApi); if (k != null && !rs.contains(k)) rs.add(k); }
         u.rules = new int[rs.size()];
         for (int k = 0; k < u.rules.length; k++) u.rules[k] = rs.get(k);
         return u;
     }
+
+    /** 콜라보 챔피언을 안 골랐을 때만 스위치로 「켜졌다고 봄」. 고르면 고른 챔피언 수로 실제로 셈 */
+    private boolean collabAssumed() { return collab && p.data.hasFeature("collab") && Prefs.collabPick.isEmpty(); }
 
     private static int slotsOf(String api) { return api.contains("BaronNashor") ? 2 : 1; }
     private static int usedSlots() { int s = 0; for (String u : board) s += slotsOf(u); return s; }
@@ -157,7 +180,7 @@ final class SmeechFeature {
     private SmeechSolver solver() {
         int[] e = new int[rules.size()];
         for (Map.Entry<String, Integer> x : emb.entrySet()) { Integer k = ruleIdx.get(x.getKey()); if (k != null) e[k] = x.getValue(); }
-        return new SmeechSolver(rules, e, collab && p.data.hasFeature("collab"));
+        return new SmeechSolver(rules, e, collabAssumed());
     }
 
     private List<SmeechSolver.U> boardUnits() {
@@ -355,7 +378,7 @@ final class SmeechFeature {
     private void drawTraits(SmeechSolver.Eval ev) {
         Context ctx = p.ctx;
         traitBox.removeAllViews();
-        if (board.isEmpty() && !(collab && p.data.hasFeature("collab"))) return;
+        if (board.isEmpty() && !collabAssumed()) return;
         Widgets.Flow f = new Widgets.Flow(ctx, 5, 5);
         List<Integer> ids = new ArrayList<>();
         for (int t = 0; t < rules.size(); t++) if (ev.count[t] > 0 || ev.active[t]) ids.add(t);
@@ -372,7 +395,7 @@ final class SmeechFeature {
         String name = t == null ? r.api : t.name;
         String s;
         int bg;
-        if (r.collab && collab && p.data.hasFeature("collab")) { s = name + " (켬)"; bg = Ui.traitColor(1); }
+        if (r.collab && collabAssumed()) { s = name + " (켬)"; bg = Ui.traitColor(1); }
         else if (act) {
             int lv = t == null ? 1 : BuilderFeature.level(t.bp, count);
             s = count + " " + name;
@@ -509,14 +532,45 @@ final class SmeechFeature {
         Context ctx = p.ctx;
         LinearLayout c = p.card(body, "조건", null);
         Widgets.Flow f = new Widgets.Flow(ctx, 5, 6);
-        if (p.data.hasFeature("collab")) f.addView(toggleChip("콜라보 시너지 활성화", collab, () -> collab = !collab));
+        boolean hasCollab = p.data.hasFeature("collab");
+        if (hasCollab && Prefs.collabPick.isEmpty()) f.addView(toggleChip("콜라보 시너지 활성화", collab, () -> collab = !collab));
         f.addView(toggleChip("해금 챔피언 포함", incLocked, () -> incLocked = !incLocked));
         f.addView(toggleChip("4코스트 포함", c4, () -> c4 = !c4));
         f.addView(toggleChip("5코스트 포함", c5, () -> c5 = !c5));
         f.addView(toggleChip("7코스트 포함", c7, () -> c7 = !c7));
         c.addView(f);
-        if (p.data.hasFeature("collab")) {
-            TextView n = Ui.text(ctx, "콜라보 켬 = 이번 게임 콜라보 시너지를 활성 특성 1개로 셈", 11, Ui.TX3, false);
+        if (hasCollab && !collabPool.isEmpty()) {
+            // 이번 판 콜라보 챔피언 (골라도 되고 안 골라도 됨)
+            LinearLayout hr = Ui.row(ctx);
+            hr.setGravity(Gravity.CENTER_VERTICAL);
+            int np = Prefs.collabPick.size();
+            TextView pick = collabOpen ? Ui.primary(ctx, "콜라보 챔피언 고르기 ▴") : Ui.button(ctx, np == 0 ? "콜라보 챔피언 고르기 ▾" : "콜라보 챔피언 " + np + "명 ▾");
+            pick.setOnClickListener(x -> { collabOpen = !collabOpen; scrollY = sv == null ? scrollY : sv.getScrollY(); p.render(); });
+            hr.addView(pick);
+            if (np > 0) {
+                TextView clr = Ui.button(ctx, "지우기");
+                clr.setOnClickListener(x -> { Prefs.collabPick.clear(); scrollY = sv == null ? scrollY : sv.getScrollY(); p.render(); });
+                hr.addView(clr, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+            }
+            c.addView(hr, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+            if (np > 0) {
+                Widgets.IconRow pr = new Widgets.IconRow(ctx, 30, false);
+                for (String u : Prefs.collabPick) if (p.data.units.containsKey(u)) pr.es.add(Widgets.unitEntry(p.data, u, null, null, null));
+                c.addView(pr, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+            }
+            if (collabOpen) {
+                Widgets.Flow g = new Widgets.Flow(ctx, 5, 5);
+                for (String u : collabPool) {
+                    Widgets.IconRow ic = new Widgets.IconRow(ctx, 34, true);
+                    ic.es.add(Widgets.unitEntry(p.data, u, null, null, Prefs.collabPick)); // 고른 것 = 파란 테두리
+                    ic.setOnClickListener(x -> { if (!Prefs.collabPick.remove(u)) Prefs.collabPick.add(u); scrollY = sv == null ? scrollY : sv.getScrollY(); p.render(); });
+                    g.addView(ic);
+                }
+                c.addView(g, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+            }
+            String msg = np > 0 ? "고른 콜라보 챔피언에 콜라보 특성을 붙여 셈 (" + (collabApi == null ? 3 : p.data.traits.get(collabApi).bp[0]) + "명부터 켜짐) · 콜라보 탭과 같이 씀"
+                    : "안 고르면: 「콜라보 시너지 활성화」 켬 = 콜라보를 활성 특성 1개로 셈";
+            TextView n = Ui.text(ctx, msg, 11, Ui.TX3, false);
             n.setPadding(Ui.dp(2), Ui.dp(6), 0, 0);
             c.addView(n);
         }
@@ -533,7 +587,7 @@ final class SmeechFeature {
     private String key() {
         StringBuilder sb = new StringBuilder();
         for (String u : board) sb.append(u).append(':').append(starOf(u)).append(',');
-        sb.append('|').append(emb).append('|').append(collab).append(incLocked).append(c4).append(c5).append(c7);
+        sb.append('|').append(emb).append('|').append(collab).append(Prefs.collabPick).append(incLocked).append(c4).append(c5).append(c7);
         return sb.toString();
     }
 

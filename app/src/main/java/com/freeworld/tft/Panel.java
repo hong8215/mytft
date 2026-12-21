@@ -2666,7 +2666,8 @@ final class Panel {
             res.setText("확인 중...");
             Updater.check(ctx, true, (msg, changed) -> {
                 res.setText(msg);
-                if (changed) { toast("최신 데이터를 적용했습니다"); data = Data.get(ctx.getApplicationContext()); render(); }
+                // 새 data.json 읽기(휴대폰에서 1초 안팎)는 백그라운드에서 — 예전엔 여기서 화면 스레드가 멈췄음
+                if (changed) { toast("최신 데이터를 적용했습니다"); reloadData(); }
             });
         });
         ur.setGravity(Gravity.CENTER_VERTICAL);

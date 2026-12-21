@@ -392,7 +392,7 @@ final class AugPickFeature {
 
     /** 아이콘 비교용 (데이터가 바뀌면 다시 만듦) */
     private static AugRecognizer rec;
-    private static Data recFor;
+    private static String recFor;
 
     private void recognize() {
         OverlayService svc = p.svc;
@@ -415,18 +415,22 @@ final class AugPickFeature {
     }
 
     private static synchronized AugRecognizer recognizer(Data d) {
-        if (rec != null && recFor == d) return rec;
+        // 데이터를 메모리에서 내렸다가 다시 읽어도(같은 날짜·시각·증강 수) 아이콘 361개를 다시 읽지 않게 객체가 아니라 내용으로 비교
+        String key = d.date + "|" + d.time + "|" + d.augs.size();
+        if (rec != null && key.equals(recFor)) return rec;
         AugRecognizer r = new AugRecognizer();
         for (Data.Aug a : d.augs.values()) {
             if (a.api.contains("HeroAugment")) continue;
-            Bitmap b = Icons.get('a', a.api); // 원본(다시 칠하지 않은) 아이콘: 밝기 모양만 비교하므로 등급 색과 상관없음
+            // 원본(다시 칠하지 않은) 아이콘: 밝기 모양만 비교하므로 등급 색과 상관없음.
+            // 캐시에 넣지 않음(peek): 넣으면 목록의 유닛·아이템 아이콘이 밀려남. 비교용 작은 값만 남기고 그림은 버림
+            Bitmap b = Icons.peek('a', a.api);
             if (b == null) continue;
             int w = b.getWidth(), h = b.getHeight();
             int[] px = new int[w * h];
             b.getPixels(px, 0, w, 0, 0, w, h);
             r.add(a.api, a.rarity, px, w, h);
         }
-        rec = r; recFor = d;
+        rec = r; recFor = key;
         return r;
     }
 

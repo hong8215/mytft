@@ -458,10 +458,24 @@ public class OverlayService extends Service {
 
     void togglePanel() { if (panel != null) closePanel(); else openPanel(); }
 
-    // 패널을 닫고 1분 동안 다시 열지 않으면 통계 데이터와 아이콘을 메모리에서 내림 (게임에 메모리를 돌려줌)
+    // 패널을 닫고 한동안 다시 열지 않으면 통계 데이터와 아이콘을 메모리에서 내림 (게임에 메모리를 돌려줌)
     // 다시 열면 잠깐 "불러오는 중"이 보인 뒤 그대로 이어서 씀 (고른 랭크·탭은 Prefs 에 남아 있음)
+    // 예전 1분: 게임 중 라운드마다 패널을 열면 매번 data.json(2.5MB)을 다시 읽어 한 번에 약 80MB 를 만들고 버려 GC 로 게임이 끊겼음.
+    // → 한 판(약 30~40분) 동안 자주 여는 경우를 생각해 15분으로. 대신 휴대폰 메모리가 모자라다는 신호(onTrimMemory)가 오면 바로 내림
     private final Runnable releaseData = () -> { if (panel == null) { Data.reset(); Icons.trim(); } };
-    private static final long RELEASE_AFTER_MS = 60_000;
+    private static final long RELEASE_AFTER_MS = 15 * 60_000;
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // 게임이 메모리를 더 써야 할 때 (RUNNING_LOW·CRITICAL = 기기 메모리 부족, BACKGROUND 이상 = 우리 프로세스가 정리 대상).
+        // UI_HIDDEN(20)은 시작 화면(MainActivity)이 닫힐 때마다 오는 신호라 제외 — 넣으면 미리 읽은 데이터를 곧바로 버림.
+        // 안드로이드 14+ 는 RUNNING_* 신호를 보내지 않음 → 그때는 15분 타이머만으로 내림. 패널이 열려 있으면 쓰는 중이라 그대로 둠
+        if (level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN && panel == null) {
+            ui.removeCallbacks(releaseData);
+            Data.reset();
+            Icons.trim();
+        }
+    }
 
     void openPanel() {
         if (panel != null || bubble == null) return;

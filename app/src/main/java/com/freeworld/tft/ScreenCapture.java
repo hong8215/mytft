@@ -21,7 +21,8 @@ import java.nio.ByteBuffer;
  * 화면 한 장 찍기 (MediaProjection). 시험 기능: 증강 고르기 화면 인식용.
  *  - 처음 한 번만 허락 창(CaptureActivity)을 띄움. 허락을 받으면 앱이 꺼질 때까지 같은 MediaProjection 을 다시 씀
  *    (안드로이드 14+ 는 허락 한 번에 MediaProjection·가상 화면을 하나씩만 만들 수 있어, 만든 것을 계속 들고 있음)
- *  - 평소에는 가상 화면에 그릴 곳(Surface)을 떼어 두어 화면을 복사하지 않음 → 찍을 때만 잠깐 붙임
+ *  - 평소에는 가상 화면에 그릴 곳(Surface)을 떼어 두어 화면을 복사하지 않음 → 찍을 때만 잠깐 붙임.
+ *    받는 곳(ImageReader)도 찍을 때만 만들고 다 읽으면 닫음 (평소 버퍼 메모리 0)
  *  - 찍는 동안 버블·패널을 잠깐 숨겨 게임 화면만 찍히게 함
  *  - 사용자가 상태 표시줄에서 공유를 멈추거나 서비스가 끝나면 모두 풀고, 다음에 다시 물음
  */
@@ -129,12 +130,13 @@ final class ScreenCapture {
             // 화면이 돌았으면 크기를 맞춤 (가상 화면은 다시 만들 수 없어 크기만 바꿈)
             Point sz = targetSize(svc);
             if (sz.x != curW || sz.y != curH) {
-                ImageReader old = ir;
+                ImageReader old = ir; ir = null;
                 curW = sz.x; curH = sz.y;
-                ir = newReader(curW, curH);
                 vd.resize(curW, curH, svc.getResources().getDisplayMetrics().densityDpi);
                 if (old != null) old.close();
             }
+            // 받는 곳(ImageReader)은 찍을 때마다 새로 만들고, 다 읽으면 닫음 (take) — 평소에 화면 크기 버퍼 최대 3장(약 9MB)을 들고 있지 않게
+            if (ir == null) ir = newReader(curW, curH);
             synchronized (lock) { if (latest != null) { latest.close(); latest = null; } }
             vd.setSurface(ir.getSurface());
         } catch (Exception e) {
@@ -151,7 +153,9 @@ final class ScreenCapture {
         if (im == null && tries < 4 && vd != null) { main.postDelayed(() -> take(svc, cb, tries + 1), 200); return; }
         try { if (vd != null) vd.setSurface(null); } catch (Exception ignored) {}
         svc.hideOverlays(false);
-        if (im == null) { finish(cb, null, 0, 0, "화면이 찍히지 않았습니다. 다시 눌러 주세요"); return; }
+        // 이번 받는 곳은 떼어 내 다 읽은 뒤 닫음 (Image 를 읽기 전에 닫으면 픽셀이 사라지므로 읽은 뒤에)
+        ImageReader used = ir; ir = null;
+        if (im == null) { closeReader(used); finish(cb, null, 0, 0, "화면이 찍히지 않았습니다. 다시 눌러 주세요"); return; }
         Image img = im;
         Handler h0 = bg;
         Runnable read = () -> {
@@ -172,12 +176,18 @@ final class ScreenCapture {
                     }
                 }
             } catch (Exception e) { px = null; }
-            finally { img.close(); }
+            finally { img.close(); closeReader(used); }
             int fw = w, fh = h; int[] fp = px;
             finish(cb, fp, fw, fh, fp == null ? "찍은 화면을 읽지 못했습니다" : null);
         };
         // 그 사이 공유가 멈춰 스레드가 끝났으면 여기서 실패로 알림
-        if (h0 == null || !h0.post(read)) { img.close(); finish(cb, null, 0, 0, "화면 캡처가 멈췄습니다. 다시 눌러 주세요"); }
+        if (h0 == null || !h0.post(read)) { img.close(); closeReader(used); finish(cb, null, 0, 0, "화면 캡처가 멈췄습니다. 다시 눌러 주세요"); }
+    }
+
+    private static void closeReader(ImageReader r) {
+        if (r == null) return;
+        synchronized (lock) { if (latest != null) { latest.close(); latest = null; } } // 이 받는 곳에서 늦게 온 장면
+        try { r.close(); } catch (Exception ignored) {}
     }
 
     private static void finish(Done cb, int[] px, int w, int h, String err) {

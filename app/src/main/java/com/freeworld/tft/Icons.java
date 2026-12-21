@@ -49,6 +49,22 @@ final class Icons {
     }
 
     /**
+     * 캐시에 넣지 않고 한 번만 읽음 (화면 인식처럼 아이콘 수백 개를 한 번 훑는 곳용).
+     * 증강 아이콘 361개(72×72)를 캐시에 넣으면 약 7.5MB 로 8MB 캐시가 거의 다 차서, 목록의 유닛·아이템 아이콘이 밀려나 다시 읽게 됨
+     */
+    static Bitmap peek(char type, String api) {
+        if (api == null || am == null) return null;
+        String key = type + api;
+        Bitmap b = cache.get(key);
+        if (b != null || missing.contains(key)) return b;
+        try (InputStream in = open(type, api)) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            return BitmapFactory.decodeStream(in, null, o);
+        } catch (Exception e) { return null; }
+    }
+
+    /**
      * 증강 아이콘은 원본이 모두 보라색 그림이라 등급 색으로 다시 칠함.
      * 밝기에 따라 어두운 색 → 밝은 색으로 바꿔서 실버/골드/프리즘이 한눈에 구분되게 함.
      */

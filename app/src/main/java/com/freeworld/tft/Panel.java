@@ -70,6 +70,9 @@ final class Panel {
     private final AugPickFeature augPick = new AugPickFeature(this);
     /** 아이템 탭 「상징 덱」 (DeckFinderFeature, lolchess 상징 덱 탐색기 자료) */
     private final DeckFinderFeature deckFinder = new DeckFinderFeature(this);
+    /** 빌더 「스미치」: 스미치 해금 도우미 (SmeechFeature, lolchess 스미치 해금과 같은 계산) */
+    private final SmeechFeature smeech = new SmeechFeature(this);
+    void openSmeech() { itemAug.push(); Prefs.screen = SmeechFeature.ID; Prefs.tierQuery = ""; render(); }
     View rootView() { return root; }
     void openItem(String api) { itemAug.openItem(api); }
     void openAug(String api) { itemAug.openAug(api); }
@@ -267,6 +270,7 @@ final class Panel {
         else if (ItemAugFeature.AUG.equals(Prefs.screen) && itemAug.hasAug()) itemAug.renderAug();
         else if (AugPickFeature.ID.equals(Prefs.screen)) augPick.render();
         else if (DeckFinderFeature.ID.equals(Prefs.screen) && DeckFinderFeature.available(data)) deckFinder.render();
+        else if (SmeechFeature.ID.equals(Prefs.screen) && SmeechFeature.available(data)) smeech.render();
         else if ("settings".equals(Prefs.screen)) renderSettings();
         else { Prefs.screen = "list"; ItemAugFeature.clearStack(); renderList(); }
     }

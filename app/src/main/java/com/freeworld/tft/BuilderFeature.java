@@ -132,6 +132,12 @@ final class BuilderFeature {
         }
     }
 
+    /** 상징 아이템이 주는 특성 (스미치 해금 화면도 씀). 모르면 null */
+    static String emblemTrait(Data d, String item) { buildEmblems(d); return embTrait.get(item); }
+
+    /** 지금 빌더에 담은 칸들 (스미치 해금 화면의 「빌더에서 가져오기」) */
+    static List<Slot> current(Context c) { load(c); return new ArrayList<>(slots); }
+
     private static String canon(String t, Set<String> used) {
         if (used.contains(t)) return t;
         for (String u : used) if (u.equalsIgnoreCase(t)) return u;
@@ -220,6 +226,12 @@ final class BuilderFeature {
             clr.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
             clr.setOnClickListener(x -> openBox("clear"));
             head.addView(clr);
+        }
+        if (SmeechFeature.available(data)) {
+            // 스미치 해금 도우미 (lolchess 「스미치 해금」과 같은 계산): 따로 화면, 뒤로 가기로 빌더에 돌아옴
+            TextView smb = Ui.button(ctx, "스미치");
+            smb.setOnClickListener(x -> p.openSmeech());
+            head.addView(smb, Ui.margins(Ui.lp(-2, -2), 4, 0, 0, 0));
         }
         TextView sb = "save".equals(box) ? Ui.primary(ctx, "저장 ▴") : Ui.button(ctx, "저장");
         sb.setOnClickListener(x -> openBox("save"));

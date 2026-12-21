@@ -648,8 +648,8 @@ final class Data {
     private void index(Comp c, String[] tL) {
         StringBuilder sb = new StringBuilder(c.name);
         for (String u : c.units) { c.sUnits.add(u); Unit x = units.get(u); if (x != null) sb.append(' ').append(x.name); }
-        for (String u : c.builds.keySet()) c.sUnits.add(u);
-        for (Build[] bs : c.builds.values()) for (Build b : bs) c.sItems.addAll(Arrays.asList(b.items));
+        // 아이템 기록(builds)에는 그 조합에서 가끔 쓰인 유닛까지 있어 검색에 넣지 않음 (아리 검색에 아리 없는 조합이 걸리던 문제)
+        for (Map.Entry<String, Build[]> e : c.builds.entrySet()) if (c.sUnits.contains(e.getKey())) for (Build b : e.getValue()) c.sItems.addAll(Arrays.asList(b.items)); // 아이템도 핵심 유닛 것만
         for (ItemP p : c.topItems) c.sItems.add(p.item);
         c.sItems.addAll(Arrays.asList(c.emblems));
         for (String t : c.traitApi) { c.sTraits.add(t); Trait x = traits.get(t); if (x != null) sb.append(' ').append(x.name); }

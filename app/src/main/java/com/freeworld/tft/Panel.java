@@ -723,7 +723,7 @@ final class Panel {
         list.setSelector(new android.graphics.drawable.ColorDrawable(0x00000000));
         list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         list.setVerticalScrollBarEnabled(true);
-        list.setPadding(Ui.dp(8), 0, Ui.dp(8), Ui.dp(8));
+        list.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(8)); // 필터 줄과 첫 조합 사이도 검색창↔필터 줄 간격(6)과 같게
         list.setClipToPadding(false);
         adapter = new CompAdapter();
         if (shortH()) {

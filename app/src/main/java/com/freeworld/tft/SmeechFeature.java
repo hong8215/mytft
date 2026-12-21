@@ -200,10 +200,10 @@ final class SmeechFeature {
         top.addView(traitBox, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         if (shortH) body.addView(top, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8)); else v.addView(top);
 
+        options(body); // 조건 칩은 맨 위: 해금 챔피언 포함은 고르기 목록에도 적용
         pool(body);
         embBox = Ui.col(ctx);
         body.addView(embBox, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
-        options(body);
         recBox = Ui.col(ctx);
         body.addView(recBox);
 
@@ -409,6 +409,7 @@ final class SmeechFeature {
             for (String u : catalog) {
                 Data.Unit du = data.units.get(u);
                 if (du == null || (poolCost != 0 && du.cost != poolCost) || !match(du)) continue;
+                if (!incLocked && data.locked.contains(u) && !mine.contains(u)) continue; // 「해금 챔피언 포함」 끔 = 목록에서도 숨김 (이미 넣은 것은 보임)
                 if (du.cost != lastCost) {
                     lastCost = du.cost;
                     TextView h = Ui.line(ctx, du.cost + "코스트", 12, Ui.costColor(du.cost), true);
@@ -506,7 +507,7 @@ final class SmeechFeature {
 
     private void options(LinearLayout body) {
         Context ctx = p.ctx;
-        LinearLayout c = p.card(body, "추천 조건", null);
+        LinearLayout c = p.card(body, "조건", null);
         Widgets.Flow f = new Widgets.Flow(ctx, 5, 6);
         if (p.data.hasFeature("collab")) f.addView(toggleChip("콜라보 시너지 활성화", collab, () -> collab = !collab));
         f.addView(toggleChip("해금 챔피언 포함", incLocked, () -> incLocked = !incLocked));

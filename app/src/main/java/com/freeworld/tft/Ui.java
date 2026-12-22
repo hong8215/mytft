@@ -29,6 +29,16 @@ final class Ui {
     /** 배율 없이 실제 dp (버블 등) */
     static int rawDp(float v) { return Math.round(v * density); }
 
+    /** 테마: 다크 · 회색(중간, 밝은 글자) · 화이트. 회색도 글자가 밝아 dark=true 로 둠 */
+    static void setTheme(boolean d, boolean gray) {
+        setTheme(d);
+        if (!d || !gray) return;
+        BG = 0xFF363B44; CARD = 0xFF424852; BG2 = 0xFF4D545F; BG3 = 0xFF5A626E;
+        TX = 0xFFF4F5F7; TX2 = 0xFFC8CDD5; TX3 = 0xFF9DA4AF;
+        LN = 0xFF555C67; AC = 0xFF7DB2FF; AC_SOFT = 0x3D7DB2FF; ON_AC = 0xFF0E1A2E; POP = 0xFF3B4049;
+        GOOD = 0xFF86E082; OKAY = 0xFFC6E07A; MID = 0xFFF3CF68; BAD = 0xFFFF8585; STAR = 0xFFF7C948;
+    }
+
     static void setTheme(boolean d) {
         dark = d;
         if (d) {

@@ -15,6 +15,7 @@ final class Prefs {
 
     // 설정
     static boolean dark = true;
+    static boolean gray = false;          // 회색(중간) 테마: dark 가 true 일 때만 의미 (밝은 글자 + 회색 바탕) — 12-22
     static int opacity = 100;    // 패널 불투명도 %
     static boolean keepOpen = false; // 게임(패널 바깥)을 눌러도 패널을 닫지 않음 (폴더블 등 넓은 화면용)
     static int panelSize = 1;    // 0 소, 1 중, 2 대
@@ -66,6 +67,7 @@ final class Prefs {
     static void load(Context c) {
         sp = c.getSharedPreferences("fw", Context.MODE_PRIVATE);
         dark = sp.getBoolean("dark", true);
+        gray = sp.getBoolean("gray", false);
         opacity = sp.getInt("opacity", 100);
         keepOpen = sp.getBoolean("keepOpen", false);
         panelSize = sp.getInt("panelSize", 1);
@@ -92,7 +94,7 @@ final class Prefs {
     static void save() {
         if (sp == null) return;
         sp.edit()
-                .putBoolean("dark", dark).putInt("opacity", opacity).putBoolean("keepOpen", keepOpen).putInt("panelSize", panelSize)
+                .putBoolean("dark", dark).putBoolean("gray", gray).putInt("opacity", opacity).putBoolean("keepOpen", keepOpen).putInt("panelSize", panelSize)
                 .putInt("bubbleSize2", bubbleSize).putBoolean("situ", situ).putInt("uiScale2", uiScale).putString("rank", rank)
                 .putString("rankSel", String.join(",", rankSel)).putInt("period", period)
                 .putInt("bfx", bubbleX).putInt("bfy", bubbleY)

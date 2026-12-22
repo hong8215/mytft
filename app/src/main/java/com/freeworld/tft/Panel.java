@@ -170,7 +170,7 @@ final class Panel {
     private String drawnKey;
 
     private String drawKey() {
-        return Prefs.rank + "|" + Prefs.rankSel + "|" + Prefs.period + "|" + Ui.density + "|" + Ui.scale + "|" + Prefs.dark + "|" + Prefs.opacity
+        return Prefs.rank + "|" + Prefs.rankSel + "|" + Prefs.period + "|" + Ui.density + "|" + Ui.scale + "|" + Prefs.dark + Prefs.gray + "|" + Prefs.opacity
                 + "|" + Updater.sp(ctx).getLong("appCode", 0) + "|" + Updater.sp(ctx).getString("noticeId", ""); // 닫혀 있는 동안 새 앱 판·공지가 들어오면 다시 그려 「새 버전」 띠가 보이게
     }
 
@@ -1777,7 +1777,7 @@ final class Panel {
     private Object augChipsFor;
 
     private View augChip(Data.AugTier a) {
-        Object key = java.util.Arrays.asList(data, Prefs.dark, Ui.scale, Ui.density);
+        Object key = java.util.Arrays.asList(data, Prefs.dark, Prefs.gray, Ui.scale, Ui.density);
         if (!key.equals(augChipsFor)) { augChips.clear(); augChipsFor = key; }
         View got = augChips.get(a.aug);
         if (got != null) return got;
@@ -2794,7 +2794,7 @@ final class Panel {
         hc.addView(hr);
 
         LinearLayout look = card(b, "화면", null);
-        look.addView(settingRow("테마", new String[]{"다크", "화이트"}, Prefs.dark ? 0 : 1, i -> { Prefs.dark = i == 0; Ui.setTheme(Prefs.dark); }));
+        look.addView(settingRow("테마", new String[]{"다크", "회색", "화이트"}, !Prefs.dark ? 2 : Prefs.gray ? 1 : 0, i -> { Prefs.dark = i != 2; Prefs.gray = i == 1; Ui.setTheme(Prefs.dark, Prefs.gray); }));
         look.addView(settingRow("글자·아이콘", new String[]{"보통", "크게", "아주 크게"}, Prefs.uiScale, i -> { Prefs.uiScale = i; Ui.setScale(i); relayout(); }));
         look.addView(settingRow("패널 크기", new String[]{"작게", "보통", "크게"}, Prefs.panelSize, i -> { Prefs.panelSize = i; relayout(); }));
         int[] ops = {80, 88, 94, 100};

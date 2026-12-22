@@ -230,6 +230,8 @@ final class Data {
     int seasonSys;
     /** 해금해야 상점에 나오는 유닛 (보상표 「해금 조건」 자료) — 초상화 왼쪽 위 자물쇠 표시 */
     final Set<String> locked = new HashSet<>();
+    /** 해금 유닛 → 해금 조건 글 (보상표 자료 unlock 의 d, 예: 「하이퍼팝 열광 900개 수집」) */
+    final Map<String, String> unlockCond = new HashMap<>();
     boolean hasFeature(String f) { return seasonFeatures.contains(f); }
 
     /** 조합 통계를 고른 티어 것으로 바꿈 (없는 조합은 기본 통계) */
@@ -625,7 +627,7 @@ final class Data {
         d.rewardPages = rw == null ? null : rw.optJSONArray("pages");
         for (int i = 0; d.rewardPages != null && i < d.rewardPages.length(); i++) {
             JSONArray ul = d.rewardPages.optJSONObject(i).optJSONArray("unlock");
-            for (int j = 0; ul != null && j < ul.length(); j++) { String lu = ul.optJSONObject(j).optString("u"); if (!lu.isEmpty()) d.locked.add(lu); }
+            for (int j = 0; ul != null && j < ul.length(); j++) { String lu = ul.optJSONObject(j).optString("u"); if (!lu.isEmpty()) { d.locked.add(lu); d.unlockCond.put(lu, ul.optJSONObject(j).optString("d")); } }
         }
         d.info = root.optJSONObject("info");
         JSONObject idt = root.optJSONObject("itemDetail");

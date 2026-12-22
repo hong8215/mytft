@@ -269,6 +269,23 @@ final class ItemFit {
     /** 추천에서 뺄 적은 표본: 조합 판 수 가운데값에 대한 비율 */
     static final float MIN_N_FRAC = 0.25f;
 
+    /** 상징 덱 순위에서: 고른 상징의 특성이 이 덱 자체(상징 빼고)에서 이미 켜져 있으면 1개당 — 그 특성 덱을 「아예 하는」 쪽이 자연스러움(12-22 사용자: 하이퍼팝·신속타격대 상징이면 하이퍼팝 덱) */
+    static final float NATURAL = 8f;
+    /** 덱 티어 가산 S·A·B·C (D 는 추천에서 뺌) — 억지로 상징을 다 쓰는 약한 덱보다 좋은 덱이 먼저 */
+    static final float[] TIER_BONUS = {6f, 4f, 2f, 0f};
+
+    /** 상징만 골랐을 때 순위 점수 (상징을 모두 쓰지 않아도 됨 — 12-22 사용자: 「스타 제조기 하나는 버려도 된다」) */
+    static float embRank(Data d, Fit f, List<String> es) {
+        float s = f.v == null ? 0 : f.v.score;
+        Data.Comp c = f.c;
+        java.util.Set<String> on = new java.util.HashSet<>();
+        if (c.traitApi != null && c.traitLv != null) for (int i = 0; i < c.traitApi.length && i < c.traitLv.length; i++) if (c.traitLv[i] > 0) on.add(c.traitApi[i]);
+        for (String e : es) { String t = BuilderFeature.emblemTrait(d, e); if (t != null && on.contains(t)) s += NATURAL; }
+        int ti = c.tier == null ? -1 : "SABC".indexOf(c.tier);
+        if (ti >= 0) s += TIER_BONUS[ti];
+        return s;
+    }
+
     /** 고른 상징·아이템에 맞는 조합 (자료가 바뀌거나 고른 것이 바뀌면 다시 계산) */
     static List<Fit> fits(Data d, List<String> es, List<String> owned, Map<String, Integer> parts) {
         List<Fit> rs = new ArrayList<>();
@@ -293,9 +310,9 @@ final class ItemFit {
         }
         String tiers = "SABCD";
         Collections.sort(rs, (a, b) -> {
-            if (!hasItems) { // 상징만: 밸류업으로 살린 상징 수 → 상징 점수(코스트 ↓ 몫은 덜 침)
-                if (a.v.used != b.v.used) return b.v.used - a.v.used;
-                if (Math.abs(a.v.score - b.v.score) > 1e-4f) return Float.compare(b.v.score, a.v.score);
+            if (!hasItems) { // 상징만: 상징 점수 + 그 상징 특성을 원래 쓰는 덱 + 덱 티어 (상징을 다 쓰는 덱이 늘 먼저는 아님)
+                float sa = embRank(d, a, es), sb = embRank(d, b, es);
+                if (Math.abs(sa - sb) > 1e-4f) return Float.compare(sb, sa);
             } else if (Math.abs(a.total - b.total) > 1e-4f) return Float.compare(b.total, a.total);
             int ta = a.c.tier == null ? 9 : tiers.indexOf(a.c.tier), tb = b.c.tier == null ? 9 : tiers.indexOf(b.c.tier);
             if (ta < 0) ta = 9; if (tb < 0) tb = 9;

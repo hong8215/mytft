@@ -339,6 +339,41 @@ final class ValueUp {
         c.down = cv < cu && !c.top;
     }
 
+    /**
+     * 이 조합으로 해금할 수 있나 (해금 유닛이 아니면 늘 true). 12-22 사용자: 「특정 덱일 때만 해금되는데, 비치 팝 그레이브즈 덱에 하이퍼팝 상징 하나로 티모를 넣는 건 불가능한 덱」.
+     * 해금 조건 글에 나오는 특성(한글 이름, 또는 「Ionic Spark」처럼 영어로 적힌 것 = 아이디에서 DA_·숫자 뺀 것)이 있으면
+     * 그중 하나가 조합 자체(상징 빼고, 조합 자료 traits 단계 1 이상)에서 켜져 있어야 함.
+     * 조건 글에 나오는 다른 챔피언(「자야를 배치」, 「2성 애니」)이 있으면 그중 하나가 조합에 있어야 함.
+     * 특성도 챔피언도 안 나오는 조건(라칸 「8레벨 이상 연승」, 세라핀 「새로고침」 등)은 어느 덱이든 됨.
+     */
+    static boolean unlockable(Data d, Data.Comp c, String u) {
+        if (!d.locked.contains(u)) return true;
+        String cond = d.unlockCond.get(u);
+        if (cond == null || cond.isEmpty()) return true;
+        String cn = cond.replace(" ", ""), ce = cn.toLowerCase(Locale.ROOT);
+        Data.Unit me = d.units.get(u);
+        // 특성
+        boolean needT = false, hasT = false;
+        Set<String> on = new HashSet<>();
+        if (c.traitApi != null) for (int i = 0; i < c.traitApi.length; i++) if (c.traitLv != null && i < c.traitLv.length && c.traitLv[i] > 0) on.add(c.traitApi[i].toLowerCase(Locale.ROOT));
+        for (Data.Trait t : d.traits.values()) {
+            if (t.name == null || t.bp == null || t.bp.length == 0 || t.bp[0] <= 1) continue; // 고유(1명) 특성은 덱 조건이 아님
+            String kn = t.name.replace(" ", "");
+            String en = t.api.replaceFirst("^[A-Za-z]+_", "").replaceAll("\\d+$", "").toLowerCase(Locale.ROOT);
+            if ((kn.length() >= 2 && cn.contains(kn)) || (en.length() >= 3 && ce.contains(en))) { needT = true; if (on.contains(t.api.toLowerCase(Locale.ROOT))) hasT = true; }
+        }
+        if (needT && !hasT) return false;
+        // 다른 챔피언
+        boolean needU = false, hasU = false;
+        Set<String> inComp = new HashSet<>();
+        if (c.units != null) for (String x : c.units) inComp.add(x);
+        for (Data.Unit o : d.units.values()) {
+            if (o.name == null || o.name.length() < 2 || o.api.equals(u) || (me != null && o.name.equals(me.name))) continue;
+            if (cond.contains(o.name)) { needU = true; if (inComp.contains(o.api)) hasU = true; }
+        }
+        return !needU || hasU;
+    }
+
     /** 해금 유닛·7코스트 */
     static boolean hard(Data d, String u) { Data.Unit du = d.units.get(u); return d.locked.contains(u) || (du != null && du.cost > 5); }
 
@@ -479,6 +514,7 @@ final class ValueUp {
         for (String u : d.unitInfo.keySet()) {
             Data.Unit du = d.units.get(u);
             if (du == null || du.cost < 1) continue;
+            if (!unlockable(d, c, u)) continue; // 이 덱으로는 해금할 수 없는 유닛 (예: 하이퍼팝 덱에서만 해금되는 티모)
             x.pool.add(u);
         }
         Collections.sort(x.pool); // 같은 점수면 늘 같은 결과

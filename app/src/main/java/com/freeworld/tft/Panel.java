@@ -2611,9 +2611,13 @@ final class Panel {
             ur.es.add(Widgets.unitEntry(data, u, stars, null, null));
             ur.tap = itemAug.nav;
             r.addView(ur, Ui.lp(Ui.dp(48), -2));
-            Widgets.Flow f = new Widgets.Flow(ctx, 12, 6);
+            Widgets.Flow f = new Widgets.Flow(ctx, 6, 6);
             for (Data.Build bd : bs) {
                 LinearLayout one = Ui.col(ctx);
+                // 3아이템 한 벌을 칸으로 묶어 어디서 어디까지가 한 세트인지 보이게 (12-22, 보상표 묶음 칸과 같은 모양)
+                one.setBackground(Ui.round(Ui.BG2, 8));
+                one.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(6), Ui.dp(5));
+                one.setGravity(Gravity.CENTER_HORIZONTAL);
                 Widgets.IconRow ir = new Widgets.IconRow(ctx, 24, false);
                 for (String it : bd.items) ir.es.add(Widgets.itemEntry(data, it, null));
                 ir.tap = itemAug.nav;
@@ -2680,19 +2684,31 @@ final class Panel {
             if (t == null) continue;
             int total = 0;
             for (int n : ts.n) total += n;
-            LinearLayout r = Ui.row(ctx);
-            r.setGravity(Gravity.TOP);
+            LinearLayout r = Ui.row(ctx); // 세로 가운데: 아이콘과 글자 높이를 맞춤 (12-22 「글자가 아이콘보다 작고 위로 붙음」)
             r.setPadding(0, Ui.dp(5), 0, Ui.dp(5));
-            Widgets.IconRow ic = new Widgets.IconRow(ctx, 24, false);
+            // 아이콘 + 특성 이름을 한 뱃지로 묶고 글자는 세로 가운데 (폭 고정이라 줄마다 단계 칸이 같은 자리에서 시작)
+            LinearLayout badge = Ui.row(ctx);
+            badge.setBackground(Ui.round(Ui.BG2, 8));
+            badge.setPadding(Ui.dp(4), Ui.dp(3), Ui.dp(8), Ui.dp(3));
+            Widgets.IconRow ic = new Widgets.IconRow(ctx, 22, false);
             Widgets.IconRow.E e = new Widgets.IconRow.E(); e.b = Icons.get('t', t.api); e.label = t.name; e.border = Ui.BG3;
             ic.es.add(e);
-            r.addView(ic);
-            r.addView(Ui.line(ctx, " " + t.name, 12.5f, Ui.TX, true), Ui.lp(Ui.dp(96), -2));
-            Widgets.Flow f = new Widgets.Flow(ctx, 10, 4);
+            badge.addView(ic);
+            TextView tn = Ui.line(ctx, t.name, 13.5f, Ui.TX, true);
+            tn.setGravity(Gravity.CENTER_VERTICAL);
+            tn.setIncludeFontPadding(false);
+            tn.setSingleLine(true);
+            tn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            badge.addView(tn, Ui.margins(Ui.lpw(0, -2, 1), 5, 0, 0, 0));
+            r.addView(badge, Ui.margins(Ui.lp(Ui.dp(128), -2), 0, 0, 8, 0));
+            Widgets.Flow f = new Widgets.Flow(ctx, 6, 4);
             for (int i = 0; i < ts.lv.length; i++) {
                 int l = ts.lv[i];
                 String cnt = l == 0 ? "미활성" : (l <= t.bp.length ? t.bp[l - 1] + "명" : l + "단계");
-                f.addView(Ui.line(ctx, cnt + " " + Ui.f2(ts.avg[i]) + " (" + Math.round(100f * ts.n[i] / Math.max(1, total)) + "%)", 12, Ui.avgColor(ts.avg[i]), false));
+                TextView lt = Ui.line(ctx, cnt + " " + Ui.f2(ts.avg[i]) + " (" + Math.round(100f * ts.n[i] / Math.max(1, total)) + "%)", 13.5f, Ui.avgColor(ts.avg[i]), true);
+                lt.setBackground(Ui.round(Ui.BG2, 6)); // 단계마다 칸으로 나눠 어디까지가 한 단계인지 보이게
+                lt.setPadding(Ui.dp(7), Ui.dp(3), Ui.dp(7), Ui.dp(3));
+                f.addView(lt);
             }
             r.addView(f, Ui.lpw(0, -2, 1));
             tc.addView(r);

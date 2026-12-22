@@ -12,6 +12,7 @@
 
 1. `tools\mytft.keystore` · `tools\keystore.local` 에 서명 키·비밀번호가 있어야 함 (git 에 안 올림)
 2. `app/src/main/assets/data.json` · `app/data.properties` 는 `data` 가지에서 받거나 `node tools/collect.mjs` 로 만듦
+   - 앱에는 나눈 모양으로 들어감: `data.json`(가벼운 본 파일) + `comps_detail.json`(조합 상세 화면만 쓰는 칸, 상세를 처음 열 때 읽음). `data` 가지의 전부 든 `data.json` 을 넣어도 `build.ps1` 이 `tools/split.mjs --assets` 로 나눔
 3. `powershell -File tools/build.ps1` → `MyTFT-날짜.apk`
 4. 배포: Releases 에 `MyTFT.apk` 이름으로 올리고 `app.json` 의 `code` 를 그 판 번호로 바꾸면 앱에 「새 버전」 띠가 뜸
 

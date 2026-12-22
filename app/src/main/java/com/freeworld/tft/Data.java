@@ -313,6 +313,20 @@ final class Data {
     /** 데이터를 못 읽었을 때 화면에 보일 안내 (정상이면 null). 이 값이 있는 Data 는 빈 데이터 */
     String loadError;
 
+    // ---------- 조합 상세 (나눈 데이터) ----------
+    // 본 파일(meta.split = 1)에는 조합 상세 화면만 쓰는 큰 칸(선택지·초반·특성 통계 등, tools/split.mjs)이 없고
+    // comps_detail.json 에 따로 있음 → 조합 상세를 처음 열 때 loadDetail 로 채움. 전부 든 예전 모양 파일이면 처음부터 채워져 있음
+    /** 본 파일이 나눈 모양인지 */
+    boolean split;
+    /** 본 파일을 내려받은 것에서 읽었는지 (조합 상세도 같은 곳에서 읽음) */
+    private boolean fromDownloaded;
+    private volatile boolean detailDone;
+    private final Object detailLock = new Object();
+    /** 조합 상세를 못 읽었을 때 안내 (상세 칸은 빈 채) */
+    volatile String detailError;
+    /** 조합 상세 칸이 다 있는지 */
+    boolean detailReady() { return !split || detailDone; }
+
     static Data get(Context c) {
         Data d = instance;
         if (d != null) return d;
@@ -381,19 +395,17 @@ final class Data {
     /** assetsOnly: 내려받은 파일을 못 읽었을 때 앱에 들어 있는 기본 데이터로만 읽음 (기간 파일도 덧씌우지 않음) */
     private static Data load(Context c, boolean assetsOnly) throws Exception {
         // 내려받은 최신 데이터가 있으면 그것을, 없으면 앱에 들어 있는 기본 데이터를 씀
-        InputStream in = !assetsOnly && Updater.useDownloaded(c) ? new java.io.FileInputStream(Updater.dataFile(c)) : c.getAssets().open("data.json");
-        ByteArrayOutputStream bo = new ByteArrayOutputStream(1 << 20);
-        byte[] buf = new byte[1 << 16];
-        int n;
-        try { while ((n = in.read(buf)) > 0) bo.write(buf, 0, n); } finally { in.close(); }
-        // bo.toString: 받은 바이트를 한 번 더 복사(toByteArray, 2.5MB)하지 않고 바로 글자로 바꿈
-        JSONObject root = new JSONObject(bo.toString("UTF-8"));
-        bo = null;
+        boolean dl = !assetsOnly && Updater.useDownloaded(c);
+        InputStream in = dl ? new java.io.FileInputStream(Updater.dataFile(c)) : c.getAssets().open("data.json");
+        // 나눈 본 파일이면 약 1.3MB (전부 든 예전 모양은 약 2.5MB)
+        JSONObject root = new JSONObject(readText(in, 1 << 20));
         Data d = new Data();
+        d.fromDownloaded = dl;
 
         // 고른 기간(1·7일 등)이 기본과 다르면 그 기간 파일을 덧씌움. 없거나 날짜+시각이 안 맞으면 기본 기간으로 되돌림
         JSONObject meta0 = root.getJSONObject("meta");
         d.baseDays = meta0.optInt("days", 3);
+        d.split = meta0.optInt("split") == 1; // 기간 파일을 덧씌우면 meta 가 바뀌므로 먼저 읽어 둠
         int want = Updater.sp(c).getInt("period", 3);
         if (!assetsOnly && want != d.baseDays && !overlayPeriod(c, root, want)) {
             Updater.sp(c).edit().putInt("period", d.baseDays).apply();
@@ -442,6 +454,7 @@ final class Data {
         }
         String[] uL = strs(root.optJSONArray("uL"));
         String[] tL = strs(root.optJSONArray("tL"));
+        d.unitList = uL; d.traitList = tL;
 
         JSONArray cs = root.getJSONArray("comps");
         for (int i = 0; i < cs.length(); i++) {
@@ -477,67 +490,13 @@ final class Data {
                 c2.iu = new HashMap<>();
                 for (Iterator<String> it = iu.keys(); it.hasNext(); ) { String k = it.next(); String[] xs = strs(iu.optJSONArray(k)); if (xs.length > 0) c2.iu.put(k, xs); }
             }
-            JSONObject e = o.optJSONObject("early");
-            if (e != null) for (Iterator<String> it = e.keys(); it.hasNext(); ) {
-                String k = it.next(); JSONArray arr = e.getJSONArray(k);
-                Early[] es = new Early[arr.length()];
-                for (int j = 0; j < es.length; j++) {
-                    JSONObject eo = arr.getJSONObject(j);
-                    Early x = new Early(); x.u = strs(eo.optJSONArray("u")); x.avg = (float) eo.optDouble("avg"); x.win = (float) eo.optDouble("win"); x.n = eo.optInt("n");
-                    es[j] = x;
-                }
-                c2.early.put(Integer.parseInt(k), es);
-            }
-            JSONObject op = o.optJSONObject("options");
-            if (op != null) for (Iterator<String> it = op.keys(); it.hasNext(); ) {
-                String k = it.next(); JSONArray arr = op.getJSONArray(k);
-                Opt[] os = new Opt[arr.length()];
-                for (int j = 0; j < os.length; j++) {
-                    JSONObject oo = arr.getJSONObject(j);
-                    Opt x = new Opt();
-                    int[] ui = ints(oo.optJSONArray("u"));
-                    x.u = new String[ui.length];
-                    for (int q = 0; q < ui.length; q++) x.u[q] = ui[q] < uL.length ? uL[ui[q]] : "";
-                    int[] ti = ints(oo.optJSONArray("t"));
-                    x.t = ti; // (특성 번호*10 + 단계), tL 로 해석
-                    int[] ei = ints(oo.optJSONArray("e"));
-                    x.e = new String[ei.length];
-                    for (int q = 0; q < ei.length; q++) x.e[q] = ei[q] < tL.length ? tL[ei[q]] : "";
-                    x.avg = (float) oo.optDouble("avg"); x.n = oo.optInt("n");
-                    os[j] = x;
-                }
-                c2.options.put(Integer.parseInt(k), os);
-            }
-            JSONArray fl = o.optJSONArray("finalLevels");
-            int fn = fl == null ? 0 : fl.length();
-            c2.finalLv = new int[fn]; c2.finalPct = new float[fn]; c2.finalAvg = new float[fn];
-            for (int j = 0; j < fn; j++) { JSONObject f = fl.getJSONObject(j); c2.finalLv[j] = f.optInt("lv"); c2.finalPct[j] = (float) f.optDouble("pct"); c2.finalAvg[j] = (float) f.optDouble("avg"); }
-            JSONArray lu = o.optJSONArray("levelUp");
-            int ln = lu == null ? 0 : lu.length();
-            c2.levelUpLv = new int[ln]; c2.levelUpAt = new String[ln];
-            for (int j = 0; j < ln; j++) { JSONObject f = lu.getJSONObject(j); c2.levelUpLv[j] = f.optInt("lv"); c2.levelUpAt[j] = f.optString("at"); }
-            JSONObject rr = o.optJSONObject("rerolls");
-            if (rr != null) for (Iterator<String> it = rr.keys(); it.hasNext(); ) { String k = it.next(); c2.rerolls.put(Integer.parseInt(k), (float) rr.optDouble(k)); }
+            d.readDetail(c2, o); // 조합 상세 칸 (나눈 본 파일이면 없어서 빈 값 → loadDetail 이 채움)
             JSONObject ps = o.optJSONObject("pos");
             if (ps != null) for (Iterator<String> it = ps.keys(); it.hasNext(); ) { String k = it.next(); c2.pos.put(k, ints(ps.getJSONArray(k))); }
-            c2.carousel = itemPs(o.optJSONArray("carousel"));
             c2.topItems = itemPs(o.optJSONArray("topItems"));
             JSONArray us = o.optJSONArray("unitStats");
             c2.unitStats = new Stat[us == null ? 0 : us.length()];
             for (int j = 0; j < c2.unitStats.length; j++) { JSONObject f = us.getJSONObject(j); Stat s = new Stat(); s.api = f.optString("u"); s.p = (float) f.optDouble("p"); s.avg = (float) f.optDouble("avg"); c2.unitStats[j] = s; }
-            JSONArray ts = o.optJSONArray("traitStats");
-            c2.traitStats = new TraitStat[ts == null ? 0 : ts.length()];
-            for (int j = 0; j < c2.traitStats.length; j++) {
-                JSONObject f = ts.getJSONObject(j); TraitStat s = new TraitStat(); s.trait = f.optString("t");
-                JSONArray lv = f.optJSONArray("lv"); int m = lv == null ? 0 : lv.length();
-                s.lv = new int[m]; s.n = new int[m]; s.avg = new float[m];
-                for (int q = 0; q < m; q++) { JSONObject l = lv.getJSONObject(q); s.lv[q] = l.optInt("l"); s.n[q] = l.optInt("n"); s.avg[q] = (float) l.optDouble("avg"); }
-                c2.traitStats[j] = s;
-            }
-            JSONArray co = o.optJSONArray("counters");
-            int cn = co == null ? 0 : co.length();
-            c2.counterId = new String[cn]; c2.counterD = new float[cn];
-            for (int j = 0; j < cn; j++) { JSONObject f = co.getJSONObject(j); c2.counterId[j] = f.optString("id"); c2.counterD[j] = (float) f.optDouble("d"); }
             JSONArray pr = o.optJSONArray("pro");
             c2.pro = new Pro[pr == null ? 0 : pr.length()];
             for (int j = 0; j < c2.pro.length; j++) {
@@ -549,7 +508,6 @@ final class Data {
                 for (int q = 0; q < tn2; q++) { JSONObject t2 = tiers.getJSONObject(q); p.tierLabel[q] = t2.optString("l"); p.tierAugs[q] = strs(t2.optJSONArray("a")); }
                 c2.pro[j] = p;
             }
-            c2.alts = stats(o.optJSONArray("alts"));
             JSONArray em = o.optJSONArray("embl");
             c2.embl = new Emb[em == null ? 0 : em.length()];
             for (int j = 0; j < c2.embl.length; j++) {
@@ -582,17 +540,12 @@ final class Data {
                 prev /= trn - 2; prevA /= trn - 2;
                 if (prev > 0) c2.rise = (rec / prev - 1f) + (prevA - recA) * 2f;
             }
-            JSONArray rsd = o.optJSONArray("rs");
-            int rsn = rsd == null ? 0 : rsd.length();
-            c2.rsRank = new String[rsn]; c2.rsN = new int[rsn]; c2.rsAvg = new float[rsn]; c2.rsPick = new float[rsn];
-            for (int j = 0; j < rsn; j++) { JSONArray x = rsd.getJSONArray(j); c2.rsRank[j] = x.optString(0); c2.rsN[j] = x.optInt(1); c2.rsAvg[j] = (float) x.optDouble(2); c2.rsPick[j] = (float) x.optDouble(3); }
             d.comps.add(c2);
             d.byId.put(c2.id, c2);
             // 다 옮긴 조합의 JSON 은 바로 놓아 줌: comps 가 JSON 트리(약 23MB)의 약 18MB 라, 읽는 동안 메모리 최고치가 그만큼 낮아짐
             cs.put(i, JSONObject.NULL);
         }
         root.remove("comps");
-        d.traitList = tL;
         JSONObject ui2 = root.optJSONObject("unitInfo");
         if (ui2 != null) for (Iterator<String> it = ui2.keys(); it.hasNext(); ) {
             String k = it.next(); JSONObject o = ui2.getJSONObject(k); UnitInfo x = new UnitInfo();
@@ -718,6 +671,110 @@ final class Data {
         return d;
     }
 
+    /** 조합 상세 화면만 쓰는 칸 (tools/split.mjs 의 DETAIL_KEYS). 칸이 없으면 빈 값 */
+    private void readDetail(Comp c2, JSONObject o) throws Exception {
+        String[] uL = unitList, tL = traitList;
+        c2.early.clear(); c2.options.clear(); c2.rerolls.clear();
+        JSONObject e = o.optJSONObject("early");
+        if (e != null) for (Iterator<String> it = e.keys(); it.hasNext(); ) {
+            String k = it.next(); JSONArray arr = e.getJSONArray(k);
+            Early[] es = new Early[arr.length()];
+            for (int j = 0; j < es.length; j++) {
+                JSONObject eo = arr.getJSONObject(j);
+                Early x = new Early(); x.u = strs(eo.optJSONArray("u")); x.avg = (float) eo.optDouble("avg"); x.win = (float) eo.optDouble("win"); x.n = eo.optInt("n");
+                es[j] = x;
+            }
+            c2.early.put(Integer.parseInt(k), es);
+        }
+        JSONObject op = o.optJSONObject("options");
+        if (op != null) for (Iterator<String> it = op.keys(); it.hasNext(); ) {
+            String k = it.next(); JSONArray arr = op.getJSONArray(k);
+            Opt[] os = new Opt[arr.length()];
+            for (int j = 0; j < os.length; j++) {
+                JSONObject oo = arr.getJSONObject(j);
+                Opt x = new Opt();
+                int[] ui = ints(oo.optJSONArray("u"));
+                x.u = new String[ui.length];
+                for (int q = 0; q < ui.length; q++) x.u[q] = ui[q] < uL.length ? uL[ui[q]] : "";
+                int[] ti = ints(oo.optJSONArray("t"));
+                x.t = ti; // (특성 번호*10 + 단계), tL 로 해석
+                int[] ei = ints(oo.optJSONArray("e"));
+                x.e = new String[ei.length];
+                for (int q = 0; q < ei.length; q++) x.e[q] = ei[q] < tL.length ? tL[ei[q]] : "";
+                x.avg = (float) oo.optDouble("avg"); x.n = oo.optInt("n");
+                os[j] = x;
+            }
+            c2.options.put(Integer.parseInt(k), os);
+        }
+        JSONArray fl = o.optJSONArray("finalLevels");
+        int fn = fl == null ? 0 : fl.length();
+        c2.finalLv = new int[fn]; c2.finalPct = new float[fn]; c2.finalAvg = new float[fn];
+        for (int j = 0; j < fn; j++) { JSONObject f = fl.getJSONObject(j); c2.finalLv[j] = f.optInt("lv"); c2.finalPct[j] = (float) f.optDouble("pct"); c2.finalAvg[j] = (float) f.optDouble("avg"); }
+        JSONArray lu = o.optJSONArray("levelUp");
+        int ln = lu == null ? 0 : lu.length();
+        c2.levelUpLv = new int[ln]; c2.levelUpAt = new String[ln];
+        for (int j = 0; j < ln; j++) { JSONObject f = lu.getJSONObject(j); c2.levelUpLv[j] = f.optInt("lv"); c2.levelUpAt[j] = f.optString("at"); }
+        JSONObject rr = o.optJSONObject("rerolls");
+        if (rr != null) for (Iterator<String> it = rr.keys(); it.hasNext(); ) { String k = it.next(); c2.rerolls.put(Integer.parseInt(k), (float) rr.optDouble(k)); }
+        c2.carousel = itemPs(o.optJSONArray("carousel"));
+        JSONArray ts = o.optJSONArray("traitStats");
+        c2.traitStats = new TraitStat[ts == null ? 0 : ts.length()];
+        for (int j = 0; j < c2.traitStats.length; j++) {
+            JSONObject f = ts.getJSONObject(j); TraitStat s = new TraitStat(); s.trait = f.optString("t");
+            JSONArray lv = f.optJSONArray("lv"); int m = lv == null ? 0 : lv.length();
+            s.lv = new int[m]; s.n = new int[m]; s.avg = new float[m];
+            for (int q = 0; q < m; q++) { JSONObject l = lv.getJSONObject(q); s.lv[q] = l.optInt("l"); s.n[q] = l.optInt("n"); s.avg[q] = (float) l.optDouble("avg"); }
+            c2.traitStats[j] = s;
+        }
+        JSONArray co = o.optJSONArray("counters");
+        int cn = co == null ? 0 : co.length();
+        c2.counterId = new String[cn]; c2.counterD = new float[cn];
+        for (int j = 0; j < cn; j++) { JSONObject f = co.getJSONObject(j); c2.counterId[j] = f.optString("id"); c2.counterD[j] = (float) f.optDouble("d"); }
+        c2.alts = stats(o.optJSONArray("alts"));
+        JSONArray rsd = o.optJSONArray("rs");
+        int rsn = rsd == null ? 0 : rsd.length();
+        c2.rsRank = new String[rsn]; c2.rsN = new int[rsn]; c2.rsAvg = new float[rsn]; c2.rsPick = new float[rsn];
+        for (int j = 0; j < rsn; j++) { JSONArray x = rsd.getJSONArray(j); c2.rsRank[j] = x.optString(0); c2.rsN[j] = x.optInt(1); c2.rsAvg[j] = (float) x.optDouble(2); c2.rsPick[j] = (float) x.optDouble(3); }
+    }
+
+    /**
+     * 나눈 본 파일이면 조합 상세(comps_detail.json)를 읽어 조합마다 채움 — 조합 상세를 처음 열 때 한 번, 백그라운드 스레드에서 부름.
+     * 본 파일과 날짜+시각이 다르거나 못 읽으면 상세 칸은 빈 채로 두고 detailError 에 안내 (다음에 데이터를 다시 읽을 때 또 해 봄)
+     */
+    void loadDetail(Context c) {
+        synchronized (detailLock) {
+            if (detailReady()) return;
+            try {
+                InputStream in = fromDownloaded ? new java.io.FileInputStream(Updater.detailFile(c)) : c.getAssets().open(Updater.DETAIL);
+                JSONObject root = new JSONObject(readText(in, 1 << 20));
+                JSONObject m = root.getJSONObject("meta");
+                // date·time 은 기간 파일을 덧씌웠어도 기본 파일과 같음 (overlayPeriod 가 같을 때만 덧씌움)
+                if (!date.equals(m.optString("date")) || !time.equals(m.optString("time"))) throw new Exception("조합 상세 날짜 불일치");
+                JSONObject dc = root.getJSONObject("comps");
+                for (Comp x : comps) {
+                    JSONObject o = dc.optJSONObject(x.id);
+                    if (o == null) continue;
+                    readDetail(x, o);
+                    dc.remove(x.id); // 다 옮긴 것은 바로 놓아 줌
+                }
+                detailError = null;
+            } catch (Throwable e) {
+                android.util.Log.w("FWData", "detail fail " + e);
+                detailError = e instanceof OutOfMemoryError ? "메모리가 모자라 조합 상세를 읽지 못했습니다" : "조합 상세 자료를 읽지 못했습니다";
+            }
+            detailDone = true;
+        }
+    }
+
+    /** 스트림을 끝까지 읽어 글자로 (닫음). bo.toString: 바이트를 한 번 더 복사(toByteArray)하지 않고 바로 글자로 바꿈 */
+    private static String readText(InputStream in, int size) throws java.io.IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream(size);
+        byte[] buf = new byte[1 << 16];
+        int n;
+        try { while ((n = in.read(buf)) > 0) bo.write(buf, 0, n); } finally { in.close(); }
+        return bo.toString("UTF-8");
+    }
+
     /**
      * 기간별 파일(data-<N>d.json)을 기본 data.json(root) 위에 덧씌움: meta(판 수·기간)·사전에 없는 이름·조합 요약 숫자·아이템 티어·콜라보.
      * 조합 상세·유닛 정보·증강 티어·보상표·정보 탭은 기본 것을 그대로 씀. 날짜+시각이 기본과 같을 때만, 성공하면 true
@@ -802,6 +859,8 @@ final class Data {
     }
 
     String[] traitList = new String[0];
+    /** 조합 선택지(options)의 유닛 번호 → 이름표 (uL) */
+    String[] unitList = new String[0];
 
     private static Stat[] stats(JSONArray a) {
         Stat[] r = new Stat[a == null ? 0 : a.length()];

@@ -36,6 +36,11 @@ $versionCode = [int]($now.ToString("yyMMdd")) * 100 + $now.Hour * 4 + [math]::Fl
 # 같은 15분 안에 또 배포해도 겹치지 않게: 마지막 배포 번호(app.json code)보다 작거나 같으면 +1
 try { $last = [int]((Get-Content (Join-Path $PSScriptRoot "..\app.json") -Raw -Encoding UTF8 | ConvertFrom-Json).code); if ($versionCode -le $last) { $versionCode = $last + 1 } } catch {}
 
+# 앱에 넣는 데이터를 나눈 모양으로: data.json(가벼운 본 파일) + comps_detail.json(조합 상세) — tools\split.mjs
+#  data 가지에서 받은 전부 든 data.json 이면 여기서 나눔. 짝이 안 맞으면 멈춤 (상세 화면이 비는 APK 를 만들지 않게)
+& node (Join-Path $PSScriptRoot "split.mjs") --assets
+if ($LASTEXITCODE) { throw "assets 데이터 나누기 실패" }
+
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$out\classes", "$out\dex" | Out-Null
 

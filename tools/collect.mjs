@@ -1,6 +1,6 @@
 // MyTFT - 통계 데이터 수집기 (원본: FreeWorld TFT)
 // 사용법: node tools/collect.mjs [--periods 3,1,7 | --days 3] [--rank EMERALD+] [--skip-icons] [--no-rank-split]
-// 결과: app/src/main/assets/data.json, app/src/main/assets/ranks.json(랭크별 통계), app/src/main/assets/icons/*, app/data.properties
+// 결과: app/src/main/assets/data.json(가벼운 본 파일) · comps_detail.json(조합 상세), app/src/main/assets/ranks.json(랭크별 통계), app/src/main/assets/icons/*, app/data.properties
 //  + 기간별 통계: tools/raw/periods/data-<N>d.json · ranks-<N>d.json (첫 기간 말고 나머지. 앱에 넣지 않고 publish.mjs 가 올림)
 //  - 기본은 3일(data.json·ranks.json, 예전 앱과 같은 모양) → 1일 → 7일 순서로 차례로 받음 (요청이 몰리지 않게)
 //  - --days N 을 주면 그 기간 하나만 받아 data.json 에 씀 (예전 방식)
@@ -11,6 +11,7 @@ import { SEASON, loadSeason } from "./season/config.mjs";
 import { collectInfo } from "./info.mjs";
 import { descText, statText } from "./desc.mjs";
 import * as delta from "./delta.mjs";
+import { split as splitData, DETAIL_FILE } from "./split.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ASSETS = path.join(ROOT, "app", "src", "main", "assets");
@@ -822,7 +823,12 @@ async function main(DAYS, overlay = false) {
     // 어제 대비 변화: 직전 배포본(data 가지 최신 판, 필요하면 그 앞 판)과 비교해 delta·deltaBase 칸을 붙임. 못 받으면 빼고 계속
     try { console.log(delta.describe(delta.attach(out, await prevData()))); }
     catch (e) { console.warn("  어제 대비 변화 실패 – 빼고 계속:", hide(e.message)); }
-    fs.writeFileSync(DATA_FILE, JSON.stringify(out));
+    // 앱에 넣는 것은 나눈 모양: data.json(가벼운 본 파일) + comps_detail.json(조합 상세 화면만 쓰는 칸, 앱이 상세를 열 때 읽음)
+    //  data 가지의 전부 든 data.json(예전 앱용)은 publish.mjs 가 둘을 합쳐 만듦 (tools/split.mjs)
+    const parts = splitData(out);
+    fs.writeFileSync(DATA_FILE, JSON.stringify(parts.core));
+    fs.writeFileSync(path.join(ASSETS, DETAIL_FILE), JSON.stringify(parts.detail));
+    console.log(`  ${DETAIL_FILE} ${(fs.statSync(path.join(ASSETS, DETAIL_FILE)).size / 1024).toFixed(0)} KB (조합 상세)`);
     fs.writeFileSync(path.join(ROOT, "app", "data.properties"), `dataDate=${date}\n`);
   }
   console.log(`  조합 ${comps.length}개 (상황별 ${comps.filter((c) => c.situ).length}개), 유닛 ${usedUnits.size}, 특성 ${usedTraits.size}, 아이템 ${usedItems.size}, 증강 ${usedAugs.size}, 판 수 ${totalGames.toLocaleString()}`);

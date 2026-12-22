@@ -2078,7 +2078,27 @@ final class Panel {
         return c;
     }
 
+    /** 조합 상세 칸을 읽고 있는 데이터 (나눈 데이터를 처음 열 때, 없으면 null) */
+    private Data detailLoadingFor;
+
+    /** 나눈 데이터: 조합 상세 칸을 처음 열 때 백그라운드에서 읽고 다시 그림 (읽는 동안 「불러오는 중」) */
+    private void loadDetailThen() {
+        setContent(Ui.text(ctx, "  조합 상세 불러오는 중...", 13, Ui.TX2, false));
+        Data d = data;
+        if (detailLoadingFor == d) return;
+        detailLoadingFor = d;
+        new Thread(() -> {
+            d.loadDetail(ctx.getApplicationContext());
+            main.post(() -> {
+                if (detailLoadingFor == d) detailLoadingFor = null;
+                if (d.detailError != null) toast(d.detailError);
+                if (root != null && data == d) render();
+            });
+        }, "fw-detail").start();
+    }
+
     private void renderDetail() {
+        if (!data.detailReady()) { loadDetailThen(); return; }
         Data.Comp c = data.byId.get(Prefs.compId);
         Set<String> stars = starSet(c);
         boolean wide = widthDp >= 460;

@@ -26,7 +26,9 @@ import java.util.Set;
 
 /**
  * 최신 통계 데이터를 받아 옵니다.
- * - GitHub 예약 작업이 매일 오전 중에 만든 data.json(gzip 전송 약 490KB), 랭크별 통계 ranks.json(있을 때만)과 새 아이콘만 받음
+ * - GitHub 예약 작업이 매일 오전 중에 만든 데이터(gzip 전송 약 490KB), 랭크별 통계 ranks.json(있을 때만)과 새 아이콘만 받음
+ *   데이터는 version.json 에 split 이 있으면 본 파일 core.json + 조합 상세 comps_detail.json (앱의 data.json · comps_detail.json 으로 저장),
+ *   없으면(예전 수집기) 전부 든 data.json. 서버의 data.json 은 예전 판 앱을 위해 계속 전부 든 모양으로 올라감
  *   (예약은 자정에 걸려 있지만 GitHub 이 늦게 돌려 실제로는 오전 중에 바뀜)
  * - 앱(버블)을 켤 때 확인(1시간에 한 번까지). 패널을 열 때는 작은 version.json 만 보고(3분에 한 번까지) 데이터가 새로우면 받음
  * - 받은 데이터는 이전 것을 덮어써서 용량이 늘지 않음. 실패하면 기존 데이터를 그대로 씀
@@ -42,6 +44,30 @@ final class Updater {
 
     static File dataFile(Context c) { return new File(c.getFilesDir(), "data.json"); }
 
+    /** 조합 상세 (나눈 데이터일 때 본 파일 data.json 과 짝). 서버·앱 assets 이름도 같음 (tools/split.mjs) */
+    static final String DETAIL = "comps_detail.json";
+
+    static File detailFile(Context c) { return new File(c.getFilesDir(), DETAIL); }
+
+    /**
+     * 받은 파일 앞부분(meta)의 날짜(·시각)가 맞고 끝이 잘리지 않았는지. 날짜 하나 보려고 전체를 JSON 으로 읽지 않음
+     * (data.json 은 글자로 바꾸고 JSON 트리를 만들면 수십 MB). 내용이 깨졌으면 Data.loadSafe 가 앱에 든 데이터로 돌림
+     */
+    private static boolean bodyMatches(byte[] b, String date, String time) {
+        if (b == null || b.length < 2) return false;
+        int e = b.length - 1;
+        while (e > 0 && (b[e] == ' ' || b[e] == '\n' || b[e] == '\r' || b[e] == '\t')) e--;
+        if (b[0] != '{' || b[e] != '}') return false;
+        String h = new String(b, 0, Math.min(b.length, 512), StandardCharsets.UTF_8);
+        return h.contains("\"date\":\"" + date + "\"") && (time == null || time.isEmpty() || h.contains("\"time\":\"" + time + "\""));
+    }
+
+    /** 받은 파일 앞부분의 시각 ("HH:mm", meta.time). 없으면 def */
+    private static String headTime(byte[] b, String def) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"time\":\"(\\d\\d:\\d\\d)\"").matcher(new String(b, 0, Math.min(b.length, 512), StandardCharsets.UTF_8));
+        return m.find() ? m.group(1) : def;
+    }
+
     static File iconDir(Context c) { return new File(c.getFilesDir(), "icons"); }
 
     /** 랭크별 통계 (내려받은 data.json 과 같은 날짜일 때만 씀) */
@@ -52,9 +78,7 @@ final class Updater {
         File dst = ranksFile(app);
         try {
             byte[] body = get(BASE + "ranks.json");
-            JSONObject test = new JSONObject(new String(body, StandardCharsets.UTF_8));
-            if (!date.equals(test.optString("date"))) throw new Exception("랭크 통계 날짜 불일치");
-            test = null;
+            if (!bodyMatches(body, date, null)) throw new Exception("랭크 통계 날짜 불일치");
             File tmp = new File(app.getFilesDir(), "ranks.tmp");
             write(tmp, body);
             if (dst.exists()) dst.delete();
@@ -132,13 +156,11 @@ final class Updater {
         File df = periodDataFile(app, days), rf = periodRanksFile(app, days);
         try {
             byte[] body = get(BASE + "data-" + days + "d.json");
-            JSONObject m = new JSONObject(new String(body, StandardCharsets.UTF_8)).getJSONObject("meta");
-            if (!date.equals(m.optString("date")) || (!time.isEmpty() && !time.equals(m.optString("time")))) throw new Exception("기간 데이터 날짜 불일치");
+            if (!bodyMatches(body, date, time)) throw new Exception("기간 데이터 날짜 불일치");
             byte[] rbody = null;
             if (withRanks) {
                 rbody = get(BASE + "ranks-" + days + "d.json");
-                JSONObject r = new JSONObject(new String(rbody, StandardCharsets.UTF_8));
-                if (!date.equals(r.optString("date")) || (!time.isEmpty() && !time.equals(r.optString("time")))) throw new Exception("기간 랭크 통계 날짜 불일치");
+                if (!bodyMatches(rbody, date, time)) throw new Exception("기간 랭크 통계 날짜 불일치");
             }
             File tmp = new File(app.getFilesDir(), "period.tmp");
             write(tmp, body);
@@ -435,12 +457,17 @@ final class Updater {
      */
     private static String downloadBase(Context app, SharedPreferences sp, JSONObject ver, String remote, String remoteTime, int period) throws Exception {
         String msg;
-        // 1) 데이터: 임시 파일로 받고 내용이 정상일 때만 교체
-        byte[] body = get(BASE + "data.json");
-        JSONObject test = new JSONObject(new String(body, StandardCharsets.UTF_8));
-        if (!remote.equals(test.getJSONObject("meta").optString("date"))) throw new Exception("데이터 날짜 불일치");
-        String gotTime = test.getJSONObject("meta").optString("time", remoteTime);
-        test = null;
+        // 1) 데이터: 임시 파일로 받고 날짜가 맞을 때만 교체.
+        //    나눈 데이터(version.json 의 split)면 가벼운 본 파일(core.json) + 조합 상세(comps_detail.json), 아니면 전부 든 data.json
+        boolean split = ver.optBoolean("split");
+        byte[] body = get(BASE + (split ? "core.json" : "data.json"));
+        if (!bodyMatches(body, remote, null)) throw new Exception("데이터 날짜 불일치");
+        String gotTime = headTime(body, remoteTime);
+        byte[] detail = null;
+        if (split) {
+            detail = get(BASE + DETAIL);
+            if (!bodyMatches(detail, remote, gotTime)) throw new Exception("조합 상세 날짜 불일치");
+        }
         // 2) 아이콘: 앱에 없고 아직 안 받은 것만 받음. 더 이상 안 쓰는 아이콘은 지움
         JSONArray icons = ver.optJSONArray("icons");
         Set<String> need = new HashSet<>();
@@ -456,6 +483,14 @@ final class Updater {
             got++;
         }
         clean(iconDir(app), iconDir(app), need);
+        // 조합 상세를 먼저 바꿈 (본 파일이 바뀌기 전에 짝이 준비되게). 전부 든 data.json 이면 옛 상세 파일은 지움
+        File df = detailFile(app);
+        if (detail != null) {
+            File dt = new File(app.getFilesDir(), "detail.tmp");
+            write(dt, detail);
+            if (df.exists()) df.delete();
+            if (!dt.renameTo(df)) throw new Exception("저장 실패");
+        } else df.delete();
         File tmp = new File(app.getFilesDir(), "data.tmp");
         write(tmp, body);
         File dst = dataFile(app);

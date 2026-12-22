@@ -1,6 +1,7 @@
 // 수집 결과를 배포용 폴더(out/)로 정리합니다.
 // out/version.json : 앱이 하루 한 번 확인하는 작은 파일 (날짜, 패치, 필요한 아이콘 목록)
-// out/data.json    : 앱 데이터
+// out/data.json    : 앱 데이터 (전부 든 예전 모양 — 예전 판 앱은 이것만 받음)
+// out/core.json · comps_detail.json : 같은 데이터를 나눈 것 (새 판 앱: 가벼운 본 파일 + 조합 상세, version.json 의 split)
 // out/ranks.json   : 랭크별 통계 (앱이 고른 랭크끼리 더함, 없어도 앱은 동작)
 // out/data-<N>d.json · ranks-<N>d.json : 기간별 통계 (1일·7일 등, 앱이 고른 기간만 받아 data.json 위에 덧씌움)
 //                    data.json 과 같은 날짜·시각이고 둘 다 있을 때만 올리고, version.json 의 periods 에 적음
@@ -8,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { merge, DETAIL_FILE } from "./split.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ASSETS = path.join(ROOT, "app", "src", "main", "assets");
@@ -16,7 +18,15 @@ const data = JSON.parse(fs.readFileSync(path.join(ASSETS, "data.json"), "utf8"))
 
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
-fs.copyFileSync(path.join(ASSETS, "data.json"), path.join(OUT, "data.json"));
+// 수집기가 나눠 둔 모양(meta.split)이면: 나눈 두 파일을 그대로 올리고, 예전 앱용 data.json 은 둘을 합쳐 만듦
+let isSplit = false;
+if (data.meta?.split) {
+  const detail = JSON.parse(fs.readFileSync(path.join(ASSETS, DETAIL_FILE), "utf8")); // 없거나 날짜가 다르면 멈춤 (예전 앱 data.json 을 못 만듦)
+  fs.writeFileSync(path.join(OUT, "data.json"), JSON.stringify(merge(data, detail)));
+  fs.copyFileSync(path.join(ASSETS, "data.json"), path.join(OUT, "core.json"));
+  fs.copyFileSync(path.join(ASSETS, DETAIL_FILE), path.join(OUT, DETAIL_FILE));
+  isSplit = true;
+} else fs.copyFileSync(path.join(ASSETS, "data.json"), path.join(OUT, "data.json"));
 // 랭크별 통계(있을 때만, 같은 날짜일 때만): 앱이 data.json 과 함께 받아 고른 랭크끼리 더함
 const RANKS = path.join(ASSETS, "ranks.json");
 let hasRanks = false;
@@ -58,11 +68,11 @@ for (const p of [...new Set(icons)]) {
   fs.copyFileSync(src, dst);
   kept.push(p);
 }
-const ver = { date: data.meta.date, time: data.meta.time || "", patch: data.meta.patch, games: data.meta.games, comps: data.comps.length, ranks: hasRanks, periods, icons: kept };
+const ver = { date: data.meta.date, time: data.meta.time || "", patch: data.meta.patch, games: data.meta.games, comps: data.comps.length, ranks: hasRanks, periods, ...(isSplit ? { split: true } : {}), icons: kept };
 // 새 버전 알림(app.json)과 공지(notice.json): 저장소에 파일이 있으면 앱이 받아서 보여줌
 for (const [key, file] of [["app", "app.json"], ["notice", "notice.json"], ["creator", "creator.json"]]) {
   const p = path.join(ROOT, file);
   if (fs.existsSync(p)) { try { const v = JSON.parse(fs.readFileSync(p, "utf8")); if (v && Object.keys(v).length) ver[key] = v; } catch (e) { console.warn(file + " 읽기 실패:", e.message); } }
 }
 fs.writeFileSync(path.join(OUT, "version.json"), JSON.stringify(ver));
-console.log(`배포 준비: ${ver.date} · ${ver.patch} 패치 · 조합 ${ver.comps}개 · 아이콘 ${kept.length}개${hasRanks ? " · 랭크별 통계 포함" : ""} · 기간 ${periods.join("·")}일`);
+console.log(`배포 준비: ${ver.date} · ${ver.patch} 패치 · 조합 ${ver.comps}개 · 아이콘 ${kept.length}개${hasRanks ? " · 랭크별 통계 포함" : ""}${isSplit ? " · 본 파일·조합 상세 나눔" : ""} · 기간 ${periods.join("·")}일`);

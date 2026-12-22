@@ -375,6 +375,93 @@ final class Widgets {
     }
 
     /** 동그란 버튼 안에 그리는 단순한 선 아이콘 (설정 톱니, 닫기, 뒤로) */
+    /**
+     * 가로 줄 (Ui.row 와 같음: 세로 가운데). 자식이 다 들어가면 보통 가로 줄과 똑같이 놓고,
+     * 넘칠 때만 (글자 「크게」·「아주 크게」의 좁은 패널) 뒤쪽 칸이 폭 0 으로 눌려 배경만 남는 대신
+     * dropOverflow=false 면 다음 줄로 넘기고, true 면 (한 줄만 쓰는 특성 칩 등) 다 안 들어가는 칸부터 그리지 않음.
+     * 즉 글자 있는 배경 칸이 자기 글자 폭보다 작아지지 않음
+     */
+    static final class WrapRow extends android.widget.LinearLayout {
+        final boolean dropOverflow; final int vg;
+        private boolean flow;
+        private final List<int[]> lines = new ArrayList<>(); // {첫 칸, 끝 칸(포함 안 함), 줄 높이}
+
+        WrapRow(Context c, boolean dropOverflow) {
+            super(c);
+            this.dropOverflow = dropOverflow; vg = Ui.dp(4);
+            setOrientation(HORIZONTAL);
+            setGravity(android.view.Gravity.CENTER_VERTICAL);
+        }
+
+        private static int hm(View v) {
+            ViewGroup.LayoutParams p = v.getLayoutParams();
+            return p instanceof MarginLayoutParams ? ((MarginLayoutParams) p).leftMargin + ((MarginLayoutParams) p).rightMargin : 0;
+        }
+
+        private static int vm(View v) {
+            ViewGroup.LayoutParams p = v.getLayoutParams();
+            return p instanceof MarginLayoutParams ? ((MarginLayoutParams) p).topMargin + ((MarginLayoutParams) p).bottomMargin : 0;
+        }
+
+        private static boolean spacer(View v) {
+            return v.getClass() == View.class && v.getLayoutParams() instanceof LayoutParams && ((LayoutParams) v.getLayoutParams()).weight > 0;
+        }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            flow = false;
+            int max = MeasureSpec.getSize(ws) - getPaddingLeft() - getPaddingRight();
+            int u = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            if (MeasureSpec.getMode(ws) != MeasureSpec.UNSPECIFIED) {
+                int sum = 0;
+                for (int i = 0; i < getChildCount(); i++) {
+                    View c = getChildAt(i);
+                    if (c.getVisibility() == GONE) continue;
+                    c.measure(u, u);
+                    sum += c.getMeasuredWidth() + hm(c);
+                }
+                flow = sum > max;
+            }
+            if (!flow) { super.onMeasure(ws, hs); return; }
+            lines.clear();
+            int x = 0, y = 0, lineH = 0, start = 0, usedW = 0;
+            boolean full = false;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                if (c.getVisibility() == GONE) continue;
+                if (spacer(c)) { c.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY)); continue; } // 단추를 오른쪽으로 미는 빈 칸: 줄바꿈 때는 없앰
+                c.measure(MeasureSpec.makeMeasureSpec(Math.max(0, max - hm(c)), MeasureSpec.AT_MOST), u);
+                int w = c.getMeasuredWidth() + hm(c), h = c.getMeasuredHeight() + vm(c);
+                if (x > 0 && x + w > max) {
+                    if (dropOverflow) { full = true; }
+                    if (!full) { lines.add(new int[]{start, i, lineH}); start = i; y += lineH + vg; x = 0; lineH = 0; }
+                }
+                if (full) { c.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY)); continue; }
+                x += w; usedW = Math.max(usedW, x); lineH = Math.max(lineH, h);
+            }
+            lines.add(new int[]{start, getChildCount(), lineH});
+            int w = MeasureSpec.getMode(ws) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(ws) : usedW + getPaddingLeft() + getPaddingRight();
+            setMeasuredDimension(w, y + lineH + getPaddingTop() + getPaddingBottom());
+        }
+
+        @Override protected void onLayout(boolean ch, int l, int t, int r, int b) {
+            if (!flow) { super.onLayout(ch, l, t, r, b); return; }
+            int y = getPaddingTop();
+            for (int[] ln : lines) {
+                int x = getPaddingLeft();
+                for (int i = ln[0]; i < ln[1]; i++) {
+                    View c = getChildAt(i);
+                    if (c.getVisibility() == GONE) continue;
+                    if (c.getMeasuredWidth() == 0 && c.getMeasuredHeight() == 0) { c.layout(0, 0, 0, 0); continue; } // 한 줄 모드에서 뺀 칸
+                    MarginLayoutParams p = (MarginLayoutParams) c.getLayoutParams();
+                    int cx = x + p.leftMargin, cy = y + (ln[2] - c.getMeasuredHeight() - p.topMargin - p.bottomMargin) / 2 + p.topMargin; // 줄 안 세로 가운데
+                    c.layout(cx, cy, cx + c.getMeasuredWidth(), cy + c.getMeasuredHeight());
+                    x = cx + c.getMeasuredWidth() + p.rightMargin;
+                }
+                y += ln[2] + vg;
+            }
+        }
+    }
+
     static final class Glyph extends View {
         final char kind; // 'g' 설정, 'x' 닫기, '<' 뒤로
         private final Path p = new Path();

@@ -61,7 +61,8 @@ final class Panel {
      * 좁은 패널 (글자 「아주 크게」·「크게」를 고른 휴대폰 세로, 작은 가로 패널): 한 줄에 다 안 들어가는 줄을 두 줄로 나눔.
      * 「보통」(배율 0.88)에서는 360dp 휴대폰도 폭이 395 이상이라 해당 없음 → 보통 화면은 그대로
      */
-    boolean narrow() { return widthDp < 380; }
+    /** 좁은 패널: 둘째 줄로 내리는 기준. 380 → 420 (12-22 「크게」 에서도 깨짐 — 411dp 폰 「크게」 ≈ 396) */
+    boolean narrow() { return widthDp < 380 || (Ui.scale > 0.9f && widthDp < 420); } // 「보통」은 전과 같게
 
     /** 시즌 전용 기능 화면 (세트 19: 콜라보). 데이터의 season.features 에 있을 때만 탭이 보임 */
     private final CollabFeature collab = new CollabFeature(this);
@@ -1183,7 +1184,7 @@ final class Panel {
             h.nameRow = Ui.row(ctx); h.nameRow.setGravity(Gravity.CENTER_VERTICAL);
             h.nameRow.addView(h.name);
             nameCol.addView(h.nameRow);
-            h.tags = Ui.row(ctx);
+            h.tags = new Widgets.WrapRow(ctx, false); // 넘치면 둘째 줄 (좁은 패널에서 태그가 배경만 남던 것)
             h.tags.setPadding(0, Ui.dp(3), 0, 0);
             nameCol.addView(h.tags);
             r.addView(nameCol, Ui.lp(Ui.dp(118), -2));
@@ -1192,7 +1193,7 @@ final class Panel {
             h.units.smallNames = true; // 초상화·아이템 아래 이름
             LinearLayout uc = Ui.col(ctx);
             uc.addView(h.units);
-            h.traits = Ui.row(ctx);
+            h.traits = new Widgets.WrapRow(ctx, true); // 한 줄만: 다 안 들어가는 칩부터 안 그림 (배경만 남던 것)
             uc.addView(h.traits, Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 0));
             r.addView(uc, Ui.lpw(0, -2, 1));
             LinearLayout st = Ui.col(ctx);
@@ -1225,7 +1226,7 @@ final class Panel {
             h.nameRow = Ui.row(ctx); h.nameRow.setGravity(Gravity.CENTER_VERTICAL);
             h.nameRow.addView(h.name);
             nameCol.addView(h.nameRow);
-            h.tags = Ui.row(ctx);
+            h.tags = new Widgets.WrapRow(ctx, false); // 넘치면 둘째 줄 (좁은 패널에서 태그가 배경만 남던 것)
             h.tags.setPadding(0, Ui.dp(4), 0, 0);
             nameCol.addView(h.tags);
             top.addView(nameCol, Ui.lpw(0, -2, 1));
@@ -1246,7 +1247,7 @@ final class Panel {
             h.units.oneLine = true;
             h.units.smallNames = true; // 초상화·아이템 아래 이름
             cardV.addView(h.units, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
-            h.traits = Ui.row(ctx);
+            h.traits = new Widgets.WrapRow(ctx, true); // 한 줄만: 다 안 들어가는 칩부터 안 그림 (배경만 남던 것)
             cardV.addView(h.traits, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
             FrameLayout wrap = new FrameLayout(ctx);
             wrap.setPadding(0, 0, 0, Ui.dp(8));
@@ -1543,7 +1544,7 @@ final class Panel {
             }
             if (rowL != null) for (int k = i % cols; k > 0 && k < cols; k++) rowL.addView(new View(ctx), Ui.lpw(0, 1, 1));
         }
-        LinearLayout bt = Ui.row(ctx);
+        LinearLayout bt = new Widgets.WrapRow(ctx, false); // 좁으면 취소·적용을 다음 줄로 (끝 단추가 눌려 배경만 남지 않게)
         bt.setGravity(Gravity.CENTER_VERTICAL);
         bt.setPadding(0, Ui.dp(6), 0, 0);
         if (data.multiRank()) {

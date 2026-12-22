@@ -688,7 +688,7 @@ final class MatchExtra {
             List<Map.Entry<String, int[]>> es = new ArrayList<>(cnt.entrySet());
             Collections.sort(es, (a, b) -> b.getValue()[0] - a.getValue()[0]);
             if (!es.isEmpty()) {
-                LinearLayout cr = Ui.row(x);
+                LinearLayout cr = new Widgets.WrapRow(x, false); // 좁으면 둘째 조합 태그를 다음 줄로
                 cr.setGravity(Gravity.CENTER_VERTICAL);
                 cr.setPadding(0, Ui.dp(6), 0, 0);
                 cr.addView(Ui.line(x, "자주 하는 조합  ", 11, Ui.TX3, false));

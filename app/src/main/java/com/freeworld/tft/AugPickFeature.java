@@ -374,7 +374,7 @@ final class AugPickFeature {
             }
         }
         // 표시: 추천 / 고정 조합 추천 / 인식 「?」
-        LinearLayout tags = Ui.row(p.ctx);
+        LinearLayout tags = new Widgets.WrapRow(p.ctx, false); // 칸이 좁아 「📌 …」 태그가 배경만 남으면 다음 줄로
         if (best) tags.addView(Ui.tag(p.ctx, "추천", Ui.GOOD), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
         List<String> pc = pr.get(api);
         if (pc != null) tags.addView(Ui.tag(p.ctx, "📌 " + pc.get(0) + (pc.size() > 1 ? " 외 " + (pc.size() - 1) : ""), Ui.AC), Ui.lpw(0, -2, 1));

@@ -1931,6 +1931,7 @@ final class Panel {
         v.addView(h);
 
         LinearLayout b = bodyCol();
+        ChampSkill.attach(this, b, u, du.name); // 맨 위 스킬 카드 (자료 못 받으면 안 보임)
         if (ui != null) {
             b.addView(statStrip(new String[][]{{Ui.f2(ui.avg), "평균 등수"}, {Ui.pct(ui.pick), "게임당 등장"}, {String.format(Locale.ROOT, "%,d", ui.n), "분석 판수"}},
                     new int[]{Ui.avgColor(ui.avg), Ui.TX, Ui.TX}), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, data.multiRank() ? 2 : 8));

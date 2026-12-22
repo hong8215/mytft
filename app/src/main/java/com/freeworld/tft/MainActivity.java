@@ -13,6 +13,7 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
     static final String ACTION_PICK_BUBBLE = "com.freeworld.tft.PICK_BUBBLE";
     private static final int REQ_PICK = 7;
+    private static final int REQ_NOTIFY = 8;
     private boolean askedPermission;
 
     @Override protected void onCreate(Bundle b) {
@@ -88,7 +89,38 @@ public class MainActivity extends Activity {
         if (askedPermission && Settings.canDrawOverlays(this)) launch();
     }
 
+    /**
+     * 안드로이드 13+: 알림 권한을 처음 한 번만 물음 (상주 알림의 「종료」 단추·설치 결과를 보이려면 필요).
+     * 거절해도 앱은 그대로 켜짐. 물었으면 true (결과가 오면 onRequestPermissionsResult 에서 마저 켬)
+     */
+    private boolean askNotifyOnce() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return false;
+        android.content.SharedPreferences sp = Updater.sp(this);
+        if (sp.getBoolean("askedNotify", false)) return false;
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+        sp.edit().putBoolean("askedNotify", true).apply();
+        try { requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY); return true; }
+        catch (Exception e) { return false; }
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req == REQ_NOTIFY) { asking = false; startOverlay(); }
+    }
+
+    private boolean asking; // 알림 권한 창을 띄운 중 (닫힐 때 onResume 으로 다시 들어와도 결과를 기다림)
+
     private void launch() {
+        if (asking) return;
+        if (askNotifyOnce()) { asking = true; return; }
+        startOverlay();
+    }
+
+    private boolean started; // 권한 창이 닫힐 때 onResume·결과 둘 다 와도 한 번만 켬
+
+    private void startOverlay() {
+        if (started) return;
+        started = true;
         Intent i = new Intent(this, OverlayService.class);
         if (OverlayService.running != null) i.setAction(OverlayService.ACTION_OPEN);
         startForegroundService(i);

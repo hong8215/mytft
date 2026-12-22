@@ -25,9 +25,10 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 하루 한 번, 앱(버블)을 켤 때만 최신 통계 데이터를 받아 옵니다.
- * - GitHub에서 매일 자정에 만든 data.json(압축 전송 약 250KB), 랭크별 통계 ranks.json(있을 때만)과 새 아이콘만 받음
- * - 패널을 열고 닫는 동안에는 통신하지 않음 (게임 중 통신 없음)
+ * 최신 통계 데이터를 받아 옵니다.
+ * - GitHub 예약 작업이 매일 오전 중에 만든 data.json(gzip 전송 약 490KB), 랭크별 통계 ranks.json(있을 때만)과 새 아이콘만 받음
+ *   (예약은 자정에 걸려 있지만 GitHub 이 늦게 돌려 실제로는 오전 중에 바뀜)
+ * - 앱(버블)을 켤 때 확인(1시간에 한 번까지). 패널을 열 때는 작은 version.json 만 보고(3분에 한 번까지) 데이터가 새로우면 받음
  * - 받은 데이터는 이전 것을 덮어써서 용량이 늘지 않음. 실패하면 기존 데이터를 그대로 씀
  */
 final class Updater {
@@ -96,7 +97,7 @@ final class Updater {
             if (d == want) has = true;
         }
         SharedPreferences.Editor e = sp.edit().putString("periods", ps != null && ps.length() > 1 ? b.toString() : "");
-        if (!has && want != 3) e.putInt("period", 3);
+        if (!has && want != 3) { e.putInt("period", 3); Prefs.period = 3; } // 화면 설정값도 같이 (안 바꾸면 Prefs.save 가 옛 기간을 다시 씀)
         e.apply();
     }
 
@@ -265,11 +266,11 @@ final class Updater {
     static void log(String m) { android.util.Log.i("FWUpdate", m); }
 
     /**
-     * 새 앱 판만 가볍게 확인: version.json(작음)만 받아 「새 버전」 띠 정보를 갱신. 데이터는 받지 않음.
-     * check() 의 1시간 제한 때문에 연달아 나온 판을 놓치던 것을 막으려고 패널을 열 때 부름 (10분에 한 번까지)
-     * 띠에 보일 판 번호가 바뀌었을 때만 changed 를 부름
+     * 패널을 열 때 가볍게 확인 (3분에 한 번까지): 배포 목록(releases API 한 번)으로 새 앱 판을, version.json(raw, 작음)으로 데이터 날짜를 봄.
+     * check() 의 1시간 제한 때문에 연달아 나온 판·늦게 나온 데이터를 놓치던 것을 막음.
+     * 띠에 보일 판 번호가 바뀌었을 때만 changed 를 부르고, version.json 의 데이터가 지금 것보다 새로우면 데이터를 받은 뒤 dataDone 을 부름
      */
-    static void checkApp(Context c, Runnable changed) {
+    static void checkApp(Context c, Runnable changed, Done dataDone) {
         Context app = c.getApplicationContext();
         SharedPreferences sp = sp(app);
         if (!sp.getBoolean("autoUpdate", true)) return;
@@ -278,22 +279,36 @@ final class Updater {
         sp.edit().putLong("lastAppCheckMs", now).apply();
         Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
+            JSONObject ver = null;
+            try {
+                ver = new JSONObject(new String(get(BASE + "version.json"), StandardCharsets.UTF_8)); // raw 주소: GitHub API 한도와 무관
+                try { savePeriods(sp, ver); } catch (Exception ignored) {} // 기간 목록도 같이 (기간 고르기 단추를 보일지)
+            } catch (Exception e) { log("checkApp version fail " + e); }
             try {
                 // 1) 배포 목록에서 바로 (올리자마자 보임). 2) 안 되면 데이터 가지의 version.json (수집 3분 + 중간 서버 캐시 5분 늦음)
                 JSONObject ap = latestApp();
-                if (ap == null) {
-                    JSONObject ver = new JSONObject(new String(get(BASE + "version.json"), StandardCharsets.UTF_8));
-                    ap = ver.optJSONObject("app");
-                    try { savePeriods(sp, ver); } catch (Exception ignored) {} // 기간 목록도 같이 (기간 고르기 단추를 보일지). 실패해도 판 확인은 계속
+                boolean fromRelease = ap != null;
+                if (ap == null && ver != null) ap = ver.optJSONObject("app");
+                long code = ap == null ? 0 : ap.optLong("code"), stored = sp.getLong("appCode", 0);
+                // 배포 목록은 그대로 믿고, 늦게 바뀌는 version.json 은 저장값보다 클 때만 (예전 판 번호로 덮어써 「새 버전」 띠가 사라지던 것 막음)
+                if (fromRelease ? code > 0 && code != stored : code > stored) {
+                    sp.edit().putLong("appCode", code).putString("appUrl", ap.optString("url"))
+                            .putString("appNotes", ap.optString("notes")).apply();
+                    log("checkApp code=" + code);
+                    UpdateInstaller.autoTick(app); // 새 판: Wi-Fi 면 미리 받아 두고, 쉬는 동안 설치
+                    if (changed != null) main.post(changed);
                 }
-                long code = ap == null ? 0 : ap.optLong("code");
-                if (code == sp.getLong("appCode", 0)) return;
-                sp.edit().putLong("appCode", code).putString("appUrl", ap == null ? "" : ap.optString("url"))
-                        .putString("appNotes", ap == null ? "" : ap.optString("notes")).apply();
-                log("checkApp code=" + code);
-                UpdateInstaller.autoTick(app); // 새 판: Wi-Fi 면 미리 받아 두고, 쉬는 동안 설치
-                if (changed != null) main.post(changed);
             } catch (Exception e) { log("checkApp fail " + e); }
+            // 데이터: version.json 의 날짜·시각이 지금 쓰는 데이터보다 새로우면 받음 (releases API 는 더 부르지 않음)
+            if (ver != null && dataDone != null) {
+                boolean dl = useDownloaded(app);
+                String local = dl ? sp.getString("fileDate", "") : bundledDate(app);
+                String localTime = dl ? sp.getString("fileTime", "") : bundledTime(app);
+                if (newer(ver.optString("date"), ver.optString("time"), local, localTime)) {
+                    log("checkApp: newer data " + ver.optString("date") + " " + ver.optString("time"));
+                    run(app, false, false, dataDone);
+                }
+            }
         }, "fw-app-check").start();
     }
 
@@ -331,15 +346,21 @@ final class Updater {
         } catch (Exception e) { log("latestApp fail " + e); return null; }
     }
 
-    static void check(Context c, boolean force, Done done) {
-        log("check force=" + force);
+    static void check(Context c, boolean force, Done done) { run(c, force, true, done); }
+
+    /**
+     * force: 설정의 「지금 확인」 (제한 없이). hourGate: 1시간 제한·배포 목록 확인을 할지 —
+     * 패널을 열 때(checkApp)는 이미 새 데이터를 확인했으므로 1시간 제한 없이 받고, releases API 도 다시 부르지 않음
+     */
+    private static void run(Context c, boolean force, boolean hourGate, Done done) {
+        log("check force=" + force + " gate=" + hourGate);
         Context app = c.getApplicationContext();
         SharedPreferences sp = sp(app);
         if (!force) {
             if (!sp.getBoolean("autoUpdate", true)) return;
-            // 새 데이터는 하루 한 번(자정) 만들어지므로, 앱을 켤 때 1시간에 한 번까지만 확인
+            // 새 데이터는 하루 한 번(오전 중) 만들어지므로, 앱을 켤 때 1시간에 한 번까지만 확인
             long last = sp.getLong("lastCheckMs", 0);
-            if (System.currentTimeMillis() - last < 60 * 60 * 1000L) { log("skip: checked recently"); return; }
+            if (hourGate && System.currentTimeMillis() - last < 60 * 60 * 1000L) { log("skip: checked recently"); return; }
             if (sp.getBoolean("wifiOnly", false) && !onWifi(app)) return;
         }
         if (running) return;
@@ -352,11 +373,15 @@ final class Updater {
                 String remote = ver.optString("date"), remoteTime = ver.optString("time");
                 // 새 버전 알림과 공지 (없으면 지움)
                 JSONObject ap = ver.optJSONObject("app"), nt = ver.optJSONObject("notice");
-                JSONObject la = latestApp(); // 배포 목록이 더 새 판이면 그것으로 (version.json 은 몇 분 늦음)
+                JSONObject la = force || hourGate ? latestApp() : null; // 배포 목록이 더 새 판이면 그것으로 (version.json 은 몇 분 늦음)
                 if (la != null && (ap == null || la.optLong("code") > ap.optLong("code"))) ap = la;
-                sp.edit()
-                        .putLong("appCode", ap == null ? 0 : ap.optLong("code")).putString("appUrl", ap == null ? "" : ap.optString("url"))
-                        .putString("appNotes", ap == null ? "" : ap.optString("notes"))
+                SharedPreferences.Editor ed = sp.edit();
+                // 배포 목록을 못 읽었으면 version.json 의 판 번호는 저장값보다 클 때만 (늦은 번호로 덮어쓰지 않게)
+                if (la != null || (ap != null && ap.optLong("code") > sp.getLong("appCode", 0))) {
+                    ed.putLong("appCode", ap == null ? 0 : ap.optLong("code")).putString("appUrl", ap == null ? "" : ap.optString("url"))
+                            .putString("appNotes", ap == null ? "" : ap.optString("notes"));
+                }
+                ed
                         .putString("noticeId", nt == null ? "" : nt.optString("id")).putString("noticeText", nt == null ? "" : nt.optString("text"))
                         .putString("noticeUrl", nt == null ? "" : nt.optString("url"))
                         .putString("creatorText", ver.optJSONObject("creator") == null ? "" : ver.optJSONObject("creator").optString("text"))
@@ -383,7 +408,7 @@ final class Updater {
                     if (period != 3 && remote.equals(local) && (remoteTime.isEmpty() || localTime.isEmpty() || remoteTime.equals(localTime))
                             && !periodFresh(app, period, remote, remoteTime, ver.optBoolean("ranks"))) {
                         if (fetchPeriodFiles(app, period, remote, remoteTime, ver.optBoolean("ranks"))) { cleanPeriods(app, period); msg += " · " + period + "일 통계 받음"; }
-                        else { sp.edit().putInt("period", 3).apply(); msg += " · " + period + "일 통계를 받지 못해 3일로 바꿈"; }
+                        else { sp.edit().putInt("period", 3).apply(); Prefs.period = 3; msg += " · " + period + "일 통계를 받지 못해 3일로 바꿈"; }
                         Data.reset();
                         changed = true;
                     }
@@ -445,7 +470,7 @@ final class Updater {
         String pmsg = "";
         if (period != 3) {
             if (fetchPeriodFiles(app, period, remote, gotTime, rk)) cleanPeriods(app, period);
-            else { cleanPeriods(app, -1); sp.edit().putInt("period", 3).apply(); pmsg = " · " + period + "일 통계를 받지 못해 3일로 바꿈"; }
+            else { cleanPeriods(app, -1); sp.edit().putInt("period", 3).apply(); Prefs.period = 3; pmsg = " · " + period + "일 통계를 받지 못해 3일로 바꿈"; }
         } else cleanPeriods(app, -1);
         sp.edit().putString("fileDate", remote).putString("fileTime", gotTime).apply();
         Data.reset();

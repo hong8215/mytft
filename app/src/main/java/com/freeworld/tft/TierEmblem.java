@@ -36,7 +36,8 @@ final class TierEmblem {
     private static final String BASE = "https://cdn.dak.gg/tft/images2/tft/tiers/";
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final android.util.LruCache<String, Bitmap> cache = new android.util.LruCache<>(24);
-    private static final Set<String> failed = new HashSet<>();                 // 이번 실행에서 못 받은 것 (다시 안 받음)
+    private static final Map<String, Long> failed = new HashMap<>();           // 못 받은 것 → 실패 시각 (5분 동안 다시 안 받음)
+    private static final long RETRY_MS = 5 * 60_000L;
     private static final Map<String, List<Runnable>> waiting = new HashMap<>(); // 받는 중인 것 → 다 받으면 할 일
 
     /** 그림 이름: challenger … iron, orange … gray, 그 외(배치 전) provisional */
@@ -84,7 +85,9 @@ final class TierEmblem {
     /** 저장소 → 없으면 내려받기. 끝나면 메인 스레드에서 done (실패면 안 부름) */
     private static void load(Context app, String k, Runnable done) {
         synchronized (waiting) {
-            if (failed.contains(k)) return;
+            Long ft = failed.get(k);
+            if (ft != null && System.currentTimeMillis() - ft < RETRY_MS) return;
+            failed.remove(k);
             List<Runnable> l = waiting.get(k);
             if (l != null) { l.add(done); return; }
             l = new ArrayList<>();
@@ -114,7 +117,7 @@ final class TierEmblem {
                 List<Runnable> l;
                 synchronized (waiting) {
                     l = waiting.remove(k);
-                    if (fb == null) failed.add(k);
+                    if (fb == null) failed.put(k, System.currentTimeMillis());
                 }
                 if (fb == null || l == null) return;
                 synchronized (cache) { cache.put(k, fb); }

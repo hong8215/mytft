@@ -660,6 +660,13 @@ final class Panel {
             bn.setOnClickListener(x -> { Prefs.banner = null; render(); });
             v.addView(bn, Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 6));
         }
+        if (data.loadError != null) { // 데이터를 못 읽었음 (빈 목록): 안내 + 눌러서 다시 읽기
+            TextView er = Ui.line(ctx, "! " + data.loadError, 12, Ui.BAD, true);
+            er.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(10), Ui.dp(6));
+            er.setBackground(Ui.round((Ui.BAD & 0x00FFFFFF) | 0x22000000, 8));
+            er.setOnClickListener(x -> { Data.reset(); setContent(Ui.text(ctx, "  데이터 불러오는 중...", 13, Ui.TX2, false)); reloadData(); });
+            v.addView(er, Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 6));
+        }
         View wn = notes.whatsNewCard(); // 새 판을 받은 뒤 처음 한 번만
         if (wn != null) v.addView(wn, Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 6));
         if (BuilderFeature.ID.equals(Prefs.mode)) { builder.renderList(v); return; }
@@ -2891,9 +2898,9 @@ final class Panel {
             get.setOnClickListener(x -> { UpdateInstaller.installNow(ctx, url); svc.closePanel(); }); // 앱이 직접 받아 설치 (실패하면 브라우저)
             dc.addView(get, Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 4));
         }
-        dc.addView(bullets("매일 자정에 통계 데이터가 새로 만들어집니다",
-                "앱을 켤 때 새 데이터가 있으면 받아 옵니다 (1시간에 한 번 확인)",
-                "게임 중에는 통신하지 않습니다"), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 2));
+        dc.addView(bullets("통계 데이터는 매일 오전 중에 새로 만들어집니다 (GitHub 예약이 늦게 돎)",
+                "앱을 켤 때(1시간에 한 번)와 패널을 열 때(3분에 한 번) 새 데이터가 있으면 받아 옵니다",
+                "내 아이디·즐겨찾기 새 판 확인은 화면이 켜져 있을 때 15분마다 합니다"), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 2));
         android.content.SharedPreferences usp = Updater.sp(ctx);
         dc.addView(settingRow("자동 업데이트", new String[]{"켜기", "끄기"}, usp.getBoolean("autoUpdate", true) ? 0 : 1,
                 i -> usp.edit().putBoolean("autoUpdate", i == 0).apply()), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
@@ -2971,7 +2978,7 @@ final class Panel {
             r.addView(del, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
             mc.addView(r);
         }
-        mc.addView(rowHint("새 판 알림: 앱이 켜져 있는 동안 15분마다 · 「방금 판 4등 · +23 LP」" + (ms.size() > 1 ? " (아이디 이름이 앞에 붙음)" : "")));
+        mc.addView(rowHint("새 판 알림: 화면이 켜져 있을 때 15분마다 · 「방금 판 4등 · +23 LP」" + (ms.size() > 1 ? " (아이디 이름이 앞에 붙음)" : "")));
     }
 
     interface IntAction { void run(int i); }

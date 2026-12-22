@@ -15,6 +15,7 @@ import java.util.Set;
 final class Icons {
     private static AssetManager am;
     private static java.io.File dl; // 내려받은 아이콘 폴더
+    private static java.io.File tint; // 등급 색으로 칠해 둔 증강 아이콘 (캐시 폴더 — 한 번 칠하면 다음부터 읽기만)
     private static final Set<String> missing = java.util.Collections.synchronizedSet(new HashSet<>()); // 미리 풀기 스레드와 같이 씀
     private static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(12 * 1024 * 1024) {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
@@ -23,6 +24,7 @@ final class Icons {
     static void init(Context c) {
         if (am == null) am = c.getApplicationContext().getAssets();
         if (dl == null) dl = Updater.iconDir(c.getApplicationContext());
+        if (tint == null) tint = new java.io.File(c.getApplicationContext().getCacheDir(), "augtint");
     }
 
     /** 내려받은 아이콘이 있으면 그것을, 없으면 앱에 들어 있는 아이콘을 엶 */
@@ -73,13 +75,39 @@ final class Icons {
         String key = "A" + (rarity == null ? "" : rarity) + api;
         Bitmap b = cache.get(key);
         if (b != null || missing.contains(key)) return b;
+        b = tinted(api, rarity, true);
+        if (b == null) { missing.add(key); return null; }
+        cache.put(key, b);
+        return b;
+    }
+
+    /** 칠해 둔 파일 (등급별) */
+    private static java.io.File tintFile(String api, String rarity) {
+        return tint == null ? null : new java.io.File(tint, (rarity == null ? "" : rarity) + "_" + api.toLowerCase(Locale.ROOT) + ".png");
+    }
+
+    /**
+     * 칠한 증강 아이콘: 칠해 둔 파일이 있으면 읽기만, 없으면 원본을 칠하고 파일로 남김.
+     * decode=false 면 파일만 만들고 그림은 돌려주지 않음 (미리 칠하기용, 메모리 캐시에 안 넣음)
+     */
+    private static Bitmap tinted(String api, String rarity, boolean decode) {
+        java.io.File tf = tintFile(api, rarity);
+        if (tf != null && tf.exists() && tf.length() > 0) {
+            if (!decode) return null;
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            Bitmap got = BitmapFactory.decodeFile(tf.getAbsolutePath(), o);
+            if (got != null) return got;
+            tf.delete(); // 깨진 파일: 아래에서 다시 칠함
+        }
+        Bitmap b;
         try (InputStream in = open('a', api)) {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inPreferredConfig = Bitmap.Config.ARGB_8888;
             o.inMutable = true;
             b = BitmapFactory.decodeStream(in, null, o);
         } catch (Exception e) { b = null; }
-        if (b == null) { missing.add(key); return null; }
+        if (b == null) return null;
         int[] dark, light;
         switch (rarity == null ? "" : rarity) {
             case "silver": dark = rgb(0x1B3354); light = rgb(0xE4F0FF); break;
@@ -100,14 +128,23 @@ final class Icons {
                 px[i] = (a << 24) | (r << 16) | (g << 8) | bl;
             }
             b.setPixels(px, 0, w, 0, 0, w, h);
+            if (tf != null) {
+                try {
+                    if (!tint.exists()) tint.mkdirs();
+                    java.io.File tmp = new java.io.File(tint, tf.getName() + ".tmp");
+                    try (java.io.FileOutputStream fo = new java.io.FileOutputStream(tmp)) { b.compress(Bitmap.CompressFormat.PNG, 100, fo); }
+                    if (!tmp.renameTo(tf)) tmp.delete();
+                } catch (Exception ignored) {}
+            }
         }
-        cache.put(key, b);
+        if (!decode) { b.recycle(); return null; }
         return b;
     }
 
     private static int[] rgb(int c) { return new int[]{(c >> 16) & 255, (c >> 8) & 255, c & 255}; }
 
-    static void trim() { cache.evictAll(); }
+    /** 메모리 캐시와 「없는 아이콘」 목록을 비움 (데이터를 내리거나 바꿀 때 — 새로 받은 아이콘을 다시 찾게) */
+    static void trim() { cache.evictAll(); missing.clear(); }
 
     private static boolean warmed;
 
@@ -116,7 +153,7 @@ final class Icons {
      * 앱이 켜져 있는 동안 한 번만. 게임과 CPU 를 다투지 않게 가장 낮은 우선순위로 돎 (부르는 스레드의 우선순위를 낮춤 — 전용 스레드에서만 부를 것)
      */
     static void warm(Data d) {
-        synchronized (Icons.class) { if (d == null || warmed) return; warmed = true; }
+        synchronized (Icons.class) { if (d == null || d.loadError != null || warmed) return; warmed = true; }
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_LOWEST);
         try {
             int n = Math.min(20, d.comps.size()); // 첫 화면에 보이는 조합 수보다 조금 넉넉히
@@ -129,6 +166,12 @@ final class Icons {
                     if (bs != null && bs.length > 0 && bs[0].items != null) for (String it : bs[0].items) get('i', it);
                 }
             }
-        } catch (Exception ignored) {}
+            // 증강 아이콘은 등급 색으로 칠하는 데 시간이 걸려 (화면에서 처음 볼 때 끊김) 여기서 미리 칠해 파일로 남김. 메모리 캐시엔 안 넣음
+            for (Data.Aug a : d.augs.values()) {
+                if (a == null || a.api == null) continue;
+                java.io.File tf = tintFile(a.api, a.rarity);
+                if (tf != null && !tf.exists()) tinted(a.api, a.rarity, false);
+            }
+        } catch (Throwable ignored) {}
     }
 }

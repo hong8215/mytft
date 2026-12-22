@@ -108,6 +108,9 @@ final class LeaderboardFeature {
         int total; boolean loading, board; String err; long at;
     }
     private static final Map<String, Names> names = new HashMap<>();
+
+    /** 데이터를 내릴 때 (OverlayService.releaseData): 찾아 둔 사람·이름 검색 결과를 버림. 상세 화면에 띄운 사람(pick)은 남김 */
+    static void dropCache() { people.clear(); names.clear(); }
     static final String BY_NAME = "https://tft.dakgg.io/api/v1/summoners-by-riotid/";
 
     /** 판 상세 (한 판의 8명) */
@@ -138,7 +141,7 @@ final class LeaderboardFeature {
         pick = (Who) a[0]; pickMatch = (Match) a[1];
     }
 
-    LeaderboardFeature(Panel p) { this.p = p; df = new DeckFinderFeature(p); RankerMine.live = this; }
+    LeaderboardFeature(Panel p) { this.p = p; df = new DeckFinderFeature(p); RankerMine.setLive(this); }
 
     private static SharedPreferences sp(Context c) { return c.getSharedPreferences("leaderboard", Context.MODE_PRIVATE); }
 
@@ -1647,7 +1650,7 @@ final class LeaderboardFeature {
             TextView ab = Ui.chip(p.ctx, f.al ? "🔔 새 판 알림 켬" : "🔕 새 판 알림", f.al);
             ab.setOnClickListener(x -> {
                 RankerMine.toggleAlert(p.ctx, w);
-                if (!f.al) p.toast("앱이 켜져 있는 동안 15분마다 새 판을 확인합니다");
+                if (!f.al) p.toast("화면이 켜져 있을 때 15분마다 새 판을 확인합니다");
                 drawDetail();
             });
             r.addView(ab, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));

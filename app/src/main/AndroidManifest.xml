@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.freeworld.tft">
 
-    <!-- 인터넷: 하루 한 번 앱을 켤 때만 최신 데이터를 받음 (게임 중 통신 없음) -->
+    <!-- 인터넷: 최신 데이터(하루 한 번 바뀜)·새 앱 판·내 아이디 새 판 확인 (화면이 켜져 있을 때) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- 앱 안에서 새 판 설치 (우리 GitHub 배포 파일만, 서명·판 번호 확인 뒤 PackageInstaller 세션) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 안드로이드 13+: 상주 알림(종료 단추)·설치 결과 알림을 보이려면 필요. 처음 켤 때 한 번 물음 (MainActivity) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:label="@string/app_name"

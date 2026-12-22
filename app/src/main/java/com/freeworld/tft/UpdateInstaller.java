@@ -248,27 +248,48 @@ final class UpdateInstaller {
 
     // ---------------- 설치 (PackageInstaller 세션) ----------------
 
-    /** 화면 스레드에서. auto=true 면 확인 창이 필요할 때 띄우지 않고 띠에서 직접 누르게 둠 */
+    private static final java.util.concurrent.atomic.AtomicBoolean committing = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * 어느 스레드에서 불러도 됨. auto=true 면 확인 창이 필요할 때 띄우지 않고 띠에서 직접 누르게 둠.
+     * 서명 확인·세션에 파일 복사(수십 MB)는 백그라운드 스레드에서, 세션 commit 만 화면 스레드에서 (화면이 멈추지 않게)
+     */
     private static void commit(Context app, boolean auto) {
-        PackageInstaller.Session session = null;
-        int id = -1;
-        try {
-            File f = apkFile(app);
-            if (readyCode(app) == 0) throw new Exception("받아 둔 파일 없음");
-            if (verify(app, f) <= 0) { f.delete(); throw new Exception("다시 확인에서 탈락"); }
-            PackageInstaller pi = app.getPackageManager().getPackageInstaller();
-            PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-            p.setAppPackageName(app.getPackageName());
-            p.setSize(f.length());
-            if (Build.VERSION.SDK_INT >= 31) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
-            id = pi.createSession(p);
-            session = pi.openSession(id);
-            try (InputStream in = new FileInputStream(f); OutputStream o = session.openWrite("base.apk", 0, f.length())) {
-                byte[] buf = new byte[1 << 16];
-                int n;
-                while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
-                session.fsync(o);
+        if (!committing.compareAndSet(false, true)) { log("commit: 이미 진행 중"); return; }
+        new Thread(() -> {
+            PackageInstaller.Session session = null;
+            int id = -1;
+            try {
+                File f = apkFile(app);
+                if (readyCode(app) == 0) throw new Exception("받아 둔 파일 없음");
+                if (verify(app, f) <= 0) { f.delete(); throw new Exception("다시 확인에서 탈락"); }
+                PackageInstaller pi = app.getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                p.setAppPackageName(app.getPackageName());
+                p.setSize(f.length());
+                if (Build.VERSION.SDK_INT >= 31) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                id = pi.createSession(p);
+                session = pi.openSession(id);
+                try (InputStream in = new FileInputStream(f); OutputStream o = session.openWrite("base.apk", 0, f.length())) {
+                    byte[] buf = new byte[1 << 16];
+                    int n;
+                    while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                    session.fsync(o);
+                }
+                final PackageInstaller.Session ss = session; final int sid = id;
+                main.post(() -> commitOnMain(app, ss, sid, auto));
+            } catch (Throwable e) {
+                committing.set(false);
+                log("commit fail " + e);
+                try { if (session != null) session.abandon(); } catch (Throwable ignored) {}
+                if (!auto) main.post(() -> { toast(app, "앱에서 설치하지 못해 브라우저로 엽니다"); openBrowser(app); });
             }
+        }, "fw-apk-commit").start();
+    }
+
+    /** 화면 스레드: 파일을 다 넣은 세션을 실제로 설치에 넘김 */
+    private static void commitOnMain(Context app, PackageInstaller.Session session, int id, boolean auto) {
+        try {
             // 설치하면 이 프로세스가 끝나므로, 버블이 켜져 있었는지 미리 적어 둠 (업데이트 뒤 다시 켜기)
             sp(app).edit().putBoolean("reopenBubble", OverlayService.running != null).commit();
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
@@ -280,9 +301,9 @@ final class UpdateInstaller {
             if (!auto) toast(app, "설치하는 중…");
         } catch (Throwable e) {
             log("commit fail " + e);
-            try { if (session != null) session.abandon(); } catch (Throwable ignored) {}
+            try { session.abandon(); } catch (Throwable ignored) {}
             if (!auto) { toast(app, "앱에서 설치하지 못해 브라우저로 엽니다"); openBrowser(app); }
-        }
+        } finally { committing.set(false); }
     }
 
     /** 설치 결과 (UpdateReceiver 가 부름) */

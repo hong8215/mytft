@@ -26,7 +26,8 @@ import java.util.regex.Pattern;
 /**
  * 순위 탭의 「내 아이디 · 즐겨찾기 · 새 판 알림 · 조합 성향」 (LeaderboardFeature 가 부름)
  *  - 저장: 작은 저장소 "leaderboard" 의 mine = [{r,n,t,al}] (최대 5, 예전 me 하나는 한 번 옮김), favs = [{r,n,t,al}], seen = {열쇠: 마지막으로 본 matchId}
- *  - 새 판 알림: 앱(오버레이)이 켜져 있는 동안 15분마다 + 패널을 열 때(2분에 한 번까지) 알림 켠 내 아이디와 알림 켠 즐겨찾기(5명까지)의
+ *  - 새 판 알림: 앱(오버레이)이 켜진 때부터 화면이 켜져 있는 동안 15분마다 (화면이 꺼져 있으면 건너뛰고, 켜질 때 15분 지났으면 한 번,
+ *    연달아 실패하면 30·60분으로 늘림) + 패널을 열 때(2분에 한 번까지) 알림 켠 내 아이디와 알림 켠 즐겨찾기(5명까지)의
  *    GET /matches?page=1&size=1 (한 판만) → 처음 보는 판이면 토스트 한 줄 「방금 판 4등 · +23 LP」 + 순위 탭 이름 옆 점.
  *    LP 변화는 랭크 판일 때만 GET /league-logs?size=1 (최근 2개가 옴) 의 차이. 실패는 조용히 넘김. 처음 등록했을 때는 알리지 않고 기억만
  *  - 조합 성향: 랭크 판만 matches?size=20 을 쪽 넘겨 최근 20/50판을 모아, 판마다 내 유닛과 앱 조합(data comps)의 유닛을 견줘
@@ -36,11 +37,18 @@ final class RankerMine {
     private static final Handler main = new Handler(Looper.getMainLooper());
     static final long CHECK_MS = 15 * 60_000L, OPEN_GAP_MS = 2 * 60_000L;
     static final int MAX_ALERT_FAVS = 5;
+    /** LP 기록이 이 판 것인지 볼 때의 여유 (기록 시각 ≥ 게임 시작 - 10분) */
+    static final long LP_SLACK_MS = 10 * 60_000L;
 
     /** 순위 탭 이름 옆 점 (새 판을 봤는데 아직 순위 탭을 안 열었음) */
     static volatile boolean badge;
-    /** 가장 최근에 만든 순위 탭 (새 판을 찾으면 화면을 다시 그리게) */
-    static LeaderboardFeature live;
+    /** 가장 최근에 만든 순위 탭 (새 판을 찾으면 화면을 다시 그리게). 약한 참조: 버린 패널 화면을 붙잡지 않게 */
+    private static java.lang.ref.WeakReference<LeaderboardFeature> live = new java.lang.ref.WeakReference<>(null);
+
+    static void setLive(LeaderboardFeature f) { live = new java.lang.ref.WeakReference<>(f); }
+
+    /** 패널 화면을 버릴 때 (OverlayService 가 데이터를 내릴 때) */
+    static void clearLive() { live.clear(); }
 
     // ================= 저장 =================
 
@@ -171,20 +179,44 @@ final class RankerMine {
 
     private static boolean loopOn, checking;
     private static long lastCheck;
+    private static int fails; // 연달아 실패한 횟수 (한 명도 못 받은 확인) → 간격 15·30·60분
     private static Context app;
+    static final long MAX_CHECK_MS = 60 * 60_000L;
+
+    /** 지금 간격: 15분, 연달아 실패하면 두 배씩 (최대 60분) */
+    private static long interval() { return Math.min(MAX_CHECK_MS, CHECK_MS << Math.min(fails, 2)); }
+
+    private static boolean screenOn(Context c) {
+        try { return ((android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE)).isInteractive(); } catch (Exception e) { return true; }
+    }
 
     private static final Runnable tick = new Runnable() {
         @Override public void run() {
             if (OverlayService.running == null || app == null) { loopOn = false; return; }
-            check(app);
+            // 화면이 꺼져 있으면 건너뜀 (켜질 때 onScreenOn 이 확인). 1분 여유: 15분 타이머가 살짝 일찍 와도 건너뛰지 않게
+            if (screenOn(app) && System.currentTimeMillis() - lastCheck >= interval() - 60_000L) check(app);
             main.postDelayed(this, CHECK_MS);
         }
     };
 
-    /** 패널을 열 때 (Panel.open/show): 15분 반복을 켜고, 2분 넘었으면 지금 한 번 확인 */
-    static void onPanelOpen(Context c) {
+    /** 앱(오버레이 서비스)이 켜질 때: 15분 반복을 바로 켬 (패널을 안 열어도 새 판 알림) */
+    static void start(Context c) {
         app = c.getApplicationContext();
         if (!loopOn) { loopOn = true; main.removeCallbacks(tick); main.postDelayed(tick, CHECK_MS); }
+    }
+
+    /** 앱을 끌 때 */
+    static void stop() { loopOn = false; main.removeCallbacks(tick); }
+
+    /** 화면이 켜질 때: 마지막 확인에서 지금 간격(15분~)이 지났으면 한 번 확인 */
+    static void onScreenOn(Context c) {
+        start(c);
+        if (System.currentTimeMillis() - lastCheck >= interval()) check(app);
+    }
+
+    /** 패널을 열 때 (Panel.open/show): 15분 반복을 켜고, 2분 넘었으면 지금 한 번 확인 */
+    static void onPanelOpen(Context c) {
+        start(c);
         if (System.currentTimeMillis() - lastCheck >= OPEN_GAP_MS) check(app);
     }
 
@@ -201,12 +233,14 @@ final class RankerMine {
         final boolean oneMine = ms0.size() == 1; final Set<String> fmk = mk;
         new Thread(() -> {
             List<String> msgs = new ArrayList<>(); List<String> fresh = new ArrayList<>();
+            int okN = 0; // 응답을 받은 사람 수 (0 이면 이번 확인은 실패로 셈)
             JSONObject seen;
             try { seen = new JSONObject(sp(c).getString("seen", "{}")); } catch (Exception e) { seen = new JSONObject(); }
             for (Id i : who) {
                 try {
                     String path = LeaderboardFeature.SUM + i.r + "/" + LeaderboardFeature.enc(i.n + "-" + i.t);
                     JSONObject g = LeaderboardFeature.get(path + "/matches?hl=ko&page=1&size=1");
+                    okN++;
                     JSONObject mine = null; JSONObject mt = null;
                     JSONArray ms = g.optJSONArray("matches");
                     String pu = puuidOf(g, i.n, i.t);
@@ -225,7 +259,8 @@ final class RankerMine {
                         try {
                             JSONArray ls = LeaderboardFeature.get(path + "/league-logs?queueId=1100&page=1&size=1&sort=desc").optJSONArray("summonerLeagueLogs");
                             JSONArray a = ls == null ? null : ls.optJSONArray(0), b = ls == null ? null : ls.optJSONArray(1);
-                            if (a != null && b != null && a.optLong(0) >= mt.optLong("gameCreatedAt")) {
+                            // LP 기록 시각이 게임 시작보다 앞설 때가 있음 (실측 최대 107초): 10분 여유를 둠
+                            if (a != null && b != null && a.optLong(0) >= mt.optLong("gameCreatedAt") - LP_SLACK_MS) {
                                 int va = ProfileViews.value(a.optString(1), a.optString(2), a.optInt(3)), vb = ProfileViews.value(b.optString(1), b.optString(2), b.optInt(3));
                                 if (va >= 0 && vb >= 0) lp = " · " + (va - vb > 0 ? "+" : "") + (va - vb) + " LP";
                             }
@@ -236,14 +271,16 @@ final class RankerMine {
                     fresh.add(i.key());
                 } catch (Exception ignore) { /* 실패는 조용히 */ }
             }
-            final JSONObject fs = seen;
+            final JSONObject fs = seen; final boolean failed = okN == 0;
             main.post(() -> {
                 checking = false;
+                fails = failed ? Math.min(fails + 1, 3) : 0;
                 sp(c).edit().putString("seen", fs.toString()).apply();
                 if (msgs.isEmpty()) return;
                 badge = true;
                 android.widget.Toast.makeText(c, "MyTFT: " + String.join(" / ", msgs), android.widget.Toast.LENGTH_LONG).show();
-                if (live != null) live.onNewGames(fresh);
+                LeaderboardFeature lf = live.get();
+                if (lf != null) lf.onNewGames(fresh);
             });
         }, "fw-mine-check").start();
     }

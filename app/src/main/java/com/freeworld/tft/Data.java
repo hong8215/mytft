@@ -307,22 +307,51 @@ final class Data {
         return any ? x : null;
     }
 
-    private static Data instance;
+    // volatile: peek·loaded 는 잠그지 않고 읽음. get 이 큰 파일을 읽는 동안(수 초) 같은 잠금을 기다리면 패널(메인 스레드)이 멈췄음
+    private static volatile Data instance;
 
-    static synchronized Data get(Context c) {
-        if (instance == null) {
-            try { instance = load(c); } catch (Exception e) { instance = new Data(); }
+    /** 데이터를 못 읽었을 때 화면에 보일 안내 (정상이면 null). 이 값이 있는 Data 는 빈 데이터 */
+    String loadError;
+
+    static Data get(Context c) {
+        Data d = instance;
+        if (d != null) return d;
+        synchronized (Data.class) {
+            if (instance == null) instance = loadSafe(c);
+            return instance;
         }
-        return instance;
+    }
+
+    /**
+     * 내려받은 데이터 → 실패하면 앱에 든 기본 data.json → 그것도 실패하면 빈 데이터 + 안내 문구.
+     * 메모리 부족(OutOfMemoryError)도 잡음 (게임이 메모리를 많이 쓰는 중이면 2.5MB 파일을 글자로 바꾸다 모자랄 수 있음)
+     */
+    private static Data loadSafe(Context c) {
+        boolean dl = false;
+        try { dl = Updater.useDownloaded(c); } catch (Throwable ignored) {}
+        Throwable first = null;
+        try { return load(c, false); } catch (Throwable e) { first = e; android.util.Log.w("FWData", "load fail " + e); }
+        if (dl && !(first instanceof OutOfMemoryError)) {
+            // 내려받은 파일이 깨졌음: 날짜를 지워 다음 확인 때 다시 받게 하고, 이번엔 앱에 든 데이터로
+            try { Updater.sp(c).edit().putString("fileDate", "").putString("fileTime", "").apply(); } catch (Throwable ignored) {}
+        }
+        if (dl || first instanceof OutOfMemoryError) {
+            try { return load(c, true); } catch (Throwable e) { first = e; android.util.Log.w("FWData", "asset load fail " + e); }
+        }
+        Data d = new Data();
+        d.loadError = first instanceof OutOfMemoryError
+                ? "메모리가 모자라 데이터를 읽지 못했습니다. 눌러서 다시 읽기"
+                : "데이터를 읽지 못했습니다. 눌러서 다시 읽기";
+        return d;
     }
 
     static boolean loaded() { return instance != null; }
 
     /** 읽어 둔 데이터 (없으면 null, 새로 읽지 않음) — 닫아 둔 패널을 다시 열 때 데이터가 바뀌었는지 볼 때 씀 */
-    static synchronized Data peek() { return instance; }
+    static Data peek() { return instance; }
 
     /** 새 데이터를 받은 뒤 다음에 패널을 열 때 다시 읽게 함 */
-    static synchronized void reset() { instance = null; }
+    static void reset() { instance = null; }
 
     private static String[] strs(JSONArray a) {
         if (a == null) return new String[0];
@@ -349,14 +378,14 @@ final class Data {
         return r;
     }
 
-    private static Data load(Context c) throws Exception {
+    /** assetsOnly: 내려받은 파일을 못 읽었을 때 앱에 들어 있는 기본 데이터로만 읽음 (기간 파일도 덧씌우지 않음) */
+    private static Data load(Context c, boolean assetsOnly) throws Exception {
         // 내려받은 최신 데이터가 있으면 그것을, 없으면 앱에 들어 있는 기본 데이터를 씀
-        InputStream in = Updater.useDownloaded(c) ? new java.io.FileInputStream(Updater.dataFile(c)) : c.getAssets().open("data.json");
+        InputStream in = !assetsOnly && Updater.useDownloaded(c) ? new java.io.FileInputStream(Updater.dataFile(c)) : c.getAssets().open("data.json");
         ByteArrayOutputStream bo = new ByteArrayOutputStream(1 << 20);
         byte[] buf = new byte[1 << 16];
         int n;
-        while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-        in.close();
+        try { while ((n = in.read(buf)) > 0) bo.write(buf, 0, n); } finally { in.close(); }
         // bo.toString: 받은 바이트를 한 번 더 복사(toByteArray, 2.5MB)하지 않고 바로 글자로 바꿈
         JSONObject root = new JSONObject(bo.toString("UTF-8"));
         bo = null;
@@ -366,7 +395,7 @@ final class Data {
         JSONObject meta0 = root.getJSONObject("meta");
         d.baseDays = meta0.optInt("days", 3);
         int want = Updater.sp(c).getInt("period", 3);
-        if (want != d.baseDays && !overlayPeriod(c, root, want)) {
+        if (!assetsOnly && want != d.baseDays && !overlayPeriod(c, root, want)) {
             Updater.sp(c).edit().putInt("period", d.baseDays).apply();
             Prefs.period = d.baseDays;
         }

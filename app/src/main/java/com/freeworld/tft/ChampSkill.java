@@ -54,7 +54,16 @@ final class ChampSkill {
     private static Map<String, Skill> byKey = new HashMap<>();
     private static Map<String, Skill> byName = new HashMap<>();
     private static final Set<String> loading = new HashSet<>();
-    private static final Set<String> failed = new HashSet<>(); // 이번 실행에서 못 받은 시즌 (다시 안 두드림)
+    private static final Map<String, Long> failed = new HashMap<>(); // 못 받은 시즌 → 실패 시각 (5분 동안 다시 안 두드림)
+    private static final long RETRY_MS = 5 * 60_000L;
+
+    private static boolean recentlyFailed(String season) {
+        Long t = failed.get(season);
+        if (t == null) return false;
+        if (System.currentTimeMillis() - t < RETRY_MS) return true;
+        failed.remove(season);
+        return false;
+    }
 
     private ChampSkill() {}
 
@@ -66,7 +75,7 @@ final class ChampSkill {
         body.addView(holder, Ui.lp(-1, -2));
         Skill s = find(season, api, name);
         if (s != null) { draw(p, holder, s); return; }
-        if (failed.contains(season)) return;
+        if (recentlyFailed(season)) return;
         Context app = p.ctx.getApplicationContext();
         load(app, season, () -> {
             if (holder.getParent() == null || !api.equals(Prefs.unitPick)) return; // 그새 다른 화면
@@ -115,7 +124,7 @@ final class ChampSkill {
             final boolean fok = ok;
             main.post(() -> {
                 synchronized (loading) { loading.remove(season); }
-                if (!fok) failed.add(season);
+                if (!fok) failed.put(season, System.currentTimeMillis());
                 else done.run();
             });
         }, "fw-skill").start();

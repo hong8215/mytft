@@ -187,39 +187,57 @@ final class CollabFeature {
             public Object getItem(int i) { return data.collabs.get(rows.get(i)); }
             public long getItemId(int i) { return rows.get(i); }
             public View getView(int i, View conv, ViewGroup parent) {
+                // 줄 모양은 그대로, 스크롤할 때 뷰를 새로 만들지 않고 다시 씀 (Holder)
                 int idx = rows.get(i);
                 Data.Collab c = data.collabs.get(idx);
-                FrameLayout wrap = new FrameLayout(p.ctx);
-                wrap.setPadding(0, 0, 0, Ui.dp(6));
-                LinearLayout cardV = Ui.col(p.ctx);
-                cardV.setBackground(Ui.round(Ui.CARD, 12));
-                cardV.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(6));
-                LinearLayout topr = Ui.row(p.ctx);
-                topr.addView(Ui.badge(p.ctx, c.tier));
-                LinearLayout nc = Ui.col(p.ctx);
-                nc.setPadding(Ui.dp(9), 0, Ui.dp(6), 0);
-                nc.addView(Ui.line(p.ctx, "콜라보 " + (idx + 1), 14, Ui.TX, true));
-                TextView st = Ui.line(p.ctx, "활성 시 등장 " + Ui.pct(c.f) + " · " + String.format(Locale.ROOT, "%,d", c.n) + "판", 10.5f, Ui.TX2, false);
-                st.setPadding(0, Ui.dp(3), 0, 0);
-                nc.addView(st);
-                topr.addView(nc, Ui.lpw(0, -2, 1));
-                LinearLayout stc = Ui.col(p.ctx);
-                stc.setGravity(Gravity.END);
-                TextView av = Ui.line(p.ctx, Ui.f2(c.avg), 17, Ui.avgColor(c.avg), true);
-                av.setGravity(Gravity.END);
-                stc.addView(av);
-                if (c.bpTop4.length > 0) {
-                    TextView t4 = Ui.line(p.ctx, "순방 " + Ui.pct0(c.bpTop4[0]), 10.5f, Ui.TX2, false);
-                    t4.setGravity(Gravity.END);
-                    stc.addView(t4);
-                }
-                topr.addView(stc);
-                cardV.addView(topr);
-                Widgets.IconRow ur = Widgets.units(p.ctx, data, c.units, 32, true, null, null, Prefs.collabPick);
-                for (Widgets.IconRow.E e : ur.es) if (e.hl) e.hlColor = COLOR;
-                cardV.addView(ur, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
-                wrap.addView(cardV);
-                return wrap;
+                RowHolder h;
+                if (conv == null || !(conv.getTag() instanceof RowHolder)) {
+                    h = new RowHolder();
+                    FrameLayout wrap = new FrameLayout(p.ctx);
+                    wrap.setPadding(0, 0, 0, Ui.dp(6));
+                    LinearLayout cardV = Ui.col(p.ctx);
+                    cardV.setBackground(Ui.round(Ui.CARD, 12));
+                    cardV.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(6));
+                    LinearLayout topr = Ui.row(p.ctx);
+                    h.badge = Ui.badge(p.ctx, c.tier);
+                    topr.addView(h.badge);
+                    LinearLayout nc = Ui.col(p.ctx);
+                    nc.setPadding(Ui.dp(9), 0, Ui.dp(6), 0);
+                    h.name = Ui.line(p.ctx, "", 14, Ui.TX, true);
+                    nc.addView(h.name);
+                    h.st = Ui.line(p.ctx, "", 10.5f, Ui.TX2, false);
+                    h.st.setPadding(0, Ui.dp(3), 0, 0);
+                    nc.addView(h.st);
+                    topr.addView(nc, Ui.lpw(0, -2, 1));
+                    LinearLayout stc = Ui.col(p.ctx);
+                    stc.setGravity(Gravity.END);
+                    h.av = Ui.line(p.ctx, "", 17, Ui.TX, true);
+                    h.av.setGravity(Gravity.END);
+                    stc.addView(h.av);
+                    h.t4 = Ui.line(p.ctx, "", 10.5f, Ui.TX2, false);
+                    h.t4.setGravity(Gravity.END);
+                    stc.addView(h.t4);
+                    topr.addView(stc);
+                    cardV.addView(topr);
+                    h.ur = Widgets.units(p.ctx, data, new String[0], 32, true, null, null, Prefs.collabPick);
+                    cardV.addView(h.ur, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+                    wrap.addView(cardV);
+                    wrap.setTag(h);
+                    conv = wrap;
+                } else h = (RowHolder) conv.getTag();
+                h.badge.setText(c.tier);
+                h.badge.setBackground(Ui.round(Ui.tierColor(c.tier), 7));
+                h.name.setText("콜라보 " + (idx + 1));
+                h.st.setText("활성 시 등장 " + Ui.pct(c.f) + " · " + String.format(Locale.ROOT, "%,d", c.n) + "판");
+                h.av.setText(Ui.f2(c.avg));
+                h.av.setTextColor(Ui.avgColor(c.avg));
+                if (c.bpTop4.length > 0) { h.t4.setText("순방 " + Ui.pct0(c.bpTop4[0])); h.t4.setVisibility(View.VISIBLE); }
+                else h.t4.setVisibility(View.GONE);
+                h.ur.es.clear();
+                for (String u : c.units) h.ur.es.add(Widgets.unitEntry(data, u, null, null, Prefs.collabPick));
+                for (Widgets.IconRow.E e : h.ur.es) if (e.hl) e.hlColor = COLOR;
+                h.ur.requestLayout(); h.ur.invalidate();
+                return conv;
             }
         });
         lv.setOnItemClickListener((pa, x, pos, id) -> { if (pos < lv.getHeaderViewsCount()) return; Prefs.collabIdx = rows.get(pos - lv.getHeaderViewsCount()); Prefs.collabLv = -1; Prefs.screen = ID; p.render(); });
@@ -231,6 +249,8 @@ final class CollabFeature {
             public void onScroll(AbsListView a2, int first, int vis, int total) { if (vis > 0) { Prefs.listPos = first; View c0 = a2.getChildAt(0); Prefs.listTop = c0 == null ? 0 : c0.getTop() - a2.getPaddingTop(); } }
         });
     }
+
+    private static final class RowHolder { TextView badge, name, st, av, t4; Widgets.IconRow ur; }
 
     void renderDetail() {
         Data data = p.data;

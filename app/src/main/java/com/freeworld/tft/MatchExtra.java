@@ -40,7 +40,7 @@ import java.util.concurrent.Executors;
  *  - 라운드 자료: lolchess 판 펼치기 「라운드 상세」와 같은 GET /summoners/{지역}/{이름-태그}/matches/{지역}/{matchId}/details?season={시즌}
  *    → matchRounds[] = {round, roundType{type PVP/PVE/Carousel}, outcome victory/defeat, streaks, rank, health, level, gold, reroll, opponent,
  *       rosters[[이름, 순위, 체력, 레벨]×8], shops, boards, damages}. DAK.GG 데스크톱 앱으로 기록한 판만 있음 (없으면 404 「summoner」/「match」 → 「자료 없음」)
- *  - 로비 정찰: 이 판 로비 7명 / 진행 중 게임(내 아이디로 GET /rpc/spectator/{지역}/{이름-태그}, retryAfter 면 기다렸다 다시) / 직접 입력(이름#태그 여러 줄, 최대 7명)
+ *  - 로비 정찰: 이 판 로비 7명 / 진행 중 게임(내 아이디로 GET /rpc/spectator/{지역}/{이름-태그}, retryAfter 면 기다렸다 같은 주소 다시 — 웹과 같음) / 직접 입력(이름#태그 여러 줄, 최대 7명)
  *    사람마다 /profile + /matches 1쪽(10판) = 요청 2개, 동시 3명까지
  */
 final class MatchExtra {
@@ -62,7 +62,10 @@ final class MatchExtra {
         load(m, d, refresh);
         String none = d.none ? " · 없음" : "";
         String[][] opts = {{"rank", "순위"}, {"round", "라운드 상세" + none}, {"graph", "라운드 그래프" + none}, {"reroll", "리롤 분석" + none}, {"scout", "로비 정찰"}};
-        box.addView(p.hscroll(p.chipRow(opts, tab, i -> tab = opts[i][0])), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+        LinearLayout chips = p.chipRow(opts, tab, i -> tab = opts[i][0]);
+        // 라운드 자료가 없는 판: 라운드 상세·그래프·리롤 칩을 흐리게 (자료가 없다고 확인된 때만. 불러오는 중·오류는 그대로)
+        if (d.none) for (int i = 1; i <= 3 && i < chips.getChildCount(); i++) chips.getChildAt(i).setAlpha(0.4f);
+        box.addView(p.hscroll(chips), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
         if ("rank".equals(tab)) return false;
         if ("scout".equals(tab)) { Scout.draw(p, m, box, refresh); return true; }
         LinearLayout c = p.card(box, "round".equals(tab) ? "라운드 상세" : "graph".equals(tab) ? "라운드 그래프" : "리롤 분석", who(m) + " 기준 · lolchess.gg 자료");
@@ -541,22 +544,25 @@ final class MatchExtra {
             }
         }
 
-        /** 진행 중 게임: GET /rpc/spectator/{지역}/{이름-태그}. retryAfter(ms) 가 오면 기다렸다 다시 (최대 4번). spectator 가 없으면 게임 중 아님.
+        /** 진행 중 게임: GET /rpc/spectator/{지역}/{이름-태그}. retryAfter(ms) 가 오면 기다렸다 다시 (최대 6번). spectator 가 없으면 게임 중 아님.
          *  (lolchess 프로필 화면과 같은 호출 — 이름 칸은 spectator.participants[].summoner.gameName/tagLine) */
         private static void findLive(RankerMine.Id me, Runnable refresh) {
             liveLoading = true; liveMsg = null;
             new Thread(() -> {
                 String msg = null; List<String[]> out = new ArrayList<>();
                 try {
+                    // 웹 관전 화면과 같은 순서: 같은 주소를 부르고, retryAfter(ms) 가 오면 그만큼 기다렸다 같은 주소를 다시 부름.
+                    // 끝 응답에 spectator 가 있으면 게임 중, retryAfter·spectator 둘 다 없으면({shard, name} 만) 게임 중 아님
                     JSONObject o = null;
-                    for (int k = 0; k < 4; k++) {
+                    for (int k = 0; k < 6; k++) {
                         o = get(LeaderboardFeature.SUM.replace("/summoners/", "/rpc/spectator/") + me.r + "/" + enc(me.n + "-" + me.t));
                         long ra = o.optLong("retryAfter", 0);
                         if (ra <= 0) break;
-                        Thread.sleep(Math.min(5000, ra));
+                        Thread.sleep(Math.max(500, Math.min(5000, ra)));
                     }
                     JSONObject sp = o == null ? null : o.optJSONObject("spectator");
-                    if (sp == null) msg = "지금 진행 중인 게임이 없습니다. (게임이 시작되고 1~2분 뒤부터 잡힘)";
+                    if (sp == null && o != null && o.optLong("retryAfter", 0) > 0) msg = "아직 확인 중입니다. 잠시 뒤 다시 눌러 주세요.";
+                    else if (sp == null) msg = "지금 진행 중인 게임이 없습니다. (게임이 시작되고 1~2분 뒤부터 잡힘)";
                     else {
                         JSONArray ps = sp.optJSONArray("participants");
                         int unknown = 0;

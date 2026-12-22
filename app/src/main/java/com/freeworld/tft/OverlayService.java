@@ -65,20 +65,23 @@ public class OverlayService extends Service {
         // 아이콘 풀기는 가장 낮은 우선순위로 (게임과 CPU 를 다투지 않게)
         new Thread(() -> { Data d = Data.get(getApplicationContext()); Icons.warm(d); }, "fw-data").start();
         ui.postDelayed(releaseData, RELEASE_AFTER_MS); // 켜 놓고 패널을 안 열면 미리 읽은 데이터도 내림
-        // 하루 한 번 최신 데이터 확인 (앱을 켤 때만. 패널 사용 중에는 통신하지 않음)
+        // 최신 데이터 확인 (앱을 켤 때. 1시간에 한 번까지). 패널을 열 때는 checkApp 이 새 데이터가 있을 때만 받음
         autoUpdate();
+        // 내 아이디·즐겨찾기 새 판 확인: 패널을 열지 않아도 화면이 켜져 있는 동안 15분마다
+        RankerMine.start(this);
     }
 
+    /** 새 데이터를 받은 뒤: 토스트·띠·알림 문구·열린 패널 다시 그리기 */
+    private final Updater.Done onData = (msg, changed) -> {
+        if (!changed) return;
+        android.widget.Toast.makeText(this, "MyTFT: " + msg, android.widget.Toast.LENGTH_LONG).show();
+        Prefs.banner = msg;
+        startAsForeground(); // 알림 문구에 새 데이터 날짜 표시
+        if (panel != null) panel.reloadData();
+    };
+
     /** 앱을 켤 때마다 호출. 실제 통신은 Updater가 1시간에 한 번까지만 함 */
-    void autoUpdate() {
-        Updater.check(this, false, (msg, changed) -> {
-            if (!changed) return;
-            android.widget.Toast.makeText(this, "MyTFT: " + msg, android.widget.Toast.LENGTH_LONG).show();
-            Prefs.banner = msg;
-            startAsForeground(); // 알림 문구에 새 데이터 날짜 표시
-            if (panel != null) panel.reloadData();
-        });
-    }
+    void autoUpdate() { Updater.check(this, false, onData); }
 
     private void startAsForeground() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -120,6 +123,8 @@ public class OverlayService extends Service {
         if (Settings.canDrawOverlays(this)) Updater.sp(this).edit().putBoolean("bubbleOn", false).apply(); // 사용자가 끈 것 (업데이트로 죽을 땐 여기 안 옴)
         closePanel();
         ui.removeCallbacks(autoInstall); // closePanel 이 다시 건 것까지 지움 (끈 뒤엔 자동 설치 안 함)
+        ui.removeCallbacks(releaseData); // 끈 뒤 늦게 돌아 다시 켠 서비스의 데이터를 내리지 않게 (Data·Icons 는 프로세스에 하나)
+        RankerMine.stop();
         if (screenRxOn) { try { unregisterReceiver(screenRx); } catch (Exception ignored) {} screenRxOn = false; }
         dropHidden();
         hideQuitMenu();
@@ -466,7 +471,16 @@ public class OverlayService extends Service {
     // 예전 1분: 게임 중 라운드마다 패널을 열면 매번 data.json(2.5MB)을 다시 읽어 한 번에 약 80MB 를 만들고 버려 GC 로 게임이 끊겼음.
     // → 한 판(약 30~40분) 동안 자주 여는 경우를 생각해 15분으로. 대신 휴대폰 메모리가 모자라다는 신호(onTrimMemory)가 오면 바로 내림
     // 닫아 둔 패널 화면(hidden)도 옛 데이터를 붙잡고 있으므로 데이터를 내릴 때 같이 버림
-    private final Runnable releaseData = () -> { if (panel == null) { dropHidden(); Data.reset(); Icons.trim(); } };
+    private final Runnable releaseData = () -> { if (panel == null) dropAll(); };
+
+    /** 데이터를 내릴 때 같이 버릴 것: 닫아 둔 화면·통계 데이터·아이콘 캐시·순위 탭 참조와 찾아 둔 사람 */
+    private void dropAll() {
+        dropHidden();
+        Data.reset();
+        Icons.trim();
+        RankerMine.clearLive();
+        LeaderboardFeature.dropCache();
+    }
     private static final long RELEASE_AFTER_MS = 15 * 60_000;
 
     @Override public void onTrimMemory(int level) {
@@ -476,9 +490,7 @@ public class OverlayService extends Service {
         // 안드로이드 14+ 는 RUNNING_* 신호를 보내지 않음 → 그때는 15분 타이머만으로 내림. 패널이 열려 있으면 쓰는 중이라 그대로 둠
         if (level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN && panel == null) {
             ui.removeCallbacks(releaseData);
-            dropHidden();
-            Data.reset();
-            Icons.trim();
+            dropAll();
         }
     }
 
@@ -486,7 +498,7 @@ public class OverlayService extends Service {
     // (바뀐 게 있을 때만 다시 그림 — Panel.show). 데이터를 내릴 때(15분·메모리 부족) 같이 버림
     private Panel hidden;
 
-    private void dropHidden() { if (hidden != null) { hidden.close(); hidden = null; } }
+    private void dropHidden() { if (hidden != null) { hidden.close(); hidden = null; RankerMine.clearLive(); } }
 
     // 앱 안 자동 업데이트: 화면이 꺼지고 30초 지난 뒤에만 설치 (게임 중 설치 방지). 패널도 닫힌 지 2분 넘어야 함
     private long lastPanelUseMs = System.currentTimeMillis();
@@ -501,6 +513,7 @@ public class OverlayService extends Service {
             } else {
                 screenOffAt = 0;
                 ui.removeCallbacks(autoInstall);
+                RankerMine.onScreenOn(c); // 꺼져 있는 동안 건너뛴 새 판 확인: 15분 지났으면 지금 한 번
             }
         }
     };
@@ -528,8 +541,8 @@ public class OverlayService extends Service {
         lastPanelUseMs = System.currentTimeMillis();
         if (hidden != null) { panel = hidden; hidden = null; panel.show(); }
         else { panel = new Panel(this); panel.open(); }
-        // 패널을 열 때 새 앱 판만 가볍게 확인 (작은 version.json 하나, 10분에 한 번까지). 데이터는 받지 않음
-        Updater.checkApp(this, () -> { if (panel != null) panel.render(); });
+        // 패널을 열 때 새 앱 판을 가볍게 확인 (3분에 한 번까지). version.json 의 데이터가 지금 것보다 새로우면 데이터도 받음
+        Updater.checkApp(this, () -> { if (panel != null) panel.render(); }, onData);
     }
 
     void closePanel() {

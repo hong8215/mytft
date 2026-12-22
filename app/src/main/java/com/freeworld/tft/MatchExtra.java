@@ -715,8 +715,8 @@ final class MatchExtra {
             c.addView(df.units(b), Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 0));
         }
 
-        private static DeckFinderFeature df; private static Panel dfP;
-        private static DeckFinderFeature deckView(Panel p) { if (df == null || dfP != p) { df = new DeckFinderFeature(p); dfP = p; } return df; }
+        // 패널마다 하나 (예전엔 정적 칸에 패널을 붙잡아 두어, 서비스를 끈 뒤에도 끈 패널·서비스가 메모리에 남았음)
+        private static DeckFinderFeature deckView(Panel p) { if (p.matchDeck == null) p.matchDeck = new DeckFinderFeature(p); return p.matchDeck; }
 
         private static JSONObject mainTrait(JSONObject g) {
             JSONArray tr = g.optJSONArray("traits");

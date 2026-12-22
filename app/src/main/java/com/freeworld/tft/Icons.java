@@ -166,6 +166,8 @@ final class Icons {
                     if (bs != null && bs.length > 0 && bs[0].items != null) for (String it : bs[0].items) get('i', it);
                 }
             }
+            // 유닛 탭은 초상화 60~100칸을 한 번에 그려, 처음 열 때 화면 스레드에서 하나씩 풀면 끊김 (72×72 한 장 약 20KB, 100장 약 2MB — 캐시 12MB 안)
+            for (String u : new java.util.ArrayList<>(d.unitInfo.keySet())) get('u', u);
             // 증강 아이콘은 등급 색으로 칠하는 데 시간이 걸려 (화면에서 처음 볼 때 끊김) 여기서 미리 칠해 파일로 남김. 메모리 캐시엔 안 넣음
             for (Data.Aug a : d.augs.values()) {
                 if (a == null || a.api == null) continue;

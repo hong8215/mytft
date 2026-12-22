@@ -276,10 +276,18 @@ final class Updater {
     }
 
     /** 설치된 앱의 버전 번호 (yyMMddHH) */
+    /** 지금 앱의 판 번호. 실행 중에는 바뀌지 않으므로 (새 판을 깔면 프로세스가 새로 뜸) 한 번만 물어봄 —
+     *  예전엔 조합 목록을 그릴 때마다(탭·필터 누를 때마다) 패키지 관리자에 시스템 호출 */
+    private static volatile long myCode;
+
     static long myVersionCode(Context c) {
+        long got = myCode;
+        if (got > 0) return got;
         try {
             android.content.pm.PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
-            return android.os.Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            got = android.os.Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            myCode = got;
+            return got;
         } catch (Exception e) { return 0; }
     }
 

@@ -82,6 +82,8 @@ final class Panel {
     private final DeckFinderFeature deckFinder = new DeckFinderFeature(this);
     /** 빌더 「스미치」: 스미치 해금 도우미 (SmeechFeature, lolchess 스미치 해금과 같은 계산) */
     private final SmeechFeature smeech = new SmeechFeature(this);
+    /** 순위 탭 판 상세(MatchExtra)의 덱 그리기 도우미 — 패널과 같이 버려짐 */
+    DeckFinderFeature matchDeck;
     void openSmeech() { itemAug.push(); Prefs.screen = SmeechFeature.ID; Prefs.tierQuery = ""; render(); }
     /** 조합 상세·빌더 「증강 비교」 (CompAugFeature): 조합 id 또는 빌더 판 유닛 — 뒤로 가기로 돌아옴 */
     private final CompAugFeature compAug = new CompAugFeature(this);
@@ -146,6 +148,7 @@ final class Panel {
     void open() {
         RankerMine.onPanelOpen(ctx); // 내 아이디·즐겨찾기 새 판 확인 (2분에 한 번까지, 15분 반복 켜기)
         root = new Root(ctx);
+        rootBgKey = null; // 새 창: 배경을 다시 입힘
         lp = new WindowManager.LayoutParams(100, 100, OverlayService.overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
@@ -298,11 +301,41 @@ final class Panel {
         if (focusable) main.postDelayed(unfocus, 250);
     }
 
+    /** 마지막으로 내용을 바꿨을 때의 화면 (다른 화면으로 넘어갈 때만 살짝 나타나게 — 같은 화면 안에서 고르기·검색은 그대로) */
+    private String contentKey = "";
+
+    private String contentKey() {
+        String s = Prefs.screen;
+        if ("list".equals(s)) return s + "|" + Prefs.mode;
+        if ("detail".equals(s)) return s + "|" + Prefs.compId;
+        if ("unit".equals(s)) return s + "|" + Prefs.unitPick;
+        if (ItemAugFeature.ITEM.equals(s)) return s + "|" + ItemAugFeature.itemPick;
+        if (ItemAugFeature.AUG.equals(s)) return s + "|" + ItemAugFeature.augPick;
+        return s;
+    }
+
     void setContent(View v) {
         root.removeAllViews();
-        root.setBackground(Ui.roundStroke((Ui.BG & 0x00FFFFFF) | ((Prefs.opacity * 255 / 100) << 24), Ui.LN, 14));
-        root.setClipToOutline(true);
+        // 배경은 테마·불투명도가 같으면 다시 만들지 않음
+        int bg = (Ui.BG & 0x00FFFFFF) | ((Prefs.opacity * 255 / 100) << 24);
+        String bk = bg + "|" + Ui.LN + "|" + Ui.density + "|" + Ui.scale;
+        if (!bk.equals(rootBgKey)) {
+            root.setBackground(Ui.roundStroke(bg, Ui.LN, 14));
+            root.setClipToOutline(true);
+            rootBgKey = bk;
+        }
         root.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        String k = contentKey();
+        if (!k.equals(contentKey)) { contentKey = k; fadeIn(v); }
+    }
+
+    private String rootBgKey;
+
+    /** 화면 전환: 내용만 130ms 동안 투명 → 보임 (패널 틀·배경은 그대로). 한 장으로 그려 두고 흐리게 하므로 가벼움 */
+    void fadeIn(View v) {
+        if (v == null) return;
+        v.setAlpha(0f);
+        v.animate().alpha(1f).setDuration(130).withLayer().start();
     }
 
     private void back() {
@@ -314,7 +347,11 @@ final class Panel {
     void render() {
         if (root == null || data == null) return;
         drawnKey = drawKey();
-        hideKeyboard();
+        // 키보드가 떠 있을 수 있는 건 입력 중(창이 입력을 받는 상태)일 때뿐: 아니면 키보드 닫기 요청(시스템 호출 2번)을 건너뜀
+        if (focusable) hideKeyboard();
+        // 검색칸 글자 바꿈 뒤 늦게 도는 목록 갱신·앞 화면의 목록 갱신은 버림 (새 화면이 필요하면 다시 정함)
+        main.removeCallbacks(tierRun);
+        tierRefresh = null;
         // 고른 랭크들을 합친 통계 적용 (랭크별 통계가 없는 데이터면 예전처럼 티어 하나). 같은 선택이면 아무것도 안 함
         data.applySelection(Prefs.rankSel, Prefs.rank);
         // 세트가 바뀌었으면 고정 조합·검색을 세트별로 나눔 (지난 세트 것은 보관)
@@ -1615,6 +1652,8 @@ final class Panel {
     // ================= 아이템 / 증강 티어 =================
 
     Runnable tierRefresh;
+    /** 검색칸 입력이 멈춘 뒤 한 번 도는 목록 갱신 (render 가 시작되면 취소) */
+    private final Runnable tierRun = () -> { if (root != null && tierRefresh != null) tierRefresh.run(); };
 
     /** 이름 검색칸 (초성 가능). 글자가 바뀌면 목록만 다시 그림 (tierRefresh) */
     View nameFilter(String hint) {
@@ -1640,7 +1679,14 @@ final class Panel {
         edit.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence q, int a, int b, int c) {}
             public void onTextChanged(CharSequence q, int a, int b, int c) {}
-            public void afterTextChanged(Editable q) { Prefs.tierQuery = q.toString().trim(); if (tierRefresh != null) tierRefresh.run(); }
+            public void afterTextChanged(Editable q) {
+                String nq = q.toString().trim();
+                if (nq.equals(Prefs.tierQuery)) return; // 한글 조합 중 같은 글자로 여러 번 불려도 한 번만
+                Prefs.tierQuery = nq;
+                // 글자마다 바로 다시 그리지 않고 입력이 100ms 멈추면 한 번 (한글은 자모마다 불려 「가」 한 글자에 2~3번 다시 그렸음)
+                main.removeCallbacks(tierRun);
+                main.postDelayed(tierRun, 100);
+            }
         });
         sb.addView(edit, Ui.lpw(0, -2, 1));
         TextView clr = Ui.line(ctx, "지우기", 12, Ui.TX2, false);
@@ -1833,6 +1879,27 @@ final class Panel {
         return chip;
     }
 
+    /**
+     * 증강 탭 순서: 같은 티어 안에서는 실버 → 골드 → 프리즘, 그 안에서는 이름 가나다순.
+     * 예전엔 검색 글자·필터를 바꿀 때마다 한국어 정렬기(Collator)를 새로 만들어 다시 정렬했음 → 데이터가 같으면 한 번만
+     */
+    private List<Data.AugTier> augOrder;
+    private Object augOrderFor;
+
+    private List<Data.AugTier> augOrder() {
+        if (augOrder != null && augOrderFor == data.augTiers) return augOrder;
+        java.text.Collator ko = java.text.Collator.getInstance(java.util.Locale.KOREAN);
+        List<Data.AugTier> l = new ArrayList<>(data.augTiers);
+        Collections.sort(l, (x, y) -> {
+            int rx = rarityRank(x.rarity), ry = rarityRank(y.rarity);
+            if (rx != ry) return rx - ry;
+            Data.Aug ax = data.augs.get(x.aug), ay = data.augs.get(y.aug);
+            return ko.compare(ax == null ? x.aug : ax.name, ay == null ? y.aug : ay.name);
+        });
+        augOrder = l; augOrderFor = data.augTiers;
+        return l;
+    }
+
     private void renderAugTiers(LinearLayout v) {
         LinearLayout top = Ui.col(ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
@@ -1870,7 +1937,7 @@ final class Panel {
             Map<String, List<Data.AugTier>> by = new LinkedHashMap<>();
             for (String t : new String[]{"S", "A", "B", "C", "D"}) by.put(t, new ArrayList<>());
             int shownN = 0;
-            for (Data.AugTier a : data.augTiers) {
+            for (Data.AugTier a : augOrder()) { // 미리 (등급 → 이름) 순으로 줄 세운 목록이라 티어별로 나눠 담기만 하면 됨
                 if (!"all".equals(Prefs.augRarity) && !Prefs.augRarity.equals(a.rarity)) continue;
                 if (!"all".equals(Prefs.augRound) && !Arrays.asList(a.rounds).contains(Prefs.augRound)) continue;
                 if (!"all".equals(Prefs.augTag) && !Arrays.asList(a.tags).contains(Prefs.augTag)) continue;
@@ -1879,14 +1946,6 @@ final class Panel {
                 List<Data.AugTier> l = by.get(a.tier);
                 if (l != null) { l.add(a); shownN++; }
             }
-            // 같은 티어 안에서는 실버 → 골드 → 프리즘, 그 안에서는 이름 가나다순
-            java.text.Collator ko = java.text.Collator.getInstance(java.util.Locale.KOREAN);
-            for (List<Data.AugTier> l : by.values()) Collections.sort(l, (x, y) -> {
-                int rx = rarityRank(x.rarity), ry = rarityRank(y.rarity);
-                if (rx != ry) return rx - ry;
-                Data.Aug ax = data.augs.get(x.aug), ay = data.augs.get(y.aug);
-                return ko.compare(ax == null ? x.aug : ax.name, ay == null ? y.aug : ay.name);
-            });
             for (Map.Entry<String, List<Data.AugTier>> e : by.entrySet()) {
                 if (e.getValue().isEmpty()) continue;
                 LinearLayout row = Ui.row(ctx);
@@ -1915,6 +1974,41 @@ final class Panel {
 
     // ================= 유닛 (챔피언별 삼신기·덱) =================
 
+    /** 유닛 탭 순서 (코스트 → 이름). 예전엔 검색 글자·코스트 칩마다 다시 정렬 → 데이터가 같으면 한 번만 */
+    private List<String> unitOrder;
+    private Object unitOrderFor;
+
+    private List<String> unitOrder() {
+        if (unitOrder != null && unitOrderFor == data) return unitOrder;
+        List<String> us = new ArrayList<>(data.unitInfo.keySet());
+        Collections.sort(us, (x, y) -> {
+            Data.Unit ux = data.units.get(x), uy = data.units.get(y);
+            int cx = ux == null ? 0 : ux.cost, cy = uy == null ? 0 : uy.cost;
+            return cx != cy ? cx - cy : unitName(x).compareTo(unitName(y));
+        });
+        unitOrder = us; unitOrderFor = data;
+        return us;
+    }
+
+    /**
+     * 유닛 탭 초상화 칸 (모양은 예전 그대로). 검색 글자 하나·코스트 칩 하나 바꿀 때마다 60여 칸을 새로 만들던 것을
+     * 증강 칩처럼 데이터·테마·글자 크기가 같으면 만든 칸을 다시 씀
+     */
+    private final Map<String, View> unitCells = new java.util.HashMap<>();
+    private Object unitCellsFor;
+
+    private View unitCell(String u) {
+        Object key = java.util.Arrays.asList(data, Prefs.dark, Prefs.gray, Ui.scale, Ui.density);
+        if (!key.equals(unitCellsFor)) { unitCells.clear(); unitCellsFor = key; }
+        View got = unitCells.get(u);
+        if (got != null) return got;
+        Widgets.IconRow ic = new Widgets.IconRow(ctx, 38, true);
+        ic.es.add(Widgets.unitEntry(data, u, null, null, null));
+        ic.setOnClickListener(x -> itemAug.openUnit(u));
+        unitCells.put(u, ic);
+        return ic;
+    }
+
     private void renderUnits(LinearLayout v) {
         LinearLayout top = Ui.col(ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
@@ -1929,12 +2023,7 @@ final class Panel {
         sv.addView(body);
         tierRefresh = () -> {
             body.removeAllViews();
-            List<String> us = new ArrayList<>(data.unitInfo.keySet());
-            Collections.sort(us, (x, y) -> {
-                Data.Unit ux = data.units.get(x), uy = data.units.get(y);
-                int cx = ux == null ? 0 : ux.cost, cy = uy == null ? 0 : uy.cost;
-                return cx != cy ? cx - cy : unitName(x).compareTo(unitName(y));
-            });
+            List<String> us = unitOrder();
             int lastCost = -1, shown = 0;
             Widgets.Flow fl = null;
             for (String u : us) {
@@ -1948,9 +2037,8 @@ final class Panel {
                     fl = new Widgets.Flow(ctx, 6, 6);
                     body.addView(fl);
                 }
-                Widgets.IconRow ic = new Widgets.IconRow(ctx, 38, true);
-                ic.es.add(Widgets.unitEntry(data, u, null, null, null));
-                ic.setOnClickListener(x -> itemAug.openUnit(u));
+                View ic = unitCell(u);
+                if (ic.getParent() instanceof ViewGroup) ((ViewGroup) ic.getParent()).removeView(ic); // 앞 목록에서 떼어 다시 씀
                 fl.addView(ic);
                 shown++;
             }
@@ -2122,6 +2210,8 @@ final class Panel {
     private void renderDetail() {
         if (!data.detailReady()) { loadDetailThen(); return; }
         Data.Comp c = data.byId.get(Prefs.compId);
+        if (reuseDetailShell(c)) return;
+        String shellKey = detailShellKey(c);
         Set<String> stars = starSet(c);
         boolean wide = widthDp >= 460;
         LinearLayout v = Ui.col(ctx);
@@ -2211,25 +2301,70 @@ final class Panel {
         // 탭 (밑줄 강조)
         LinearLayout tabs = Ui.row(ctx);
         tabs.setPadding(Ui.dp(4), 0, Ui.dp(4), 0);
+        HorizontalScrollView tabsScroll = hscroll(tabs);
+        v.addView(tabsScroll);
+        v.addView(Ui.divider(ctx));
+
+        // 탭 내용 자리: 탭을 바꾸거나 탭 안에서 고를 때는 이 자리만 다시 채움 (머리줄·덱은 그대로 둠)
+        FrameLayout bodyHost = new FrameLayout(ctx);
+        v.addView(bodyHost, Ui.lpw(-1, 0, 1));
+        detailShell = v; detailTabs = tabs; detailTabsScroll = tabsScroll; detailBody = bodyHost; detailCode = code;
+        detailShellKey = shellKey;
+        drawDetailTabs(c);
+        drawDetailBody(c, null);
+        setContent(v);
+        // 고른 탭이 가로로 가려져 있으면 보이게 (좁은 화면에서 「카운터」를 고른 뒤 다시 그리면 왼쪽 끝으로 돌아가 안 보이던 것)
+        TextView sel = detailTabSel;
+        if (sel != null) tabsScroll.post(() -> { if (sel.getRight() > tabsScroll.getWidth()) tabsScroll.scrollTo(sel.getLeft() - Ui.dp(24), 0); });
+    }
+
+    // ---- 조합 상세: 머리줄·덱은 두고 탭·내용만 다시 그리기 ----
+    // 예전엔 탭을 누르거나 탭 안의 레벨·보드를 고를 때마다 머리줄(단추 폭을 재는 측정 포함)·덱까지 전부 새로 만듦
+
+    private View detailShell;
+    private String detailShellKey;
+    private LinearLayout detailTabs;
+    private HorizontalScrollView detailTabsScroll;
+    private FrameLayout detailBody;
+    private TextView detailCode, detailTabSel;
+    private String detailBodyTab;
+
+    /** 머리줄·덱 모양을 바꾸는 것들: 조합·고정 여부·패널 크기·랭크·기간·테마·글자 크기 (drawnKey) · 데이터 */
+    private String detailShellKey(Data.Comp c) {
+        return c.id + "|" + Prefs.pins.contains(c.id) + "|" + widthDp + "|" + heightDp + "|" + drawnKey + "|" + System.identityHashCode(data);
+    }
+
+    /** 지금 붙어 있는 조합 상세 틀을 그대로 쓸 수 있으면 탭·내용만 다시 그리고 true */
+    private boolean reuseDetailShell(Data.Comp c) {
+        if (detailShell == null || detailShell.getParent() != root || !detailShellKey(c).equals(detailShellKey)) return false;
+        if (detailCode != null) detailCode.setText("📋 팀코드"); // 예전처럼 다시 그리면 「✓ 복사됨」은 원래 글자로
+        boolean tabChanged = !Prefs.tab.equals(detailBodyTab);
+        drawDetailTabs(c);
+        drawDetailBody(c, tabChanged ? null : detailBody.getChildAt(0));
+        if (tabChanged) fadeIn(detailBody.getChildAt(0));
+        return true;
+    }
+
+    private void drawDetailTabs(Data.Comp c) {
         String[][] ts = {{"options", "선택지 & 빠른 시작"}, {"items", "유닛 & 아이템"}, {"traits", "특성 & 통계"},
                 {"pro", "프로 증강 & 팁"}, {"counters", "카운터"}};
         boolean valid = false;
         for (String[] t : ts) if (t[0].equals(Prefs.tab)) valid = true;
         if (!valid) Prefs.tab = "options";
+        detailTabs.removeAllViews();
+        detailTabSel = null;
         for (String[] t : ts) {
             boolean on = t[0].equals(Prefs.tab);
             TextView tv = Ui.line(ctx, t[1], 12.5f, on ? Ui.AC : Ui.TX2, on);
             tv.setPadding(Ui.dp(10), Ui.dp(7), Ui.dp(10), Ui.dp(9));
-            if (on) tv.setBackground(Ui.underline(Ui.AC));
-            tv.setOnClickListener(x -> { Prefs.tab = t[0]; Prefs.boardPick = -1; render(); });
-            tabs.addView(tv);
+            if (on) { tv.setBackground(Ui.underline(Ui.AC)); detailTabSel = tv; }
+            tv.setOnClickListener(x -> { if (t[0].equals(Prefs.tab)) return; Prefs.tab = t[0]; Prefs.boardPick = -1; render(); });
+            detailTabs.addView(tv);
         }
-        v.addView(hscroll(tabs));
-        v.addView(Ui.divider(ctx));
+    }
 
-        ScrollView sv = new ScrollView(ctx);
-        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        sv.setFillViewport(true);
+    /** 탭 내용. old = 같은 탭을 다시 그릴 때 앞의 내용 (스크롤 위치를 이어 받음 — 예전엔 탭 안에서 고르면 맨 위로 튐) */
+    private void drawDetailBody(Data.Comp c, View old) {
         View body;
         switch (Prefs.tab) {
             case "items": body = tabItems(c); break;
@@ -2238,9 +2373,20 @@ final class Panel {
             case "counters": body = tabCounters(c); break;
             default: body = tabOptions(c);
         }
-        if ("options".equals(Prefs.tab)) v.addView(body, Ui.lpw(-1, 0, 1)); // 선택지 탭은 안에서 따로 스크롤 (배치 고정)
-        else { sv.addView(body); v.addView(sv, Ui.lpw(-1, 0, 1)); }
-        setContent(v);
+        View put;
+        if ("options".equals(Prefs.tab)) put = body; // 선택지 탭은 안에서 따로 스크롤 (배치 고정)
+        else {
+            ScrollView sv = new ScrollView(ctx);
+            sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            sv.setFillViewport(true);
+            sv.addView(body);
+            int y = old instanceof ScrollView ? old.getScrollY() : 0;
+            if (y > 0) sv.post(() -> sv.scrollTo(0, y));
+            put = sv;
+        }
+        detailBody.removeAllViews();
+        detailBody.addView(put, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        detailBodyTab = Prefs.tab;
     }
 
     // 선택지 탭 왼쪽 목록의 스크롤 위치 (선택을 바꿔 다시 그려도 그 자리에 머물게)

@@ -77,6 +77,12 @@ final class Panel {
     /** 빌더 「스미치」: 스미치 해금 도우미 (SmeechFeature, lolchess 스미치 해금과 같은 계산) */
     private final SmeechFeature smeech = new SmeechFeature(this);
     void openSmeech() { itemAug.push(); Prefs.screen = SmeechFeature.ID; Prefs.tierQuery = ""; render(); }
+    /** 조합 상세·빌더 「증강 비교」 (CompAugFeature): 조합 id 또는 빌더 판 유닛 — 뒤로 가기로 돌아옴 */
+    private final CompAugFeature compAug = new CompAugFeature(this);
+    void openCompAug(String compId, java.util.Collection<String> units) {
+        if (compId != null) CompAugFeature.forComp(compId); else CompAugFeature.forBoard(units);
+        itemAug.push(); Prefs.screen = CompAugFeature.ID; Prefs.tierQuery = ""; render();
+    }
     /** 순위 탭: 사람 상세 (최근 10판) — 뒤로 가기로 순위표로 */
     void openRanker() { itemAug.push(); Prefs.screen = LeaderboardFeature.DETAIL; render(); }
     View rootView() { return root; }
@@ -314,6 +320,7 @@ final class Panel {
         else if (ItemAugFeature.ITEM.equals(Prefs.screen) && itemAug.hasItem()) itemAug.renderItem();
         else if (ItemAugFeature.AUG.equals(Prefs.screen) && itemAug.hasAug()) itemAug.renderAug();
         else if (AugPickFeature.ID.equals(Prefs.screen)) augPick.render();
+        else if (CompAugFeature.ID.equals(Prefs.screen) && CompAugFeature.ready(data)) compAug.render();
         else if (DeckFinderFeature.ID.equals(Prefs.screen) && DeckFinderFeature.available(data)) deckFinder.render();
         else if (SmeechFeature.ID.equals(Prefs.screen) && SmeechFeature.available(data)) smeech.render();
         else if (LeaderboardFeature.DETAIL.equals(Prefs.screen) && LeaderboardFeature.pick != null) leaderboard.renderDetail();
@@ -2091,6 +2098,10 @@ final class Panel {
         TextView toBuilder = Ui.button(ctx, "빌더로");
         toBuilder.setOnClickListener(x -> { BuilderFeature.importComp(ctx, data, c); toast("빌더로 가져왔습니다"); render(); });
         if (shortH()) h.addView(toBuilder, Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
+        // 증강 비교: 이 조합에서 증강 2~3개를 골라 비교 (CompAugFeature)
+        TextView augCmp = Ui.button(ctx, "증강 비교");
+        augCmp.setOnClickListener(x -> openCompAug(c.id, null));
+        if (shortH()) h.addView(augCmp, Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
         h.addView(circleBtn("✕", x -> svc.closePanel()));
         v.addView(h);
 
@@ -2106,6 +2117,7 @@ final class Panel {
         st.addView(statMini(Ui.pct(c.win), "승률", Ui.TX));
         st.addView(statMini(Ui.pct(c.top4), "순방률", Ui.TX));
         if (!shortH()) st.addView(toBuilder, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        if (!shortH()) st.addView(augCmp, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
         deck.addView(st, wide ? Ui.lp(-2, -2) : Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 0));
         if (!shortH()) v.addView(deck); // 낮은 화면: 덱은 배치판·유닛 탭에서 보이므로 생략
 

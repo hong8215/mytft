@@ -761,6 +761,11 @@ final class BuilderFeature {
         simBox.addView(t);
         Set<String> mine = mine();
         if (mine.isEmpty()) { simBox.addView(p.note("챔피언을 담으면 가장 많이 겹치는 통계 조합을 보여 줍니다.")); return; }
+        // 증강 비교: 지금 판(겹치는 통계 조합 자료)으로 증강 2~3개 비교 (CompAugFeature)
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        TextView augCmp = Ui.button(ctx, "증강 비교");
+        augCmp.setOnClickListener(x -> p.openCompAug(null, mine));
+        t.addView(augCmp, Ui.margins(Ui.lp(-2, -2), 6, 0, 4, 0));
         List<Object[]> hits = new ArrayList<>();
         for (Data.Comp c : data.comps) {
             if (c.situ && !Prefs.situ && !Prefs.pins.contains(c.id)) continue; // 조합 목록의 「상황별 조합」 설정을 따름

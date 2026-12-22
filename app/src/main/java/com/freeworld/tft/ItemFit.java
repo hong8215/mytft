@@ -266,11 +266,21 @@ final class ItemFit {
         float total;
     }
 
+    /** 추천에서 뺄 적은 표본: 조합 판 수 가운데값에 대한 비율 */
+    static final float MIN_N_FRAC = 0.25f;
+
     /** 고른 상징·아이템에 맞는 조합 (자료가 바뀌거나 고른 것이 바뀌면 다시 계산) */
     static List<Fit> fits(Data d, List<String> es, List<String> owned, Map<String, Integer> parts) {
         List<Fit> rs = new ArrayList<>();
         boolean hasItems = !owned.isEmpty() || !parts.isEmpty();
+        // 추천할 만한 덱만 (12-22 사용자: 판이 너무 적거나 D 티어인 덱을 소개하는 건 이상함)
+        //  - D 티어 뺌 · 판 수가 조합 판 수 가운데값의 MIN_N_FRAC 보다 적으면 뺌 (랭크를 바꿔도 같은 기준이 되게 비율로)
+        List<Integer> ns = new ArrayList<>();
+        for (Data.Comp c : d.comps) ns.add(c.n);
+        Collections.sort(ns);
+        int minN = ns.isEmpty() ? 0 : Math.round(ns.get(ns.size() / 2) * MIN_N_FRAC);
         for (Data.Comp c : d.comps) {
+            if ("D".equals(c.tier) || c.n < minN) continue;
             Fit f = new Fit();
             f.c = c;
             if (!es.isEmpty()) f.v = ValueUp.compute(d, c, es);

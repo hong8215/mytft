@@ -2922,6 +2922,8 @@ final class Panel {
                 "앱을 켤 때(1시간에 한 번)와 패널을 열 때(3분에 한 번) 새 데이터가 있으면 받아 옵니다",
                 "내 아이디·즐겨찾기 새 판 확인은 화면이 켜져 있을 때 15분마다 합니다"), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 2));
         android.content.SharedPreferences usp = Updater.sp(ctx);
+        dc.addView(settingRow("절전 모드", new String[]{"끄기", "켜기"}, Prefs.saver ? 1 : 0, i -> { Prefs.saver = i == 1; Prefs.save(); }));
+        dc.addView(rowHint("켜면 내 아이디·즐겨찾기 새 판은 패널을 열 때만 확인하고, 새 판 자동 설치는 충전 중에만 합니다. 끄면 화면이 켜져 있을 때 15분마다 확인합니다."));
         dc.addView(settingRow("자동 업데이트", new String[]{"켜기", "끄기"}, usp.getBoolean("autoUpdate", true) ? 0 : 1,
                 i -> usp.edit().putBoolean("autoUpdate", i == 0).apply()), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         dc.addView(settingRow("받는 조건", new String[]{"항상", "Wi-Fi만"}, usp.getBoolean("wifiOnly", false) ? 1 : 0,

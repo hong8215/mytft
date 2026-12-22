@@ -147,6 +147,7 @@ final class UpdateInstaller {
             if (Build.VERSION.SDK_INT < 31) return;                           // 12 미만은 늘 확인 창이 떠서 자동 설치 안 함 (띠에서 눌러 설치)
             if (sp(app).getLong("autoNeedsTap", 0) == readyCode(app)) return; // 이 판은 확인이 필요하다고 이미 나옴 → 띠에서 직접
             if (!app.getPackageManager().canRequestPackageInstalls()) return;
+            if (Prefs.saver && !charging(app)) return; // 절전 모드: 충전 중일 때만 자동 설치 (화면이 꺼질 때마다 다시 확인됨)
             OverlayService s = OverlayService.running;
             if (s == null) return; // 버블을 끈 뒤에는 자동 설치하지 않음 (다음에 켤 때)
             long off = s.screenOffMs();
@@ -155,6 +156,10 @@ final class UpdateInstaller {
             if (wait > 0) { s.scheduleAutoInstall(wait + 1000); return; }
             commit(app, true);
         } catch (Throwable e) { log("tryAutoInstall fail " + e); }
+    }
+
+    private static boolean charging(Context c) {
+        try { return ((android.os.BatteryManager) c.getSystemService(Context.BATTERY_SERVICE)).isCharging(); } catch (Exception e) { return true; }
     }
 
     private static boolean unmetered(Context c) {

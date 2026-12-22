@@ -194,7 +194,7 @@ final class RankerMine {
         @Override public void run() {
             if (OverlayService.running == null || app == null) { loopOn = false; return; }
             // 화면이 꺼져 있으면 건너뜀 (켜질 때 onScreenOn 이 확인). 1분 여유: 15분 타이머가 살짝 일찍 와도 건너뛰지 않게
-            if (screenOn(app) && System.currentTimeMillis() - lastCheck >= interval() - 60_000L) check(app);
+            if (!Prefs.saver && screenOn(app) && System.currentTimeMillis() - lastCheck >= interval() - 60_000L) check(app); // 절전 모드면 반복 확인 안 함 (패널 열 때만)
             main.postDelayed(this, CHECK_MS);
         }
     };
@@ -211,7 +211,7 @@ final class RankerMine {
     /** 화면이 켜질 때: 마지막 확인에서 지금 간격(15분~)이 지났으면 한 번 확인 */
     static void onScreenOn(Context c) {
         start(c);
-        if (System.currentTimeMillis() - lastCheck >= interval()) check(app);
+        if (!Prefs.saver && System.currentTimeMillis() - lastCheck >= interval()) check(app);
     }
 
     /** 패널을 열 때 (Panel.open/show): 15분 반복을 켜고, 2분 넘었으면 지금 한 번 확인 */

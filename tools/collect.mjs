@@ -29,6 +29,8 @@ const RUN_TIME = new Date(RUN_NOW.getTime() + 9 * 3600e3).toISOString().slice(11
 // 기간과 상관없는 자료는 한 번만 받아 다음 기간에 다시 씀 (조합 상세는 원본이 기간 인자를 받지 않음)
 const ONCE = {};
 const once = (k, fn) => (ONCE[k] ||= fn());
+// data 가지의 직전 판들 [최신 판, 그 앞 판(전날 마지막)] — 어제 대비 변화와 증강 통계 이어 쓰기에 씀. 한 번만 받음, 못 받으면 빈 목록
+const prevData = () => once("prevData", () => delta.loadPrevs().catch((e) => (console.warn("  직전 데이터 받기 실패:", hide(e.message)), [])));
 const RANKS = {
   "ALL": "IRON,BRONZE,SILVER,GOLD,PLATINUM,EMERALD,DIAMOND,MASTER,GRANDMASTER,CHALLENGER",
   "PLATINUM+": "PLATINUM,EMERALD,DIAMOND,MASTER,GRANDMASTER,CHALLENGER",
@@ -589,12 +591,13 @@ async function main(DAYS, overlay = false) {
     if (got) itemDetailOut = { rank: RANK_LABEL, days: +DAYS, items: out };
   }
 
-  // ---------- 증강 통계 (기본 기간·기본 랭크만). 원본이 오류(500)를 내면 빼고 계속 — 앱은 설명만 보여 줌 ----------
+  // ---------- 증강 통계 (기본 기간·기본 랭크만) ----------
   // 증강마다 [판 수, 평균 등수, 순방률, 승률, 선택률(판당), [첫·둘째·셋째 증강으로 골랐을 때 평균 등수]]
+  // 원본이 오류(500)를 자주 냄 → ① 같은 요청을 쉬어 가며 다시 ② 인자를 줄여서 ③ 랭크를 하나씩 받아 더해서 ④ 예전 이름의 경로
+  //  다 안 되면 data 가지의 직전 판(같은 랭크·기간·시즌, 7일 이내)의 augStat 을 그대로 이어 씀 (from = 원래 받은 날짜). 그것도 없으면 칸을 뺌 (앱은 설명만)
   let augStatOut = null;
   if (!overlay) {
-    try {
-      const j = await getJson(`${STAT}/augments_full2?${statQuery}`, 2);
+    const toAug = (j) => {
       const games = (j.games || [])[0]?.count || 0, a = {};
       for (const [api, r] of Object.entries(j.results || {})) {
         if (!augBy[api]) continue;
@@ -608,9 +611,70 @@ async function main(DAYS, overlay = false) {
         if (n <= 10) continue;
         a[api] = [n, r2(sum.reduce((s, v, i) => s + v * (i + 1), 0) / n), r3((sum[0] + sum[1] + sum[2] + sum[3]) / n), r3(sum[0] / n), games ? r3(n / games) : 0, picks];
       }
-      if (Object.keys(a).length) { augStatOut = { rank: RANK_LABEL, days: +DAYS, a }; console.log(`  증강 통계 ${Object.keys(a).length}개`); }
-      else console.log("  증강 통계: 받았지만 증강이 비어 있어 뺌");
-    } catch (e) { console.warn("  증강 통계 실패 – 빼고 계속 (앱은 설명만):", hide(e.message)); }
+      return a;
+    };
+    // 실패하면 상태 코드와 응답 앞부분을 남겨 원인을 볼 수 있게 함 (출처 주소는 가림)
+    const augGet = async (url, tries) => {
+      let last = "";
+      for (let t = 1; t <= tries; t++) {
+        try {
+          const r = await fetch(url, { headers: HEAD });
+          if (r.ok) {
+            const j = await r.json();
+            if (!j || typeof j.results !== "object" || !Object.keys(j.results || {}).length) throw new Error("결과가 비어 있음");
+            return j;
+          }
+          last = `HTTP ${r.status} ${(await r.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 160)}`;
+          if (r.status < 500 && r.status !== 429) break; // 4xx(429 빼고)는 다시 해도 같음
+        } catch (e) { last = e.message; }
+        if (t < tries) await sleep(3000 * t);
+      }
+      throw new Error(last || "실패");
+    };
+    // 랭크를 하나씩 받아 더함 (한 번에 여러 랭크를 묶어 계산하다 원본이 오류를 낼 때를 대비)
+    const augByTier = async (q) => {
+      const sum = { games: [{ count: 0 }], results: {} };
+      for (const t of RANK.split(",")) {
+        const j = await augGet(`${STAT}/augments_full2?${q.replace(/rank=[^&]*/, "rank=" + t)}`, 2);
+        sum.games[0].count += (j.games || [])[0]?.count || 0;
+        for (const [api, r] of Object.entries(j.results)) {
+          const o = (sum.results[api] ||= {});
+          for (const k of ["first_pick", "second_pick", "third_pick"]) {
+            if (!Array.isArray(r[k])) continue;
+            const x = (o[k] ||= Array(r[k].length).fill(0));
+            r[k].forEach((v, i) => (x[i] = (x[i] || 0) + v));
+          }
+        }
+        await sleep(500);
+      }
+      return sum;
+    };
+    const noAdj = statQuery.replace("&permit_filter_adjustment=true", "");
+    const tries = [
+      ["기본", () => augGet(`${STAT}/augments_full2?${statQuery}`, 3)],
+      ["보정 인자 뺌", () => augGet(`${STAT}/augments_full2?${noAdj}`, 2)],
+      ["랭크 하나씩", () => augByTier(statQuery)],
+      ["예전 경로", () => augGet(`${STAT}/augments_full?${statQuery}`, 2)],
+    ];
+    for (const [how, fn] of tries) {
+      try {
+        const a = toAug(await fn());
+        if (Object.keys(a).length) { augStatOut = { rank: RANK_LABEL, days: +DAYS, a }; console.log(`  증강 통계 ${Object.keys(a).length}개 (${how})`); break; }
+        console.warn(`  증강 통계(${how}): 받았지만 이번 세트 증강과 맞는 것이 없음`);
+      } catch (e) { console.warn(`  증강 통계(${how}) 실패:`, hide(e.message)); }
+    }
+    if (!augStatOut) {
+      // 직전 판 이어 쓰기 (data 가지 최신 판 → 그 앞 판 순서)
+      const limit = new Date(new Date(RUN_DATE).getTime() - 7 * 86400e3).toISOString().slice(0, 10);
+      for (const p of await prevData()) {
+        const s = p?.augStat, from = s?.from || p?.meta?.date || "";
+        if (!s?.a || !Object.keys(s.a).length || s.rank !== RANK_LABEL || +s.days !== +DAYS || String(p.meta?.set) !== String(compsData.tft_set) || from < limit) continue;
+        augStatOut = { ...s, from };
+        console.log(`  증강 통계: 이번에 못 받아 ${from} 에 받은 것을 이어 씀 (${Object.keys(s.a).length}개)`);
+        break;
+      }
+      if (!augStatOut) console.warn("  증강 통계: 못 받았고 이어 쓸 직전 판도 없음 – 빼고 계속 (앱은 설명만)");
+    }
   }
 
   // ---------- 유닛별 정보: 전체 성적, 많이 드는 아이템, 3아이템 조합(삼신기) ----------
@@ -755,8 +819,8 @@ async function main(DAYS, overlay = false) {
     };
     fs.writeFileSync(DATA_FILE, JSON.stringify(slim));
   } else {
-    // 어제 대비 변화: 직전 배포본(data 가지)과 비교해 delta·deltaBase 칸을 붙임. 못 받으면 빼고 계속
-    try { console.log(delta.describe(delta.attach(out, await delta.loadPrev()))); }
+    // 어제 대비 변화: 직전 배포본(data 가지 최신 판, 필요하면 그 앞 판)과 비교해 delta·deltaBase 칸을 붙임. 못 받으면 빼고 계속
+    try { console.log(delta.describe(delta.attach(out, await prevData()))); }
     catch (e) { console.warn("  어제 대비 변화 실패 – 빼고 계속:", hide(e.message)); }
     fs.writeFileSync(DATA_FILE, JSON.stringify(out));
     fs.writeFileSync(path.join(ROOT, "app", "data.properties"), `dataDate=${date}\n`);

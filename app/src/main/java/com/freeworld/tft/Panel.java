@@ -79,6 +79,8 @@ final class Panel {
     void openSmeech() { itemAug.push(); Prefs.screen = SmeechFeature.ID; Prefs.tierQuery = ""; render(); }
     /** 조합 상세·빌더 「증강 비교」 (CompAugFeature): 조합 id 또는 빌더 판 유닛 — 뒤로 가기로 돌아옴 */
     private final CompAugFeature compAug = new CompAugFeature(this);
+    // 설정 「업데이트 노트」·「주요 기능」, 새 판 받은 뒤 한 번 「이번 판에서 바뀐 것」
+    private final NotesFeature notes = new NotesFeature(this);
     void openCompAug(String compId, java.util.Collection<String> units) {
         if (compId != null) CompAugFeature.forComp(compId); else CompAugFeature.forBoard(units);
         itemAug.push(); Prefs.screen = CompAugFeature.ID; Prefs.tierQuery = ""; render();
@@ -324,6 +326,7 @@ final class Panel {
         else if (DeckFinderFeature.ID.equals(Prefs.screen) && DeckFinderFeature.available(data)) deckFinder.render();
         else if (SmeechFeature.ID.equals(Prefs.screen) && SmeechFeature.available(data)) smeech.render();
         else if (LeaderboardFeature.DETAIL.equals(Prefs.screen) && LeaderboardFeature.pick != null) leaderboard.renderDetail();
+        else if (NotesFeature.isScreen(Prefs.screen)) notes.render();
         else if ("settings".equals(Prefs.screen)) renderSettings();
         else { Prefs.screen = "list"; ItemAugFeature.clearStack(); renderList(); }
     }
@@ -651,6 +654,8 @@ final class Panel {
             bn.setOnClickListener(x -> { Prefs.banner = null; render(); });
             v.addView(bn, Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 6));
         }
+        View wn = notes.whatsNewCard(); // 새 판을 받은 뒤 처음 한 번만
+        if (wn != null) v.addView(wn, Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 6));
         if (BuilderFeature.ID.equals(Prefs.mode)) { builder.renderList(v); return; }
         if (CollabFeature.ID.equals(Prefs.mode)) { collab.renderList(v); return; }
         if ("items".equals(Prefs.mode)) { renderItemTiers(v); return; }
@@ -2777,6 +2782,16 @@ final class Panel {
         h.addView(circleBtn("✕", x -> svc.closePanel()));
         v.addView(h);
         LinearLayout b = bodyCol();
+
+        LinearLayout hc = card(b, "도움말", null);
+        LinearLayout hr = Ui.row(ctx);
+        TextView un = Ui.button(ctx, "업데이트 노트");
+        un.setOnClickListener(x -> notes.open(NotesFeature.NOTES, "settings"));
+        hr.addView(un, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+        TextView fe = Ui.button(ctx, "주요 기능");
+        fe.setOnClickListener(x -> notes.open(NotesFeature.FEATURES, "settings"));
+        hr.addView(fe);
+        hc.addView(hr);
 
         LinearLayout look = card(b, "화면", null);
         look.addView(settingRow("테마", new String[]{"다크", "화이트"}, Prefs.dark ? 0 : 1, i -> { Prefs.dark = i == 0; Ui.setTheme(Prefs.dark); }));

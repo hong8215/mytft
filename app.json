@@ -1,5 +1,1 @@
-{
-  "code": 26122256,
-  "url": "https://github.com/hong8215/mytft/releases/latest/download/MyTFT.apk",
-  "notes": "화면 정렬 전체 다듬기·보상표 아이콘 격자·재료 아이템 벌 빼기·알림 권한 안 물음"
-}
+{"code":26122257,"url":"https://github.com/hong8215/mytft/releases/latest/download/MyTFT.apk","notes":"보상표 가로 정리: 보상 이름 한 줄, 왼쪽 단계 칸·카드 여백 좁게"}

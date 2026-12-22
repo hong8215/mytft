@@ -63,6 +63,7 @@ final class Panel {
     /** 시즌 전용 기능: 보상표 (세트 19). 데이터의 season.features 에 "rewards" 가 있을 때만 탭이 보임 */
     private final RewardsFeature rewards = new RewardsFeature(this);
     private final InfoFeature info = new InfoFeature(this);
+    private final ChangesFeature changes = new ChangesFeature(this);
     /** 「순위」 탭: 지역별 순위표 + 챌린저·그랜드마스터 컷 (LeaderboardFeature, lolchess 순위표 자료) */
     private final LeaderboardFeature leaderboard = new LeaderboardFeature(this);
     /** 빌더: 챔피언·별·아이템을 담아 특성 단계와 비슷한 통계 조합을 봄 (늘 보임) */
@@ -129,6 +130,7 @@ final class Panel {
     }
 
     void open() {
+        RankerMine.onPanelOpen(ctx); // 내 아이디·즐겨찾기 새 판 확인 (2분에 한 번까지, 15분 반복 켜기)
         root = new Root(ctx);
         lp = new WindowManager.LayoutParams(100, 100, OverlayService.overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -176,6 +178,7 @@ final class Panel {
 
     /** 다시 열기: 버블 위치·화면 방향에 맞춰 붙이고, 바뀐 게 있을 때만 다시 그림 (스크롤·검색어·뒤로 가기 쌓임은 그대로) */
     void show() {
+        RankerMine.onPanelOpen(ctx);
         if (root == null) { open(); return; }
         int old = widthDp; boolean oldShort = shortH();
         computeLayout();
@@ -304,6 +307,7 @@ final class Panel {
         if (CollabFeature.ID.equals(Prefs.mode) && !CollabFeature.available(data)) Prefs.mode = "meta";
         if (RewardsFeature.ID.equals(Prefs.mode) && !RewardsFeature.available(data)) Prefs.mode = "meta";
         if (InfoFeature.ID.equals(Prefs.mode) && !InfoFeature.available(data)) Prefs.mode = "meta"; // info 칸이 없는 옛 데이터
+        if (ChangesFeature.ID.equals(Prefs.mode) && !ChangesFeature.available(data)) Prefs.mode = "meta"; // delta 칸이 없는 옛 데이터
         if ("detail".equals(Prefs.screen) && Prefs.compId != null && data.byId.containsKey(Prefs.compId)) renderDetail();
         else if (CollabFeature.ID.equals(Prefs.screen) && collab.hasDetail()) collab.renderDetail();
         else if ("unit".equals(Prefs.screen) && Prefs.unitPick != null && data.units.containsKey(Prefs.unitPick)) renderUnit();
@@ -522,9 +526,10 @@ final class Panel {
         ms.add(new String[]{"units", "유닛"});
         ms.add(new String[]{"items", "아이템"});
         ms.add(new String[]{"augs", "증강"});
+        if (ChangesFeature.available(data)) ms.add(new String[]{ChangesFeature.ID, ChangesFeature.LABEL}); // 어제 대비 변화 (data.json 에 delta 가 있을 때만)
         if (RewardsFeature.available(data)) ms.add(new String[]{RewardsFeature.ID, RewardsFeature.LABEL}); // 시즌 기능: 데이터에 있을 때만
         if (InfoFeature.available(data)) ms.add(new String[]{InfoFeature.ID, InfoFeature.LABEL}); // data.json 에 info 가 있을 때만
-        ms.add(new String[]{LeaderboardFeature.ID, LeaderboardFeature.LABEL}); // 인터넷으로 받는 순위표 (늘 보임)
+        ms.add(new String[]{LeaderboardFeature.ID, RankerMine.tabLabel()}); // 인터넷으로 받는 순위표 (늘 보임, 내 아이디·즐겨찾기 새 판이 있으면 「순위 ●」)
         return ms;
     }
 
@@ -646,6 +651,7 @@ final class Panel {
         if ("augs".equals(Prefs.mode)) { renderAugTiers(v); return; }
         if (RewardsFeature.ID.equals(Prefs.mode)) { rewards.renderList(v); return; }
         if (InfoFeature.ID.equals(Prefs.mode)) { info.renderList(v); return; }
+        if (ChangesFeature.ID.equals(Prefs.mode)) { changes.renderList(v); return; }
         if (LeaderboardFeature.ID.equals(Prefs.mode)) { leaderboard.renderList(v); return; }
 
         // 검색창
@@ -2791,6 +2797,8 @@ final class Panel {
                 "버블을 길게 누르면 종료 버튼이 나옵니다",
                 "버블을 화면 아래 ✕로 끌어도 종료됩니다"), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
 
+        mineSettings(b); // 순위 탭 「내 아이디」
+
         LinearLayout dc = card(b, "데이터", null);
         // 항목: 값 표 형태로 한 줄씩
         dc.addView(infoRow("패치", data.patch.isEmpty() ? "-" : data.patch));
@@ -2871,6 +2879,27 @@ final class Panel {
         sv.addView(b);
         v.addView(sv, Ui.lpw(-1, 0, 1));
         setContent(v);
+    }
+
+    /** 설정 「내 아이디」 카드: 정한 아이디 · 지우기 · 새 판 알림 켜기/끄기 */
+    private void mineSettings(LinearLayout b) {
+        LinearLayout mc = card(b, "내 아이디", "순위 탭");
+        RankerMine.Id me = RankerMine.me(ctx);
+        LinearLayout r = Ui.row(ctx);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+        r.addView(Ui.line(ctx, "내 아이디", 13.5f, Ui.TX, false), Ui.lp(Ui.dp(LABEL_W), -2));
+        r.addView(Ui.text(ctx, me == null ? "없음 · 순위 탭에서 사람을 열고 「내 아이디로」" : me.show() + " · " + LeaderboardFeature.regionName(me.r), 13, me == null ? Ui.TX3 : Ui.TX, false), Ui.lpw(0, -2, 1));
+        if (me != null) {
+            TextView del = Ui.button(ctx, "지우기");
+            del.setOnClickListener(x -> { RankerMine.clearMe(ctx); render(); });
+            r.addView(del, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        }
+        mc.addView(r);
+        if (me != null) {
+            mc.addView(settingRow("새 판 알림", new String[]{"켜기", "끄기"}, RankerMine.notifyMe(ctx) ? 0 : 1, i -> RankerMine.setNotifyMe(ctx, i == 0)));
+            mc.addView(rowHint("앱이 켜져 있는 동안 15분마다 · 「방금 판 4등 · +23 LP」"));
+        }
     }
 
     interface IntAction { void run(int i); }

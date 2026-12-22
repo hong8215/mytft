@@ -138,7 +138,7 @@ final class LeaderboardFeature {
         pick = (Who) a[0]; pickMatch = (Match) a[1];
     }
 
-    LeaderboardFeature(Panel p) { this.p = p; df = new DeckFinderFeature(p); }
+    LeaderboardFeature(Panel p) { this.p = p; df = new DeckFinderFeature(p); RankerMine.live = this; }
 
     private static SharedPreferences sp(Context c) { return c.getSharedPreferences("leaderboard", Context.MODE_PRIVATE); }
 
@@ -205,7 +205,7 @@ final class LeaderboardFeature {
         }, "fw-leaderboard").start();
     }
 
-    private static JSONObject get(String url) throws Exception {
+    static JSONObject get(String url) throws Exception {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         try {
             h.setConnectTimeout(10000);
@@ -232,6 +232,7 @@ final class LeaderboardFeature {
 
     void renderList(LinearLayout v) {
         loadPrefs();
+        RankerMine.badge = false; // 순위 탭을 열었으니 새 판 점은 끔
         LinearLayout top = Ui.col(p.ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
         top.addView(p.hscroll(p.chipRow(REGIONS, region, i -> {
@@ -261,6 +262,7 @@ final class LeaderboardFeature {
         String k = region;
         String q = Prefs.tierQuery.trim();
         if (!q.isEmpty()) searchBox(q);
+        else mineCards();
         Res r = current(k);
         if (r == null) {
             if (k.equals(errKey)) errorBox(errMsg, () -> { errKey = null; ensure(false); draw(); });
@@ -414,7 +416,7 @@ final class LeaderboardFeature {
 
     private static String norm(String s) { return s == null ? "" : s.replace(" ", "").toLowerCase(Locale.ROOT); }
 
-    private static Who who(String r, String n, String t) {
+    static Who who(String r, String n, String t) {
         String k = Who.key(r, n, t);
         Who w = people.get(k);
         if (w == null) {
@@ -449,7 +451,7 @@ final class LeaderboardFeature {
         if (box != null && box.isAttachedToWindow()) draw();
     }
 
-    private static String enc(String s) {
+    static String enc(String s) {
         try { return java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20"); }
         catch (Exception e) { return s; }
     }
@@ -776,7 +778,7 @@ final class LeaderboardFeature {
         }, "fw-ranker-match").start();
     }
 
-    private void refresh() {
+    void refresh() {
         if (alive()) draw();
         else if (aliveDetail()) { if (pickMatch != null) drawMatch(); else drawDetail(); }
     }
@@ -909,7 +911,7 @@ final class LeaderboardFeature {
     }
 
     /** 사람 요약 {티어 글자, LP, 지역 순위, 시즌 요약 한 줄, 티어 코드} — 프로필 또는 순위표 줄에서 */
-    private static String[] summary(Who w) {
+    static String[] summary(Who w) {
         String tier = "", rank = "", sub = "";
         int lpv = -1, rk = -1, plays = 0, wins = 0, tops = 0; String avg = null; double pct = -1;
         JSONObject lg = league(w.profile);
@@ -976,7 +978,7 @@ final class LeaderboardFeature {
 
     // ================= 상세 (최근 10판) =================
 
-    private void open(Who w) {
+    void open(Who w) {
         pendingPrev = new Object[]{pick, pickMatch}; // 화면 쌓기에 떠나기 전 상태를 넣음 (snapshot)
         pick = w; pickMatch = null; statAll = false;
         p.hideKeyboard();
@@ -1034,6 +1036,7 @@ final class LeaderboardFeature {
         Who w = pick;
         if (w == null || dbox == null) return;
         dbox.removeAllViews();
+        mineButtons(w);
         loadProfile(w);
         loadGames(w);
         loadOverview(w);
@@ -1045,6 +1048,7 @@ final class LeaderboardFeature {
         otherModes(w);
 
         statsCard(w);
+        tendCard(w);
 
         // 최근 n판 (「더 보기」로 10판씩 더)
         int n = w.games == null ? 10 : w.games.size();
@@ -1521,6 +1525,219 @@ final class LeaderboardFeature {
             r.addView(av, Ui.lp(Ui.dp(STAT_AVG_W), -2));
         }
         return r;
+    }
+
+    // ================= 내 아이디 · 즐겨찾기 · 조합 성향 (저장·알림·계산은 RankerMine) =================
+
+    /** 새 판 확인(RankerMine)이 새 판을 찾았을 때: 그 사람 자료를 다시 받게 하고 보이는 화면을 다시 그림 */
+    void onNewGames(List<String> keys) {
+        for (String k : keys) {
+            Who w = people.get(k);
+            if (w != null) { w.at = 0; w.gamesAt = 0; w.gamesPage = Math.min(w.gamesPage, 1); w.ovAt = 0; w.logsAt = 0; }
+            RankerMine.dropTend(k);
+        }
+        if (alive()) { RankerMine.badge = false; draw(); }
+        else if (aliveDetail() && pickMatch == null) drawDetail();
+    }
+
+    private static Who whoOf(RankerMine.Id i) {
+        Who w = who(i.r, i.n, i.t);
+        if (w.showName == null) { w.showName = i.n; w.showTag = i.t; }
+        return w;
+    }
+
+    /** 순위표 맨 위: 「내 아이디」 카드(티어·LP·최근 5판 등수) + 즐겨찾기 칩 줄. 둘 다 없으면 짧은 안내 */
+    private void mineCards() {
+        RankerMine.Id me = RankerMine.me(p.ctx);
+        List<RankerMine.Id> fv = RankerMine.favs(p.ctx);
+        if (me == null && fv.isEmpty()) {
+            TextView n = p.note("사람 상세에서 「내 아이디로」·「☆ 즐겨찾기」를 누르면 여기서 바로 들어갑니다.");
+            n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale);
+            n.setTextColor(Ui.TX3);
+            box.addView(n, Ui.margins(Ui.lp(-1, -2), 2, 0, 2, 8));
+            return;
+        }
+        if (me != null) {
+            Who w = whoOf(me);
+            loadProfile(w);
+            loadGames(w);
+            LinearLayout c = p.card(box, "내 아이디", regionName(me.r) + " 서버 · 누르면 상세");
+            LinearLayout r = Ui.row(p.ctx);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
+            LinearLayout nc = Ui.col(p.ctx);
+            LinearLayout nr = Ui.row(p.ctx);
+            nr.addView(Ui.line(p.ctx, me.n, 14, Ui.TX, true));
+            nr.addView(Ui.line(p.ctx, " #" + me.t, 11, Ui.TX3, false));
+            nc.addView(nr);
+            LinearLayout sr = Ui.row(p.ctx);
+            if (w.profile == null && w.boardRow == null) {
+                sr.addView(Ui.line(p.ctx, w.loading ? "불러오는 중…" : w.notFound ? "lolchess 에 없는 이름" : w.err != null ? "불러오지 못함" : "-", 12, Ui.TX3, false));
+            } else {
+                String[] s = summary(w);
+                sr.addView(Ui.line(p.ctx, s[0], 12, tierColor(s[4]), true));
+                if (!s[1].isEmpty()) sr.addView(Ui.line(p.ctx, "  " + s[1], 12, Ui.TX, true));
+            }
+            sr.setPadding(0, Ui.dp(2), 0, 0);
+            nc.addView(sr);
+            r.addView(nc, Ui.lpw(0, -2, 1));
+            // 최근 5판 등수 점 (랭크·일반 모두, 최근 것이 왼쪽)
+            LinearLayout dots = Ui.row(p.ctx);
+            dots.setGravity(Gravity.CENTER_VERTICAL);
+            if (w.games != null) for (int i = 0; i < w.games.size() && i < 5; i++) {
+                int pl = w.games.get(i).optInt("placement");
+                TextView d = Ui.line(p.ctx, String.valueOf(pl), 11, placeColor(pl), true);
+                d.setGravity(Gravity.CENTER);
+                d.setBackground(Ui.roundStroke(Ui.BG2, placeColor(pl), 11));
+                dots.addView(d, Ui.margins(Ui.lp(Ui.dp(22), Ui.dp(22)), 3, 0, 0, 0));
+            }
+            else if (w.gamesLoading) dots.addView(Ui.line(p.ctx, "최근 판…", 11, Ui.TX3, false));
+            r.addView(dots, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+            r.addView(Ui.line(p.ctx, "  ›", 16, Ui.TX3, false));
+            r.setOnClickListener(x -> open(w));
+            c.addView(r);
+        }
+        if (!fv.isEmpty()) {
+            LinearLayout chips = Ui.row(p.ctx);
+            for (RankerMine.Id f : fv) {
+                TextView ch = Ui.chip(p.ctx, (f.al ? "🔔 " : "★ ") + f.n, false);
+                ch.setOnClickListener(x -> open(whoOf(f)));
+                chips.addView(ch, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+            }
+            box.addView(p.hscroll(chips), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+        }
+    }
+
+    /** 사람 상세 맨 위 단추: ☆ 즐겨찾기 · (즐겨찾기면) 새 판 알림 · 내 아이디로 */
+    private void mineButtons(Who w) {
+        if (w.notFound) return;
+        boolean me = RankerMine.isMe(p.ctx, w);
+        RankerMine.Id f = RankerMine.fav(p.ctx, w);
+        LinearLayout r = Ui.row(p.ctx);
+        TextView fb = Ui.chip(p.ctx, f != null ? "★ 즐겨찾기" : "☆ 즐겨찾기", f != null);
+        fb.setOnClickListener(x -> { RankerMine.toggleFav(p.ctx, w); drawDetail(); });
+        r.addView(fb, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        if (f != null && !me) {
+            TextView ab = Ui.chip(p.ctx, f.al ? "🔔 새 판 알림 켬" : "🔕 새 판 알림", f.al);
+            ab.setOnClickListener(x -> {
+                RankerMine.toggleAlert(p.ctx, w);
+                if (!f.al) p.toast("앱이 켜져 있는 동안 15분마다 새 판을 확인합니다");
+                drawDetail();
+            });
+            r.addView(ab, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        }
+        TextView mb = Ui.chip(p.ctx, me ? "✓ 내 아이디" : "내 아이디로", me);
+        mb.setOnClickListener(x -> {
+            if (me) RankerMine.clearMe(p.ctx);
+            else { RankerMine.setMe(p.ctx, w); p.toast("내 아이디로 정했습니다 · 순위 탭 맨 위에 보이고 새 판을 알려 줍니다"); }
+            drawDetail();
+        });
+        r.addView(mb);
+        dbox.addView(p.hscroll(r), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+    }
+
+    private static final int[] TEND_NS = {20, 50};
+    private static final float TEND_N_W = 30, TEND_AVG_W = 46, TEND_META_W = 42, TEND_DIFF_W = 46;
+
+    /** 「조합 성향」: 최근 랭크 20/50판의 덱을 앱 조합과 맞춰 조합별 판 수 · 내 평균 · 메타 평균 · 차이 (+ 잘 맞음/보통/피하기) */
+    private void tendCard(Who w) {
+        if (w.notFound || p.data == null) return;
+        RankerMine.Tend t = RankerMine.tend(w);
+        int n = RankerMine.tendN;
+        LinearLayout c = p.card(dbox, "조합 성향", "랭크 최근 " + n + "판 · 덱을 앱 조합과 맞춤");
+        LinearLayout tabs = Ui.row(p.ctx);
+        for (int k : TEND_NS) {
+            TextView ch = Ui.chip(p.ctx, k + "판", k == n);
+            ch.setOnClickListener(x -> { if (RankerMine.tendN != k) { RankerMine.tendN = k; RankerMine.tendAll = false; drawDetail(); } });
+            tabs.addView(ch, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        }
+        c.addView(tabs, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+        // 내 아이디·즐겨찾기는 바로 받고, 다른 사람은 단추를 눌러야 받음 (요청을 아끼려고)
+        boolean auto = RankerMine.isMe(p.ctx, w) || RankerMine.fav(p.ctx, w) != null;
+        boolean started = t.at > 0 || t.loading || t.err != null || !t.games.isEmpty();
+        if (!auto && !started) {
+            TextView b = Ui.button(p.ctx, "분석하기 (최근 랭크 판 받기)");
+            b.setOnClickListener(x -> { RankerMine.loadTend(w, RankerMine.tendN, this::tendRedraw); drawDetail(); });
+            c.addView(b, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 0));
+            return;
+        }
+        RankerMine.loadTend(w, n, this::tendRedraw);
+        if (t.loading) { loadingBox(c, "최근 랭크 판 받는 중…"); return; }
+        if (t.err != null) { errorBox(c, t.err, () -> { t.err = null; drawDetail(); }); return; }
+        List<JSONObject> gs = t.games.subList(0, Math.min(n, t.games.size()));
+        if (gs.isEmpty()) { c.addView(p.note("최근 랭크 판이 없습니다.")); return; }
+        List<RankerMine.Row> rows = RankerMine.tally(p.data, gs);
+        // 머리줄
+        LinearLayout hd = Ui.row(p.ctx);
+        hd.addView(Ui.line(p.ctx, "조합", 10.5f, Ui.TX3, false), Ui.lpw(0, -2, 1));
+        String[] hs = {"판", "내 평균", "메타", "차이"}; float[] ws = {TEND_N_W, TEND_AVG_W, TEND_META_W, TEND_DIFF_W};
+        for (int i = 0; i < hs.length; i++) {
+            TextView h = Ui.line(p.ctx, hs[i], 10.5f, Ui.TX3, false);
+            h.setGravity(i == 0 ? Gravity.CENTER : Gravity.END);
+            hd.addView(h, Ui.lp(Ui.dp(ws[i]), -2));
+        }
+        c.addView(hd, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 2));
+        int lim = RankerMine.tendAll ? rows.size() : Math.min(8, rows.size());
+        for (int i = 0; i < lim; i++) {
+            View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN); c.addView(sep, Ui.lp(-1, Math.max(1, Ui.dp(0.5f))));
+            c.addView(tendRow(rows.get(i)));
+        }
+        if (rows.size() > 8) {
+            TextView more = Ui.button(p.ctx, RankerMine.tendAll ? "접기" : "전체 보기 (" + rows.size() + ")");
+            more.setOnClickListener(x -> { RankerMine.tendAll = !RankerMine.tendAll; drawDetail(); });
+            c.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        }
+        // 한 줄 요약: 2판 이상 한 조합 중 메타보다 가장 잘 되는 것 / 가장 안 되는 것(피하기일 때만)
+        RankerMine.Row best = null, worst = null;
+        for (RankerMine.Row r : rows) {
+            if (r.meta < 0 || r.n < 2) continue;
+            if (best == null || r.diff() < best.diff()) best = r;
+            if (worst == null || r.diff() > worst.diff()) worst = r;
+        }
+        StringBuilder sb = new StringBuilder();
+        if (best != null && best.diff() < 0) sb.append("가장 잘 되는 조합: ").append(best.name).append(" (내 #").append(Ui.f2(best.avg())).append(", 메타보다 ").append(Ui.f2(-best.diff())).append(" 좋음)");
+        else sb.append("메타 평균보다 잘 되는 조합(2판 이상)이 없습니다");
+        if (worst != null && "피하기".equals(RankerMine.verdict(worst))) sb.append("\n피할 조합: ").append(worst.name).append(" (내 #").append(Ui.f2(worst.avg())).append(", 메타보다 ").append(Ui.f2(worst.diff())).append(" 나쁨)");
+        else sb.append("\n피할 조합: 없음");
+        TextView sum = p.note(sb.toString());
+        sum.setPadding(0, Ui.dp(8), 0, 0);
+        c.addView(sum);
+        String tail = "메타 = 앱 조합 통계 평균 등수 · 차이가 -0.5 이하면 잘 맞음, +0.5 이상이면 피하기 · 1판뿐인 조합은 판정 안 함"
+                + (gs.size() < n ? " · 랭크 판이 " + gs.size() + "판뿐" : "");
+        TextView tn = p.note(tail);
+        tn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale);
+        tn.setTextColor(Ui.TX3);
+        tn.setPadding(0, Ui.dp(6), 0, 0);
+        c.addView(tn);
+    }
+
+    private void tendRedraw() { if (aliveDetail() && pickMatch == null) drawDetail(); }
+
+    /** 조합 성향 한 줄: [조합 이름 + 판정] [판] [내 평균] [메타] [차이] */
+    private View tendRow(RankerMine.Row r) {
+        LinearLayout row = Ui.row(p.ctx);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
+        LinearLayout nc = Ui.col(p.ctx);
+        nc.addView(Ui.line(p.ctx, r.name, 12.5f, r.meta < 0 ? Ui.TX2 : Ui.TX, true));
+        String v = RankerMine.verdict(r);
+        if (!v.isEmpty()) nc.addView(Ui.line(p.ctx, v, 10.5f, RankerMine.verdictColor(v), true), Ui.margins(Ui.lp(-2, -2), 0, 2, 0, 0));
+        row.addView(nc, Ui.lpw(0, -2, 1));
+        TextView nv = Ui.line(p.ctx, String.valueOf(r.n), 12, Ui.TX2, false);
+        nv.setGravity(Gravity.CENTER);
+        row.addView(nv, Ui.lp(Ui.dp(TEND_N_W), -2));
+        float a = r.avg();
+        TextView av = Ui.line(p.ctx, "#" + Ui.f2(a), 13, avgPlaceColor(a), true);
+        av.setGravity(Gravity.END);
+        row.addView(av, Ui.lp(Ui.dp(TEND_AVG_W), -2));
+        TextView mv = Ui.line(p.ctx, r.meta < 0 ? "-" : Ui.f2(r.meta), 12, Ui.TX2, false);
+        mv.setGravity(Gravity.END);
+        row.addView(mv, Ui.lp(Ui.dp(TEND_META_W), -2));
+        String ds = r.meta < 0 ? "-" : (r.diff() > 0 ? "+" : "") + Ui.f2(r.diff());
+        TextView dv = Ui.line(p.ctx, ds, 12.5f, r.meta < 0 ? Ui.TX3 : RankerMine.verdictColor(v.isEmpty() ? "" : v), true);
+        dv.setGravity(Gravity.END);
+        row.addView(dv, Ui.lp(Ui.dp(TEND_DIFF_W), -2));
+        return row;
     }
 
     // ================= 판 상세 =================

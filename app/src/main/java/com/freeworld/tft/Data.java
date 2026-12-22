@@ -273,6 +273,39 @@ final class Data {
     JSONArray rewardPages;
     /** 「정보」 탭 (상점 확률·경험치·골드·증강 등급 등) – 옛 데이터에는 없음(null) */
     JSONObject info;
+    /** 어제 대비 변화 (수집 때 직전 배포본과 비교). 옛 데이터·첫날·비교 못 한 날은 null */
+    Delta delta;
+
+    /** 변화 한 줄: 지금 평균 등수, 변화(+ = 좋아짐, 평균 등수가 내려감), 지금 픽률, 픽률 변화, 판 수 */
+    static final class DeltaRow { String api; float avg, d, pick, dPick; int n; }
+    static final class Delta {
+        String baseDate = "", baseTime = "", basePatch = "", rank = ""; int days; boolean patchChanged;
+        /** 종류(c 조합 · u 챔피언 · i 아이템 · a 증강) → 좋아진 것·나빠진 것이 섞인 목록 */
+        final Map<String, DeltaRow[]> rows = new HashMap<>();
+        DeltaRow[] of(String k) { DeltaRow[] r = rows.get(k); return r == null ? new DeltaRow[0] : r; }
+    }
+
+    private static Delta readDelta(JSONObject o) {
+        if (o == null) return null;
+        Delta x = new Delta();
+        JSONObject b = o.optJSONObject("base");
+        if (b != null) { x.baseDate = b.optString("date"); x.baseTime = b.optString("time"); x.basePatch = b.optString("patch"); }
+        x.patchChanged = o.optBoolean("patchChanged"); x.days = o.optInt("days"); x.rank = o.optString("rank");
+        boolean any = false;
+        for (String k : new String[]{"c", "u", "i", "a"}) {
+            JSONArray arr = o.optJSONArray(k); if (arr == null) continue;
+            List<DeltaRow> l = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONArray r = arr.optJSONArray(i); if (r == null || r.length() < 3) continue;
+                DeltaRow d = new DeltaRow();
+                d.api = r.optString(0); d.avg = (float) r.optDouble(1, 0); d.d = (float) r.optDouble(2, 0);
+                d.pick = (float) r.optDouble(3, 0); d.dPick = (float) r.optDouble(4, 0); d.n = r.optInt(5);
+                l.add(d);
+            }
+            if (!l.isEmpty()) { x.rows.put(k, l.toArray(new DeltaRow[0])); any = true; }
+        }
+        return any ? x : null;
+    }
 
     private static Data instance;
 
@@ -650,6 +683,7 @@ final class Data {
                 try { d.earlyStages.put(Integer.parseInt(k), es); } catch (NumberFormatException ignored) {}
             }
         }
+        try { d.delta = readDelta(root.optJSONObject("delta")); } catch (Exception e) { d.delta = null; } // 옛 데이터는 칸 없음
         root = null;
         d.loadRanks(c);
         return d;

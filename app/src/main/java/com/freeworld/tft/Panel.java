@@ -549,6 +549,36 @@ final class Panel {
         return ms;
     }
 
+    /** 가로 화면에서 랭크·기간 단추를 검색창 오른쪽에 둘지 (renderList 머리줄에서 정함) */
+    private boolean rankInSearch;
+
+    /** 검색창이 맨 위에 있는 탭: 조합·유닛·아이템·증강 */
+    private boolean searchTab() {
+        String m = Prefs.mode;
+        return !(BuilderFeature.ID.equals(m) || CollabFeature.ID.equals(m) || RewardsFeature.ID.equals(m) || InfoFeature.ID.equals(m)
+                || ChangesFeature.ID.equals(m) || LeaderboardFeature.ID.equals(m));
+    }
+
+    /** 검색창 오른쪽 「마스터+ · 3일 ▾」 (가로 화면) */
+    private TextView searchRankBtn() {
+        TextView rb = Ui.button(ctx, data.selLabel() + " · " + data.days + "일" + (rankOpen ? " ▴" : " ▾"));
+        rb.setOnClickListener(x -> toggleRankPicker());
+        return rb;
+    }
+
+    /** 검색칸 + (가로 화면이면) 오른쪽에 랭크·기간 단추 */
+    private View withRank(View search) {
+        if (!rankInSearch) return search;
+        LinearLayout r = Ui.row(ctx);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.addView(search, Ui.lpw(0, -2, 1));
+        r.addView(searchRankBtn(), Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        return r;
+    }
+
+    /** 넓은 화면: 탭 전환을 머리줄에 넣음 */
+    private boolean roomy() { return widthDp >= 560 || (shortH() && widthDp >= 470); }
+
     /** 목록 탭 전환 */
     private View modeSwitch() {
         List<String[]> ms = modeTabs();
@@ -558,14 +588,15 @@ final class Panel {
         // 칸마다 가장 긴 탭 이름이 들어가는 최소 폭을 줌: 자리가 넉넉하면 예전처럼 같은 폭으로 꽉 채우고,
         // 모자라면 (탭이 8개 이상이거나 글자를 크게 한 좁은 화면) 글자가 잘리지 않고 같은 모양 그대로 가로로 넘김
         int minW = 0;
-        for (String[] m : ms) minW = Math.max(minW, (int) Ui.line(ctx, m[1], 12.5f, Ui.TX, true).getPaint().measureText(m[1]));
-        minW += Ui.dp(12);
+        boolean inHeader = roomy(); // 가로 화면: 머리줄 안에서 탭이 다 보이게 칸을 글자 폭만큼만 (12-22, 순위·변화 탭이 가려졌음)
+        if (!inHeader) for (String[] m : ms) minW = Math.max(minW, (int) Ui.line(ctx, m[1], 12.5f, Ui.TX, true).getPaint().measureText(m[1]));
+        if (!inHeader) minW += Ui.dp(12);
         TextView onTab = null;
         for (String[] m : ms) {
             boolean on = m[0].equals(Prefs.mode);
             TextView t = Ui.line(ctx, m[1], 12.5f, on ? Ui.TX : Ui.TX2, on);
             t.setGravity(Gravity.CENTER);
-            t.setPadding(Ui.dp(4), Ui.dp(7), Ui.dp(4), Ui.dp(7));
+            t.setPadding(Ui.dp(inHeader ? 7 : 4), Ui.dp(7), Ui.dp(inHeader ? 7 : 4), Ui.dp(7));
             t.setMinWidth(minW);
             if (on) t.setBackground(Ui.round(Ui.AC, 8));
             if (on) t.setTextColor(Ui.ON_AC);
@@ -588,7 +619,8 @@ final class Panel {
         LinearLayout h = header();
         LinearLayout tt = Ui.col(ctx);
         tt.addView(Ui.line(ctx, "MyTFT", 16, Ui.TX, true));
-        boolean roomy = widthDp >= 560 || (shortH() && widthDp >= 470); // 전환 버튼이 4~6개라 넉넉할 때만 머리줄에
+        boolean roomy = roomy();
+        rankInSearch = false;
         // 판 수: 고른 랭크·기간의 전체 판 수 (탭마다 같은 값, 「48만 판」처럼 짧게).
         // 좁은 화면에서는 한 줄 안에 판 수까지 보이게 날짜를 「12-18 15:44」로 줄임
         String when = roomy || data.date.length() < 10 ? data.dateTime() : data.date.substring(5) + (data.time == null || data.time.isEmpty() ? "" : " " + data.time);
@@ -607,7 +639,16 @@ final class Panel {
             TextView lb = Ui.button(ctx, periodLoading + "일 통계 불러오는 중…");
             lb.setEnabled(false);
             h.addView(lb, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
-        } else if (data.multiRank() && periodsOn && (widthDp < 460 || roomy)) {
+        } else if (data.multiRank() && periodsOn && roomy && (rankInSearch = searchTab())) {
+            // 가로(넓은) 화면 + 검색창 있는 탭: 「마스터+ · 3일 ▾」는 검색창 오른쪽에 (searchRankBtn) — 머리줄 오른쪽에 있으면 탭 끝(변화·순위)이 가려짐(12-22)
+        } else if (data.multiRank() && periodsOn && roomy) {
+            // 가로(넓은) 화면: 「마스터+ · 3일 ▾」를 MyTFT 아래 작은 단추로 옮김 — 머리줄 오른쪽에 있으면 탭 끝(변화·순위)이 가려짐(12-22)
+            TextView rb = Ui.line(ctx, data.selLabel() + " · " + data.days + "일" + arrow, 11.5f, Ui.TX, true);
+            rb.setPadding(Ui.dp(7), Ui.dp(1), Ui.dp(7), Ui.dp(1)); // 머리줄 높이(탭 줄)를 넘지 않게 얇게
+            rb.setBackground(Ui.round(Ui.BG2, 6));
+            rb.setOnClickListener(x -> toggleRankPicker());
+            tt.addView(rb, Ui.margins(Ui.lp(-2, -2), 0, 2, 0, 0));
+        } else if (data.multiRank() && periodsOn && widthDp < 460) {
             // 좁은 화면·탭 전환이 머리줄에 들어가는 넓은 화면: 단추 하나로 합침 「에메랄드+ · 3일 ▾」 (같은 고르기 판)
             TextView rb = Ui.button(ctx, data.selLabel() + " · " + data.days + "일" + arrow);
             rb.setOnClickListener(x -> toggleRankPicker());
@@ -732,10 +773,12 @@ final class Panel {
         sb.addView(clr);
         sb.setOnClickListener(x -> startTyping());
         mag.setOnClickListener(x -> startTyping());
-        LinearLayout sbWrap = shortH() ? Ui.row(ctx) : Ui.col(ctx);
+        boolean sbRow = shortH() || rankInSearch;
+        LinearLayout sbWrap = sbRow ? Ui.row(ctx) : Ui.col(ctx);
         sbWrap.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(6));
         sbWrap.setGravity(Gravity.CENTER_VERTICAL);
-        sbWrap.addView(sb, shortH() ? Ui.lpw(0, -2, 1) : Ui.lp(-1, -2));
+        sbWrap.addView(sb, sbRow ? Ui.lpw(0, -2, 1) : Ui.lp(-1, -2));
+        if (rankInSearch) sbWrap.addView(searchRankBtn(), Ui.margins(Ui.lp(-2, -2), 8, 0, 0, 0));
         // 낮은 화면: 통계 티어는 검색창 옆 버튼 하나로 (누를 때마다 다음 티어)
         if (shortH() && !data.multiRank() && data.ranks.size() > 1) {
             List<String> rks = new ArrayList<>(data.ranks.keySet());
@@ -1659,8 +1702,9 @@ final class Panel {
             TextView df = Ui.primary(ctx, "상징 덱");
             df.setOnClickListener(x -> { itemAug.push(); Prefs.screen = DeckFinderFeature.ID; render(); });
             sr.addView(df, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+            if (rankInSearch) sr.addView(searchRankBtn(), Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
             top.addView(sr);
-        } else top.addView(nameFilter("아이템 이름 검색"));
+        } else top.addView(withRank(nameFilter("아이템 이름 검색")));
         String[][] cats = {{"all", "전체"}, {"craft", "완성"}, {"radiant", "찬란"}, {"artifact", "유물"}, {"emblem", "상징"}, {"support", "서포트"}, {"component", "재료"}, {"etc", "기타"}};
         top.addView(hscroll(chipRow(cats, Prefs.itemCat, i -> Prefs.itemCat = cats[i][0])), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         TextView info = Ui.line(ctx, "평균 등수 순 · 등급은 종류별 순위 (상위 15% S) · " + (data.multiRank() ? data.selLabel() : Data.rankName(data.rank)) + " 최근 " + data.days + "일", 11, Ui.TX3, false);
@@ -1822,6 +1866,7 @@ final class Panel {
         TextView cmp = Ui.primary(ctx, "3개 비교");
         cmp.setOnClickListener(x -> { itemAug.push(); Prefs.screen = AugPickFeature.ID; render(); });
         sr.addView(cmp, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        if (rankInSearch) sr.addView(searchRankBtn(), Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
         top.addView(sr);
         String[][] rar = {{"all", "전체 등급"}, {"silver", "실버"}, {"gold", "골드"}, {"prismatic", "프리즘"}};
         String[][] rnd = {{"all", "전체 라운드"}, {"2-1", "2-1"}, {"3-2", "3-2"}, {"4-2", "4-2"}};
@@ -1898,7 +1943,7 @@ final class Panel {
     private void renderUnits(LinearLayout v) {
         LinearLayout top = Ui.col(ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
-        top.addView(nameFilter("챔피언 이름 검색"));
+        top.addView(withRank(nameFilter("챔피언 이름 검색")));
         String[][] costs = {{"0", "전체"}, {"1", "1코"}, {"2", "2코"}, {"3", "3코"}, {"4", "4코"}, {"5", "5코"}};
         top.addView(hscroll(chipRow(costs, String.valueOf(Prefs.unitCost), i -> Prefs.unitCost = Integer.parseInt(costs[i][0]))), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         v.addView(top);

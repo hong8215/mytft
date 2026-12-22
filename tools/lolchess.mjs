@@ -1,6 +1,6 @@
 // lolchess.gg (공개 공략 사이트) 에서 정적 자료를 받는 도구 — 정보 탭(상점 확률·골드·증강 등급)과 보상표에 씀
 // - 하루 한 번 수집 때만 부르고, 요청 사이에 쉬어 감. 일반 브라우저 UA.
-// - 페이지마다 season 값을 확인해 이번 시즌(config.mjs 의 SEASON.set)이 아니면 쓰지 않음 (옛 시즌 숫자 방지)
+// - 페이지마다 season 값을 확인해 이번 세트(수집기가 라이브 통계로 정한 세트)가 아니면 쓰지 않음 (옛 시즌 숫자 방지)
 export const LOLCHESS = "https://lolchess.gg";
 export const DAKGG_API = "https://tft.dakgg.io/api/v1"; // lolchess 화면이 챔피언 정보(해금 조건)를 불러오는 자료 서버
 

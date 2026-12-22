@@ -7,7 +7,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SEASON, loadSeason } from "./season/config.mjs";
+import { SEASON } from "./season/config.mjs";
+import { loadSeason, liveSetFrom, setNum, newSystems } from "./season/registry.mjs";
 import { collectInfo } from "./info.mjs";
 import { descText, statText } from "./desc.mjs";
 import * as delta from "./delta.mjs";
@@ -61,6 +62,13 @@ const hide = (m) => String(m).split(SRC).join("(출처)");
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const HEAD = { "User-Agent": UA, Origin: `https://www.${SRC}`, Referer: `https://www.${SRC}/`, Accept: "application/json" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const API = `https://api-hc.${SRC}/tft-comps-api`;
+const STAT = `https://api-hc.${SRC}/tft-stat-api`;
+const compsStatsUrl = (days) => `${API}/comps_stats?queue=${QUEUE}&patch=current&days=${days}&rank=${RANK}&permit_filter_adjustment=true`;
+// 라이브 세트 (수집 처음에 detectLive 가 정함): { set, games, why, fallback }
+let LIVE = null;
+// 새 세트(세트 파일 없음)일 때 사람이 볼 알림 자료 — workflow 가 이슈 본문으로 씀 (tools/season/issue.mjs)
+const NEW_SEASON_FILE = path.join(RAW, "new-season.json");
 
 async function getJson(url, tries = 3) {
   for (let t = 1; t <= tries; t++) {
@@ -136,11 +144,12 @@ const splitList = (s, sep) => (s ? s.split(sep).map((x) => x.trim()).filter(Bool
 async function main(DAYS, overlay = false) {
   console.log(`\n===== 지난 ${DAYS}일 ${overlay ? "(기간별 파일)" : "(기본)"} =====`);
   console.log(`[1/5] 기본 데이터 받는 중 (랭크 ${RANK_LABEL}, 지난 ${DAYS}일)`);
-  const API = `https://api-hc.${SRC}/tft-comps-api`;
-  const STAT = `https://api-hc.${SRC}/tft-stat-api`;
-  // 이번 시즌 전용 기능 (tools/season/config.mjs 의 features 중 시즌 파일에 있는 것만)
-  const season = await loadSeason();
-  const seasonFeats = SEASON.features.filter((f) => season.features?.[f] || (console.warn(`  시즌 기능 ${f} 이(가) set${SEASON.set}.mjs 에 없어 건너뜀`), false))
+  // 이번 세트 = 라이브 통계의 세트 (detectLive). 세트 파일(tools/season/set<번호>.mjs)이 없으면 직전 세트 파일을 이어 쓰고 기능마다 검사
+  const SET = LIVE.set;
+  const S = await once("season", () => loadSeason(SET));
+  const season = S.mod;
+  const carry = (ONCE.carry ||= { kept: [], hidden: S.skip.map((x) => ({ ...x, name: S.mod.features?.[x.id]?.name || x.id })) });
+  let seasonFeats = S.list.filter((f) => !carry.hidden.some((h) => h.id === f))
     // 기간별 파일에는 랭크별 통계가 있는 기능(= 기간에 따라 숫자가 바뀌는 것, 예: 콜라보)만. 보상표 같은 고정 자료는 기본 파일에만
     .filter((f) => !overlay || season.features[f].rank);
   KO_NAMES = season.koNames || {};
@@ -148,15 +157,15 @@ async function main(DAYS, overlay = false) {
   const NOT_RECOMMENDED = new Set(season.notRecommended || []);
   const statQuery = `queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`;
   const [lookup, compsData, compsStats, patch, seasonRaw, augTiers, itemStats, unitItems, compAugTiers, unitDist, earlyRaw] = await Promise.all([
-    once("lookup", () => getJson(`https://data.${SRC}/lookups/TFTSet${SEASON.set}_latest_ko_kr.json`).catch(async () => {
+    once("lookup", () => getJson(`https://data.${SRC}/lookups/TFTSet${SET}_latest_ko_kr.json`).catch(async () => {
       // 세트가 바뀌면 latest 파일 이름이 바뀌므로 comps_data의 세트명을 보고 다시 시도
       const cd = await getJson(`${API}/comps_data?queue=${QUEUE}`);
       return getJson(`https://data.${SRC}/lookups/${cd.tft_set}_latest_ko_kr.json`);
     })),
     once("compsData", () => getJson(`${API}/comps_data?queue=${QUEUE}`)),
-    getJson(`${API}/comps_stats?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`),
+    once(`compsStats${DAYS}`, () => getJson(compsStatsUrl(DAYS))),
     once("patch", () => getJson(`${STAT}/patch`).catch(() => null)),
-    Promise.all(seasonFeats.map((f) => season.features[f].fetch({ getJson, STAT, statQuery }))),
+    Promise.all(seasonFeats.map((f) => season.features[f].fetch({ getJson, STAT, statQuery, setNo: SET }))),
     once("augTiers", () => getJson(`${STAT}/augments_tiers`).catch(() => null)),
     getJson(`${STAT}/items_matches?queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`).catch(() => null),
     once("unitItems", () => getJson(`${API}/unit_items_processed`).catch(() => null)),
@@ -510,7 +519,21 @@ async function main(DAYS, overlay = false) {
 
   // ---------- 시즌 전용 기능 (tools/season/set<번호>.mjs) ----------
   const seasonOut = {};
-  seasonFeats.forEach((f, i) => { seasonOut[f] = season.features[f].build(seasonRaw[i], { set, unitBy, itemBy, traitBy, augBy, canonT, U, I, A: (x) => { usedAugs.add(x); return x; }, usedTraits, r2, r3 }); });
+  const featCtx = { set, setNo: SET, unitBy, itemBy, traitBy, augBy, canonT, U, I, A: (x) => { usedAugs.add(x); return x; }, usedTraits, r2, r3 };
+  seasonFeats.forEach((f, i) => { seasonOut[f] = season.features[f].build(seasonRaw[i], featCtx); });
+  // 세트 파일 없이 이어 쓰는 중이면: 기능마다 이번 세트 데이터로 쓸 수 있는지 검사해 통과한 것만 (기본 기간에서 정하고 기간별 파일도 따름)
+  if (S.carried && !overlay) {
+    const res = seasonFeats.map((f, i) => {
+      try { return season.features[f].check(seasonOut[f], seasonRaw[i], featCtx) || { ok: false, why: "검사 결과 없음" }; }
+      catch (e) { return { ok: false, why: "검사 오류 " + e.message }; }
+    });
+    seasonFeats.forEach((f, i) => {
+      const name = season.features[f].name || f, why = String(res[i].why || "");
+      if (res[i].ok) carry.kept.push({ id: f, name, why }); else { carry.hidden.push({ id: f, name, why }); delete seasonOut[f]; }
+      console.log(`  시즌 기능 ${name}(${f}): 세트 ${S.from} 파일 이어 쓰기 ${res[i].ok ? "통과" : "숨김"} – ${why}`);
+    });
+    seasonFeats = seasonFeats.filter((f) => res[seasonFeats.indexOf(f)].ok);
+  }
 
   // ---------- 아이템 티어 ----------
   const itemCat = (it) => {
@@ -749,7 +772,7 @@ async function main(DAYS, overlay = false) {
 
   // ---------- 정보 탭 (상점 확률·경험치·골드·증강 등급 등). 실패한 항목만 빠지고, 다 실패하면 info 칸 없이 계속 ----------
   if (!overlay) console.log("  정보 탭 자료 받는 중");
-  const infoOut = overlay ? null : await collectInfo({ getJson, SRC, set: SEASON.set, days: DAYS, augBy, usedAugs, log: (m) => console.log(hide(m)) })
+  const infoOut = overlay ? null : await collectInfo({ getJson, SRC, set: SET, days: DAYS, augBy, usedAugs, log: (m) => console.log(hide(m)) })
     .catch((e) => { console.warn("  정보 탭 실패 – 빼고 계속:", hide(e.message)); return null; });
   if (infoOut) console.log("  정보 탭: " + Object.entries(infoOut.src).map(([k, v]) => k + "(" + v + ")").join(", "));
 
@@ -790,6 +813,19 @@ async function main(DAYS, overlay = false) {
   }
   if (descMiss.length) console.log(`  설명에서 값을 못 찾아 「?」로 남긴 자리 ${descMiss.length}곳: ${descMiss.slice(0, 6).join(", ")}${descMiss.length > 6 ? " …" : ""}`);
 
+  // ---------- 새 세트(세트 파일 없음): 지난 세트 게임 자료에 없던 것 찾기 → 사람이 손볼 목록 (기본 기간만) ----------
+  if (!overlay && S.carried) {
+    const prevSet = S.from || setNum((await prevData())[0]?.meta?.set) || 0;
+    let systems = [];
+    if (prevSet && prevSet !== SET) {
+      try { systems = newSystems(await getJson(`https://data.${SRC}/lookups/TFTSet${prevSet}_latest_ko_kr.json`), lookup); }
+      catch (e) { console.warn(`  새 시스템 찾기: 세트 ${prevSet} 게임 자료 받기 실패 – 빼고 계속:`, hide(e.message)); }
+    }
+    ONCE.newSeason = { set: SET, from: prevSet, games: LIVE.games, patch: "", systems, kept: carry.kept, hidden: carry.hidden };
+    console.log(`  새 세트 ${SET}: 세트 파일 없음 · 지난 세트(${prevSet || "없음"})에 없던 것 ${systems.length}개 · 시즌 기능 이어 씀 ${carry.kept.length}개, 숨김 ${carry.hidden.length}개`);
+    for (const x of systems) console.log("    - " + hide(x));
+  }
+
   const date = RUN_DATE;
   const patchName = (() => {
     if (!patch) return "";
@@ -799,7 +835,8 @@ async function main(DAYS, overlay = false) {
   })();
   const out = {
     meta: { date, time: RUN_TIME, set, patch: String(patchName || ""), games: totalGames, days: +DAYS, rank: RANK_LABEL, ranks: Object.fromEntries([[RANK_LABEL, totalGames], ...Object.entries(rankStats).map(([r, v]) => [r, v.tg])]), updated: compsData.updated },
-    season: { set: SEASON.set, features: seasonFeats },
+    // 새 세트(세트 파일 없이 이어 씀)일 때만: from = 이어 쓴 세트 파일 번호, hidden = 숨긴 기능 이름, sys = 지난 세트에 없던 것 개수
+    season: { set: SET, features: seasonFeats, ...(S.carried ? { from: S.from, hidden: carry.hidden.map((h) => h.name), sys: (ONCE.newSeason?.systems || []).length } : {}) },
     units: unitsOut, traits: traitsOut, items: itemsOut, augs: augsOut, uL, tL, comps, ...seasonOut, itemTier: itemTierOut, augTier: augTierOut, unitInfo,
     ...(infoOut ? { info: infoOut } : {}),
     ...(itemDetailOut ? { itemDetail: itemDetailOut } : {}),
@@ -830,6 +867,9 @@ async function main(DAYS, overlay = false) {
     fs.writeFileSync(path.join(ASSETS, DETAIL_FILE), JSON.stringify(parts.detail));
     console.log(`  ${DETAIL_FILE} ${(fs.statSync(path.join(ASSETS, DETAIL_FILE)).size / 1024).toFixed(0)} KB (조합 상세)`);
     fs.writeFileSync(path.join(ROOT, "app", "data.properties"), `dataDate=${date}\n`);
+    // 새 세트 알림 자료: 새 세트일 때만 남기고, 아니면 지움 (workflow 가 있으면 이슈를 엶)
+    if (ONCE.newSeason) { ONCE.newSeason.patch = String(patchName || ""); saveRaw(path.basename(NEW_SEASON_FILE), ONCE.newSeason); }
+    else fs.rmSync(NEW_SEASON_FILE, { force: true });
   }
   console.log(`  조합 ${comps.length}개 (상황별 ${comps.filter((c) => c.situ).length}개), 유닛 ${usedUnits.size}, 특성 ${usedTraits.size}, 아이템 ${usedItems.size}, 증강 ${usedAugs.size}, 판 수 ${totalGames.toLocaleString()}`);
   console.log(`  ${path.basename(DATA_FILE)} ${(fs.statSync(DATA_FILE).size / 1024).toFixed(0)} KB`);
@@ -903,12 +943,30 @@ async function main(DAYS, overlay = false) {
   console.log(`[5/5] 완료: 데이터 날짜 ${date} ${RUN_TIME} · 지난 ${DAYS}일`);
 }
 
+/**
+ * 라이브 세트 알아내기: 조합 통계(지금 패치 실제 판)와 조합 정의의 세트 표시가 같고 판 수가 있을 때만 그 세트 (registry.mjs 의 liveSetFrom)
+ * 게임 자료·예고(PBE) 파일은 보지 않음. 정하지 못하면 직전 배포본(data 가지)의 세트, 그것도 없으면 config.mjs 의 기본 세트
+ * 받은 응답은 main 이 그대로 다시 씀 (요청이 늘지 않음)
+ */
+async function detectLive(days) {
+  const [compsData, compsStats] = await Promise.all([
+    once("compsData", () => getJson(`${API}/comps_data?queue=${QUEUE}`)),
+    once(`compsStats${days}`, () => getJson(compsStatsUrl(days))),
+  ]);
+  const r = liveSetFrom({ compsData, compsStats });
+  if (r.set) { console.log(`라이브 세트 ${r.set} (조합 통계·조합 정의 세트 표시 일치, 판 수 ${r.games.toLocaleString()})`); return r; }
+  const prev = setNum((await prevData())[0]?.meta?.set);
+  const set = prev || SEASON.set;
+  console.warn(`라이브 세트를 정하지 못함 (${r.why}) – ${prev ? "직전 배포본" : "기본"} 세트 ${set} 로 계속`);
+  return { ...r, set, fallback: true };
+}
+
 (async () => {
   const t0 = Date.now();
   const [base, ...rest] = PERIODS;
   // 지난번 기간별 파일은 먼저 지움 (이번에 못 받은 기간이 옛 날짜로 올라가지 않게)
   fs.rmSync(PERIOD_DIR, { recursive: true, force: true });
-  try { await main(base, false); } catch (e) { console.error("수집 실패:", hide(e.message)); process.exit(1); }
+  try { LIVE = await detectLive(base); await main(base, false); } catch (e) { console.error("수집 실패:", hide(e.message)); process.exit(1); }
   console.log(`  (지난 ${base}일: ${((Date.now() - t0) / 1000).toFixed(0)}초)`);
   // 나머지 기간: 하나씩 차례로. 실패한 기간만 빼고 계속 (기본 파일은 이미 저장됨)
   const done = [base];

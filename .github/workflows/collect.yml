@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: write
+  issues: write     # 새 시즌 세트 감지 이슈
 
 concurrency:
   group: collect
@@ -70,6 +71,18 @@ jobs:
           fi
           commit=$(git commit-tree "$(git write-tree)" ${parent:+-p "$parent"} -m "$msg")
           git push -q -f "$url" "$commit:refs/heads/data"
+
+      - name: 새 시즌 세트 알림 (이슈, 같은 세트로는 한 번만)
+        # 라이브가 세트 파일 없는 새 세트일 때만 version.json 에 set 이 실림 (tools/publish.mjs). 실패해도 데이터 배포는 그대로
+        continue-on-error: true
+        run: |
+          set=$(jq -r '.set // empty' out/version.json)
+          if [ -z "$set" ]; then echo "새 세트 아님"; exit 0; fi
+          title="새 시즌 세트 ${set} 감지 — 시즌 전용 기능 파일 필요"
+          n=$(gh issue list --state all --limit 500 --json title --jq "[.[] | select(.title == \"$title\")] | length")
+          if [ "$n" != "0" ]; then echo "이미 있는 이슈: $title"; exit 0; fi
+          node tools/season/issue.mjs > "$RUNNER_TEMP/new-season.md"
+          gh issue create --title "$title" --body-file "$RUNNER_TEMP/new-season.md"
 
       - name: 새 아이콘·번역 저장 (main)
         run: |

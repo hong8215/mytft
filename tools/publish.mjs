@@ -69,6 +69,8 @@ for (const p of [...new Set(icons)]) {
   kept.push(p);
 }
 const ver = { date: data.meta.date, time: data.meta.time || "", patch: data.meta.patch, games: data.meta.games, comps: data.comps.length, ranks: hasRanks, periods, ...(isSplit ? { split: true } : {}), icons: kept };
+// 새 세트(세트 파일 없이 이어 쓰는 중, data.season.from 있음)일 때만 세트 번호를 실음 → workflow 가 「새 시즌 세트 N 감지」 이슈를 엶
+if (data.season && "from" in data.season) ver.set = data.season.set;
 // 새 버전 알림(app.json)과 공지(notice.json): 저장소에 파일이 있으면 앱이 받아서 보여줌
 for (const [key, file] of [["app", "app.json"], ["notice", "notice.json"], ["creator", "creator.json"]]) {
   const p = path.join(ROOT, file);

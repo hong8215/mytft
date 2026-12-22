@@ -37,7 +37,7 @@ final class CollabFeature {
     /** 이번 데이터에서 콜라보 탭을 보일지: 시즌 기능 목록에 있고 데이터도 있을 때만 */
     static boolean available(Data d) { return d != null && d.hasFeature(ID) && !d.collabs.isEmpty(); }
 
-    /** 묶음을 가리키는 키: 유닛 이름을 정렬해 이음 (수집기 set19.mjs 의 collabKey 와 같음) */
+    /** 묶음을 가리키는 키: 유닛 이름을 정렬해 이음 (수집기 tools/season/features/collab.mjs 의 collabKey 와 같음) */
     private static String key(String[] units) {
         String[] u = units.clone();
         Arrays.sort(u);

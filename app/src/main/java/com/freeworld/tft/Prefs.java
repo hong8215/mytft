@@ -106,6 +106,34 @@ final class Prefs {
                 .apply();
     }
 
+    /**
+     * 데이터의 세트가 지난번에 본 세트와 다르면: 지난 세트의 고정 조합·최근 검색은 세트 번호를 붙여 보관(pins_s19 등)하고
+     * 새 세트는 빈 채로 시작 (그 세트 보관본이 있으면 되살림). 검색 칩도 비움. 「세트 N 시작」 띠를 한 번 보이게 표시.
+     * 처음 보는 데이터(본 세트 기록 없음)면 기록만 함. 바뀌었으면 true
+     */
+    static boolean seasonCheck(int set) {
+        if (sp == null || set <= 0) return false;
+        int seen = sp.getInt("seasonSeen", 0);
+        if (seen == set) return false;
+        SharedPreferences.Editor e = sp.edit().putInt("seasonSeen", set);
+        if (seen <= 0) { e.apply(); return false; }
+        e.putString("pins_s" + seen, String.join(",", pins)).putString("recent_s" + seen, String.join("\n", recent));
+        pins.clear(); recent.clear(); chips.clear();
+        String p = sp.getString("pins_s" + set, ""), r = sp.getString("recent_s" + set, "");
+        if (!p.isEmpty()) pins.addAll(Arrays.asList(p.split(",")));
+        if (!r.isEmpty()) recent.addAll(Arrays.asList(r.split("\n")));
+        e.remove("pins_s" + set).remove("recent_s" + set).putInt("seasonNote", set).apply();
+        if ("detail".equals(screen)) screen = "list";
+        compId = null;
+        save();
+        return true;
+    }
+
+    /** 「세트 N 시작」 띠를 보일 세트 (0 = 없음) */
+    static int seasonNote() { return sp == null ? 0 : sp.getInt("seasonNote", 0); }
+
+    static void clearSeasonNote() { if (sp != null) sp.edit().remove("seasonNote").apply(); }
+
     static void addRecent(Chip c) {
         String k = c.kind + "|" + c.api + "|" + c.label;
         recent.remove(k);

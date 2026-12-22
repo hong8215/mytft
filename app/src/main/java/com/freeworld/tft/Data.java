@@ -224,6 +224,10 @@ final class Data {
     // 이번 시즌 정보 (data.json 의 season): 세트 번호와 시즌 전용 기능 목록 (예: "collab")
     int seasonSet;
     final Set<String> seasonFeatures = new HashSet<>();
+    // 새 세트(수집기에 그 세트 파일이 없어 지난 세트 파일을 이어 씀)일 때만: 이어 쓴 세트 번호(아니면 -1), 숨긴 시즌 기능 이름, 지난 세트에 없던 것 개수
+    int seasonFrom = -1;
+    String[] seasonHidden = new String[0];
+    int seasonSys;
     /** 해금해야 상점에 나오는 유닛 (보상표 「해금 조건」 자료) — 초상화 왼쪽 위 자물쇠 표시 */
     final Set<String> locked = new HashSet<>();
     boolean hasFeature(String f) { return seasonFeatures.contains(f); }
@@ -433,6 +437,9 @@ final class Data {
         if (season != null) {
             d.seasonSet = season.optInt("set");
             d.seasonFeatures.addAll(Arrays.asList(strs(season.optJSONArray("features"))));
+            if (season.has("from")) d.seasonFrom = season.optInt("from");
+            d.seasonHidden = strs(season.optJSONArray("hidden"));
+            d.seasonSys = season.optInt("sys");
         } else if (root.has("collab")) d.seasonFeatures.add("collab"); // 시즌 정보가 없던 옛 데이터: 콜라보 칸이 있으면 그대로 보임
 
         JSONObject u = root.getJSONObject("units");

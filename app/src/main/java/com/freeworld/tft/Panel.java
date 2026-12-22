@@ -317,6 +317,8 @@ final class Panel {
         hideKeyboard();
         // 고른 랭크들을 합친 통계 적용 (랭크별 통계가 없는 데이터면 예전처럼 티어 하나). 같은 선택이면 아무것도 안 함
         data.applySelection(Prefs.rankSel, Prefs.rank);
+        // 세트가 바뀌었으면 고정 조합·검색을 세트별로 나눔 (지난 세트 것은 보관)
+        Prefs.seasonCheck(data.seasonSet);
         // 이번 데이터에 없는 시즌 기능 탭이 골라져 있으면 조합으로 돌림 (시즌이 바뀌어 콜라보가 빠진 경우 등)
         if (CollabFeature.ID.equals(Prefs.mode) && !CollabFeature.available(data)) Prefs.mode = "meta";
         if (RewardsFeature.ID.equals(Prefs.mode) && !RewardsFeature.available(data)) Prefs.mode = "meta";
@@ -663,6 +665,13 @@ final class Panel {
             String nurl = usp.getString("noticeUrl", "");
             v.addView(noticeBar("공지", usp.getString("noticeText", ""), nurl.isEmpty() ? null : () -> openUrl(nurl),
                     () -> { usp.edit().putString("noticeSeen", nid).apply(); render(); }), Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 6));
+        }
+        // 새 세트 시작 알림 (세트가 바뀐 뒤 한 번, 닫으면 사라짐)
+        if (data.seasonSet > 0 && Prefs.seasonNote() == data.seasonSet) {
+            String sn = "세트 " + data.seasonSet + " 시작";
+            if (data.seasonFrom >= 0 && (data.seasonHidden.length > 0 || data.seasonFeatures.isEmpty())) sn += " — 시즌 전용 탭은 준비 중";
+            if (data.seasonSys > 0) sn += " · 새 시스템 " + data.seasonSys + "개 확인 중";
+            v.addView(noticeBar("새 시즌", sn, null, () -> { Prefs.clearSeasonNote(); render(); }), Ui.margins(Ui.lp(-1, -2), 10, 0, 10, 6));
         }
         if (Prefs.banner != null) {
             TextView bn = Ui.line(ctx, "✓ " + Prefs.banner, 12, Ui.GOOD, true);

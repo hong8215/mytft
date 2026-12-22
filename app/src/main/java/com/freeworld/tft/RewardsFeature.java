@@ -231,17 +231,11 @@ final class RewardsFeature {
         for (int i = 0; i < rows.length(); i++) {
             JSONArray rw = rows.optJSONArray(i);
             String pct = cellText(rw.optJSONArray(0));
-            LinearLayout line = Ui.row(p.ctx);
-            line.setGravity(Gravity.CENTER_VERTICAL);
-            if (!pct.isEmpty() && !(only && pct.equals("100%"))) {
-                TextView h = Ui.line(p.ctx, pct, 12, Ui.AC, true);
-                h.setMinWidth(Ui.dp(46));
-                h.setPadding(0, 0, Ui.dp(6), 0);
-                line.addView(h);
-            }
+            LinearLayout line = groupLine(!only);
+            if (!pct.isEmpty() && !(only && pct.equals("100%"))) line.addView(pctHead(pct, true));
             JSONArray rwd = rw.optJSONArray(rw.length() - 1);
             line.addView(rwd == null ? new View(p.ctx) : parts(rwd, false), Ui.lpw(0, -2, 1));
-            right.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 4, 0, 0));
+            right.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 6, 0, 0));
         }
         card.addView(right, Ui.lpw(0, -2, 1));
         return card;
@@ -514,6 +508,25 @@ final class RewardsFeature {
         p.setContent(v);
     }
 
+    /** 확률 한 묶음 줄: 묶음이 여럿이면 옅은 상자로 나눠 어디서 어디까지가 한 보상인지 보이게 (12-22) */
+    private LinearLayout groupLine(boolean boxed) {
+        LinearLayout line = Ui.row(p.ctx);
+        line.setGravity(Gravity.TOP);
+        if (boxed) {
+            line.setBackground(Ui.round(Ui.BG, 8)); // 카드보다 한 톤 어둡게 — 안의 칩은 그대로 보임
+            line.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        }
+        return line;
+    }
+
+    /** 묶음 맨 위 왼쪽 확률 글 (보상 첫 줄 칩 높이에 맞춤) */
+    private TextView pctHead(String s, boolean pct) {
+        TextView h = Ui.line(p.ctx, s, 12, pct ? Ui.AC : Ui.TX2, true);
+        h.setMinWidth(Ui.dp(pct ? 46 : 0));
+        h.setPadding(0, Ui.dp(7), Ui.dp(6), 0);
+        return h;
+    }
+
     /** 보상표 한 단계: 왼쪽 단계 이름, 오른쪽 확률별 보상 */
     private View tier(JSONObject tier) {
         Data data = p.data;
@@ -538,20 +551,14 @@ final class RewardsFeature {
         JSONArray rows = tier.optJSONArray("rows");
         for (int i = 0; rows != null && i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
-            LinearLayout line = Ui.row(p.ctx);
-            line.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout line = groupLine(rows.length() > 1);
             String head = row.has("p") ? pctLabel(row.optDouble("p")) : row.optString("label");
-            if (!head.isEmpty()) {
-                TextView h = Ui.line(p.ctx, head, 12, row.has("p") ? Ui.AC : Ui.TX2, true);
-                h.setMinWidth(Ui.dp(row.has("p") ? 46 : 0));
-                h.setPadding(0, 0, Ui.dp(6), 0);
-                line.addView(h);
-            }
+            if (!head.isEmpty()) line.addView(pctHead(head, row.has("p")));
             Widgets.Flow f = new Widgets.Flow(p.ctx, 5, 4);
             JSONArray r = row.optJSONArray("r");
             for (int j = 0; r != null && j < r.length(); j++) f.addView(chip(r.optJSONObject(j)));
             line.addView(f, Ui.lpw(0, -2, 1));
-            right.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 4, 0, 0));
+            right.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 6, 0, 0));
             if (!row.optString("note").isEmpty()) {
                 TextView n = Ui.text(p.ctx, "※ " + row.optString("note"), 11, Ui.TX2, false);
                 n.setPadding(Ui.dp(52), Ui.dp(2), 0, 0);

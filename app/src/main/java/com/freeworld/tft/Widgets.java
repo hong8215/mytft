@@ -516,12 +516,20 @@ final class Widgets {
         return c.iu.get(u);
     }
 
+    /** 찬란한 아이템 테두리 색 (원본 사이트처럼 금빛) */
+    static final int RADIANT = 0xFFF2C14E;
+
+    /** 찬란한 아이템인지: 자료 이름(api)에 Radiant 가 있거나 한국어 이름이 「찬란한」으로 시작 */
+    static boolean isRadiant(String api, String name) {
+        return (api != null && api.toLowerCase(java.util.Locale.ROOT).contains("radiant")) || (name != null && name.startsWith("찬란한"));
+    }
+
     static IconRow.E itemEntry(Data d, String i, String sub) {
         IconRow.E e = new IconRow.E();
         Data.Item di = d.items.get(i);
         e.b = Icons.get('i', i);
         e.label = di == null ? i : di.name;
-        e.border = Ui.LN;
+        e.border = isRadiant(i, e.label) ? RADIANT : Ui.LN; // 찬란한 아이템은 금빛 테두리
         e.sub = sub;
         e.kind = 'i'; e.api = i;
         return e;

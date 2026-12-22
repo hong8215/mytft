@@ -1824,6 +1824,7 @@ final class LeaderboardFeature {
             n.setPadding(0, Ui.dp(8), 0, 0);
             ic.addView(n);
         }
+        if (MatchExtra.draw(p, m, dbox, this::refresh)) return; // 칩: 순위 / 라운드 상세 / 라운드 그래프 / 리롤 분석 / 로비 정찰 (MatchExtra)
 
         LinearLayout pc = p.card(dbox, "참가자 8명", "등수 순 · 이름을 누르면 그 사람 최근 전적");
         if (d != null) {

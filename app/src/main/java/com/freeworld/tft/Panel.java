@@ -2893,25 +2893,32 @@ final class Panel {
         setContent(v);
     }
 
-    /** 설정 「내 아이디」 카드: 정한 아이디 · 지우기 · 새 판 알림 켜기/끄기 */
+    /** 설정 「내 아이디」 카드: 아이디마다 한 줄(이름·서버 · 새 판 알림 켬/끔 · 지우기), 최대 5개 */
     private void mineSettings(LinearLayout b) {
-        LinearLayout mc = card(b, "내 아이디", "순위 탭");
-        RankerMine.Id me = RankerMine.me(ctx);
-        LinearLayout r = Ui.row(ctx);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
-        r.addView(Ui.line(ctx, "내 아이디", 13.5f, Ui.TX, false), Ui.lp(Ui.dp(LABEL_W), -2));
-        r.addView(Ui.text(ctx, me == null ? "없음 · 순위 탭에서 사람을 열고 「내 아이디로」" : me.show() + " · " + LeaderboardFeature.regionName(me.r), 13, me == null ? Ui.TX3 : Ui.TX, false), Ui.lpw(0, -2, 1));
-        if (me != null) {
+        List<RankerMine.Id> ms = RankerMine.mines(ctx);
+        LinearLayout mc = card(b, "내 아이디", "순위 탭 · " + ms.size() + "/" + RankerMine.MAX_MINE);
+        if (ms.isEmpty()) {
+            LinearLayout r = Ui.row(ctx);
+            r.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+            r.addView(Ui.text(ctx, "없음 · 순위 탭에서 사람을 열고 「내 아이디로」", 13, Ui.TX3, false), Ui.lpw(0, -2, 1));
+            mc.addView(r);
+            return;
+        }
+        for (RankerMine.Id me : ms) {
+            String k = me.key();
+            LinearLayout r = Ui.row(ctx);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+            r.addView(Ui.text(ctx, me.show() + " · " + LeaderboardFeature.regionName(me.r), 13, Ui.TX, false), Ui.lpw(0, -2, 1));
+            TextView al = Ui.chip(ctx, me.al ? "🔔 알림 켬" : "🔕 알림 끔", me.al);
+            al.setOnClickListener(x -> { RankerMine.setMineAlert(ctx, k, !me.al); render(); });
+            r.addView(al, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
             TextView del = Ui.button(ctx, "지우기");
-            del.setOnClickListener(x -> { RankerMine.clearMe(ctx); render(); });
+            del.setOnClickListener(x -> { RankerMine.removeMine(ctx, k); render(); });
             r.addView(del, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+            mc.addView(r);
         }
-        mc.addView(r);
-        if (me != null) {
-            mc.addView(settingRow("새 판 알림", new String[]{"켜기", "끄기"}, RankerMine.notifyMe(ctx) ? 0 : 1, i -> RankerMine.setNotifyMe(ctx, i == 0)));
-            mc.addView(rowHint("앱이 켜져 있는 동안 15분마다 · 「방금 판 4등 · +23 LP」"));
-        }
+        mc.addView(rowHint("새 판 알림: 앱이 켜져 있는 동안 15분마다 · 「방금 판 4등 · +23 LP」" + (ms.size() > 1 ? " (아이디 이름이 앞에 붙음)" : "")));
     }
 
     interface IntAction { void run(int i); }

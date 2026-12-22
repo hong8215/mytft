@@ -25,8 +25,8 @@ import java.util.regex.Pattern;
 
 /**
  * 순위 탭의 「내 아이디 · 즐겨찾기 · 새 판 알림 · 조합 성향」 (LeaderboardFeature 가 부름)
- *  - 저장: 작은 저장소 "leaderboard" 의 me = {r,n,t}, favs = [{r,n,t,al}], notifyMe, seen = {열쇠: 마지막으로 본 matchId}
- *  - 새 판 알림: 앱(오버레이)이 켜져 있는 동안 15분마다 + 패널을 열 때(2분에 한 번까지) 내 아이디와 알림 켠 즐겨찾기(5명까지)의
+ *  - 저장: 작은 저장소 "leaderboard" 의 mine = [{r,n,t,al}] (최대 5, 예전 me 하나는 한 번 옮김), favs = [{r,n,t,al}], seen = {열쇠: 마지막으로 본 matchId}
+ *  - 새 판 알림: 앱(오버레이)이 켜져 있는 동안 15분마다 + 패널을 열 때(2분에 한 번까지) 알림 켠 내 아이디와 알림 켠 즐겨찾기(5명까지)의
  *    GET /matches?page=1&size=1 (한 판만) → 처음 보는 판이면 토스트 한 줄 「방금 판 4등 · +23 LP」 + 순위 탭 이름 옆 점.
  *    LP 변화는 랭크 판일 때만 GET /league-logs?size=1 (최근 2개가 옴) 의 차이. 실패는 조용히 넘김. 처음 등록했을 때는 알리지 않고 기억만
  *  - 조합 성향: 랭크 판만 matches?size=20 을 쪽 넘겨 최근 20/50판을 모아, 판마다 내 유닛과 앱 조합(data comps)의 유닛을 견줘
@@ -64,9 +64,34 @@ final class RankerMine {
         return o;
     }
 
-    static Id me(Context c) {
-        try { return idOf(new JSONObject(sp(c).getString("me", "{}"))); } catch (Exception e) { return null; }
+    static final int MAX_MINE = 5;
+
+    /** 내 아이디 목록 (최대 5, 앞이 첫 번째). al = 그 아이디 새 판 알림. 예전 저장 me 하나가 있으면 한 번 목록으로 옮김 */
+    static List<Id> mines(Context c) {
+        SharedPreferences s = sp(c);
+        if (!s.contains("mine") && s.contains("me")) {
+            List<Id> l = new ArrayList<>();
+            try { Id o = idOf(new JSONObject(s.getString("me", "{}"))); if (o != null) { o.al = s.getBoolean("notifyMe", true); l.add(o); } } catch (Exception ignore) {}
+            saveMines(c, l);
+            s.edit().remove("me").remove("notifyMe").apply();
+            return l;
+        }
+        List<Id> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(s.getString("mine", "[]"));
+            for (int i = 0; i < a.length() && out.size() < MAX_MINE; i++) { Id x = idOf(a.optJSONObject(i)); if (x != null) out.add(x); }
+        } catch (Exception ignore) {}
+        return out;
     }
+
+    private static void saveMines(Context c, List<Id> l) {
+        JSONArray a = new JSONArray();
+        for (Id i : l) { JSONObject o = json(i); try { o.put("al", i.al); } catch (Exception ignore) {} a.put(o); }
+        sp(c).edit().putString("mine", a.toString()).apply();
+    }
+
+    /** 첫 번째 내 아이디 (없으면 null) */
+    static Id me(Context c) { List<Id> l = mines(c); return l.isEmpty() ? null : l.get(0); }
 
     static List<Id> favs(Context c) {
         List<Id> out = new ArrayList<>();
@@ -90,7 +115,12 @@ final class RankerMine {
         return i;
     }
 
-    static boolean isMe(Context c, LeaderboardFeature.Who w) { Id m = me(c); return m != null && m.key().equals(idOf(w).key()); }
+    static boolean isMe(Context c, LeaderboardFeature.Who w) { return mineOf(c, idOf(w).key()) != null; }
+
+    static Id mineOf(Context c, String key) {
+        for (Id i : mines(c)) if (i.key().equals(key)) return i;
+        return null;
+    }
 
     static Id fav(Context c, LeaderboardFeature.Who w) {
         String k = idOf(w).key();
@@ -98,13 +128,28 @@ final class RankerMine {
         return null;
     }
 
-    static void setMe(Context c, LeaderboardFeature.Who w) { sp(c).edit().putString("me", json(idOf(w)).toString()).apply(); }
+    /** 내 아이디에 더함 (새 판 알림 켬). 이미 있으면 그대로 true, 5개 꽉 찼으면 false */
+    static boolean addMine(Context c, LeaderboardFeature.Who w) {
+        List<Id> l = mines(c);
+        Id n = idOf(w);
+        for (Id i : l) if (i.key().equals(n.key())) return true;
+        if (l.size() >= MAX_MINE) return false;
+        n.al = true; l.add(n);
+        saveMines(c, l);
+        return true;
+    }
 
-    static void clearMe(Context c) { sp(c).edit().remove("me").apply(); }
+    static void removeMine(Context c, String key) {
+        List<Id> l = mines(c);
+        for (int i = l.size() - 1; i >= 0; i--) if (l.get(i).key().equals(key)) l.remove(i);
+        saveMines(c, l);
+    }
 
-    static boolean notifyMe(Context c) { return sp(c).getBoolean("notifyMe", true); }
-
-    static void setNotifyMe(Context c, boolean on) { sp(c).edit().putBoolean("notifyMe", on).apply(); }
+    static void setMineAlert(Context c, String key, boolean on) {
+        List<Id> l = mines(c);
+        for (Id i : l) if (i.key().equals(key)) i.al = on;
+        saveMines(c, l);
+    }
 
     static void toggleFav(Context c, LeaderboardFeature.Who w) {
         List<Id> l = favs(c);
@@ -146,13 +191,14 @@ final class RankerMine {
     private static void check(Context c) {
         if (checking) return;
         List<Id> who = new ArrayList<>();
-        Id m = me(c);
-        if (m != null && notifyMe(c)) who.add(m);
+        List<Id> ms0 = mines(c);
+        Set<String> mk = new HashSet<>();
+        for (Id m : ms0) { mk.add(m.key()); if (m.al) who.add(m); }
         int n = 0;
-        for (Id f : favs(c)) if (f.al && n < MAX_ALERT_FAVS && (m == null || !f.key().equals(m.key()))) { who.add(f); n++; }
+        for (Id f : favs(c)) if (f.al && n < MAX_ALERT_FAVS && !mk.contains(f.key())) { who.add(f); n++; }
         if (who.isEmpty()) return;
         checking = true; lastCheck = System.currentTimeMillis();
-        final Id fm = m;
+        final boolean oneMine = ms0.size() == 1; final Set<String> fmk = mk;
         new Thread(() -> {
             List<String> msgs = new ArrayList<>(); List<String> fresh = new ArrayList<>();
             JSONObject seen;
@@ -185,7 +231,7 @@ final class RankerMine {
                             }
                         } catch (Exception ignore) {}
                     }
-                    boolean self = fm != null && fm.key().equals(i.key());
+                    boolean self = oneMine && fmk.contains(i.key()); // 내 아이디가 하나뿐이면 이름 생략
                     msgs.add((self ? "" : i.n + " ") + "방금 판 " + mine.optInt("placement") + "등" + lp);
                     fresh.add(i.key());
                 } catch (Exception ignore) { /* 실패는 조용히 */ }

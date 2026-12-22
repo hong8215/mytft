@@ -430,6 +430,7 @@ final class MatchExtra {
         static final List<String[]> inputList = new ArrayList<>();   // [지역, 이름, 태그]
         /** 진행 중 게임 찾기 결과 */
         static boolean liveLoading; static String liveMsg; static final List<String[]> liveList = new ArrayList<>(); static long liveAt;
+        static String liveKey; // 내 아이디가 여럿일 때 고른 것 (없으면 첫 번째)
         static final class Card { String r, n, t; JSONObject lg; List<JSONObject> games; boolean loading; String err; long at; }
         static final Map<String, Card> cards = new HashMap<>();
 
@@ -450,17 +451,30 @@ final class MatchExtra {
                     list.add(new String[]{region, s.optString("gameName"), s.optString("tagLine")});
                 }
             } else if ("live".equals(src)) {
-                RankerMine.Id me = RankerMine.me(p.ctx);
+                List<RankerMine.Id> mines = RankerMine.mines(p.ctx);
+                RankerMine.Id me = liveKey == null ? null : RankerMine.mineOf(p.ctx, liveKey);
+                if (me == null && !mines.isEmpty()) me = mines.get(0);
                 LinearLayout c = p.card(box, "진행 중 게임", me == null ? "「내 아이디」가 없습니다" : "내 아이디 " + me.show());
                 if (me == null) {
                     c.addView(p.note("사람 상세에서 「내 아이디로」를 눌러 저장하거나, 「직접 입력」에 로비 사람을 넣으세요."));
                     return;
                 }
-                if (!liveLoading && liveAt == 0) findLive(me, refresh);
+                if (mines.size() > 1) { // 어느 아이디로 찾을지
+                    LinearLayout pick = Ui.row(p.ctx);
+                    for (RankerMine.Id i : mines) {
+                        TextView ch = Ui.chip(p.ctx, i.n, i.key().equals(me.key()));
+                        String k = i.key();
+                        ch.setOnClickListener(x -> { if (!liveLoading && !k.equals(liveKey)) { liveKey = k; liveAt = 0; liveMsg = null; liveList.clear(); refresh.run(); } });
+                        pick.addView(ch, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+                    }
+                    c.addView(p.hscroll(pick), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+                }
+                final RankerMine.Id fme = me;
+                if (!liveLoading && liveAt == 0) findLive(fme, refresh);
                 if (liveLoading) { c.addView(p.note("진행 중 게임 찾는 중… (lolchess 관전 자료)")); return; }
                 if (liveMsg != null) c.addView(p.note(liveMsg));
                 TextView again = Ui.button(p.ctx, "다시 찾기");
-                again.setOnClickListener(x -> { liveAt = 0; findLive(me, refresh); refresh.run(); });
+                again.setOnClickListener(x -> { liveAt = 0; findLive(fme, refresh); refresh.run(); });
                 c.addView(again, Ui.margins(Ui.lp(-2, -2), 0, 8, 0, 0));
                 list.addAll(liveList);
                 region = me.r;

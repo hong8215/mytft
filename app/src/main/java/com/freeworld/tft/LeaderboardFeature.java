@@ -1547,58 +1547,18 @@ final class LeaderboardFeature {
         return w;
     }
 
-    /** 순위표 맨 위: 「내 아이디」 카드(티어·LP·최근 5판 등수) + 즐겨찾기 칩 줄. 둘 다 없으면 짧은 안내 */
+    /** 순위표 맨 위: 내 아이디마다 카드(티어·LP·최근 10판 등수 5개씩 두 줄) + 즐겨찾기 칩 줄. 둘 다 없으면 짧은 안내 */
     private void mineCards() {
-        RankerMine.Id me = RankerMine.me(p.ctx);
+        List<RankerMine.Id> ms = RankerMine.mines(p.ctx);
         List<RankerMine.Id> fv = RankerMine.favs(p.ctx);
-        if (me == null && fv.isEmpty()) {
+        if (ms.isEmpty() && fv.isEmpty()) {
             TextView n = p.note("사람 상세에서 「내 아이디로」·「☆ 즐겨찾기」를 누르면 여기서 바로 들어갑니다.");
             n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale);
             n.setTextColor(Ui.TX3);
             box.addView(n, Ui.margins(Ui.lp(-1, -2), 2, 0, 2, 8));
             return;
         }
-        if (me != null) {
-            Who w = whoOf(me);
-            loadProfile(w);
-            loadGames(w);
-            LinearLayout c = p.card(box, "내 아이디", regionName(me.r) + " 서버 · 누르면 상세");
-            LinearLayout r = Ui.row(p.ctx);
-            r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
-            LinearLayout nc = Ui.col(p.ctx);
-            LinearLayout nr = Ui.row(p.ctx);
-            nr.addView(Ui.line(p.ctx, me.n, 14, Ui.TX, true));
-            nr.addView(Ui.line(p.ctx, " #" + me.t, 11, Ui.TX3, false));
-            nc.addView(nr);
-            LinearLayout sr = Ui.row(p.ctx);
-            if (w.profile == null && w.boardRow == null) {
-                sr.addView(Ui.line(p.ctx, w.loading ? "불러오는 중…" : w.notFound ? "lolchess 에 없는 이름" : w.err != null ? "불러오지 못함" : "-", 12, Ui.TX3, false));
-            } else {
-                String[] s = summary(w);
-                if (!s[4].isEmpty()) r.addView(emblem(s[4], "", 30), Ui.margins(Ui.lp(Ui.dp(30), Ui.dp(30)), 0, 0, 8, 0));
-                sr.addView(Ui.line(p.ctx, s[0], 12, tierColor(s[4]), true));
-                if (!s[1].isEmpty()) sr.addView(Ui.line(p.ctx, "  " + s[1], 12, Ui.TX, true));
-            }
-            sr.setPadding(0, Ui.dp(2), 0, 0);
-            nc.addView(sr);
-            r.addView(nc, Ui.lpw(0, -2, 1));
-            // 최근 5판 등수 점 (랭크·일반 모두, 최근 것이 왼쪽)
-            LinearLayout dots = Ui.row(p.ctx);
-            dots.setGravity(Gravity.CENTER_VERTICAL);
-            if (w.games != null) for (int i = 0; i < w.games.size() && i < 5; i++) {
-                int pl = w.games.get(i).optInt("placement");
-                TextView d = Ui.line(p.ctx, String.valueOf(pl), 11, placeColor(pl), true);
-                d.setGravity(Gravity.CENTER);
-                d.setBackground(Ui.roundStroke(Ui.BG2, placeColor(pl), 11));
-                dots.addView(d, Ui.margins(Ui.lp(Ui.dp(22), Ui.dp(22)), 3, 0, 0, 0));
-            }
-            else if (w.gamesLoading) dots.addView(Ui.line(p.ctx, "최근 판…", 11, Ui.TX3, false));
-            r.addView(dots, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
-            r.addView(Ui.line(p.ctx, "  ›", 16, Ui.TX3, false));
-            r.setOnClickListener(x -> open(w));
-            c.addView(r);
-        }
+        for (RankerMine.Id me : ms) mineCard(me);
         if (!fv.isEmpty()) {
             LinearLayout chips = Ui.row(p.ctx);
             for (RankerMine.Id f : fv) {
@@ -1608,6 +1568,55 @@ final class LeaderboardFeature {
             }
             box.addView(p.hscroll(chips), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
         }
+    }
+
+    private void mineCard(RankerMine.Id me) {
+        Who w = whoOf(me);
+        loadProfile(w);
+        loadGames(w); // matches 1쪽 size=10
+        LinearLayout c = p.card(box, "내 아이디", regionName(me.r) + " 서버 · 누르면 상세");
+        LinearLayout r = Ui.row(p.ctx);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
+        LinearLayout nc = Ui.col(p.ctx);
+        LinearLayout nr = Ui.row(p.ctx);
+        nr.addView(Ui.line(p.ctx, me.n, 14, Ui.TX, true));
+        nr.addView(Ui.line(p.ctx, " #" + me.t, 11, Ui.TX3, false));
+        nc.addView(nr);
+        LinearLayout sr = Ui.row(p.ctx);
+        if (w.profile == null && w.boardRow == null) {
+            sr.addView(Ui.line(p.ctx, w.loading ? "불러오는 중…" : w.notFound ? "lolchess 에 없는 이름" : w.err != null ? "불러오지 못함" : "-", 12, Ui.TX3, false));
+        } else {
+            String[] s = summary(w);
+            if (!s[4].isEmpty()) r.addView(emblem(s[4], "", 30), Ui.margins(Ui.lp(Ui.dp(30), Ui.dp(30)), 0, 0, 8, 0));
+            sr.addView(Ui.line(p.ctx, s[0], 12, tierColor(s[4]), true));
+            if (!s[1].isEmpty()) sr.addView(Ui.line(p.ctx, "  " + s[1], 12, Ui.TX, true));
+        }
+        sr.setPadding(0, Ui.dp(2), 0, 0);
+        nc.addView(sr);
+        r.addView(nc, Ui.lpw(0, -2, 1));
+        // 최근 10판 등수 동그라미 (랭크·일반 모두, 최근 것이 왼쪽 위) — 5개씩 두 줄, 1등 초록 · 2~4등 파랑 · 5~8등 회색
+        LinearLayout dots = Ui.col(p.ctx);
+        if (w.games != null && !w.games.isEmpty()) {
+            int cnt = Math.min(10, w.games.size());
+            for (int row = 0; row * 5 < cnt; row++) {
+                LinearLayout dr = Ui.row(p.ctx);
+                dr.setGravity(Gravity.CENTER_VERTICAL);
+                for (int i = row * 5; i < cnt && i < row * 5 + 5; i++) {
+                    int pl = w.games.get(i).optInt("placement");
+                    TextView d = Ui.line(p.ctx, String.valueOf(pl), 11, placeColor(pl), true);
+                    d.setGravity(Gravity.CENTER);
+                    d.setBackground(Ui.roundStroke(Ui.BG2, placeColor(pl), 11));
+                    dr.addView(d, Ui.margins(Ui.lp(Ui.dp(22), Ui.dp(22)), 3, row == 0 ? 0 : 3, 0, 0));
+                }
+                dots.addView(dr);
+            }
+        }
+        else if (w.gamesLoading) dots.addView(Ui.line(p.ctx, "최근 판…", 11, Ui.TX3, false));
+        r.addView(dots, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        r.addView(Ui.line(p.ctx, "  ›", 16, Ui.TX3, false));
+        r.setOnClickListener(x -> open(w));
+        c.addView(r);
     }
 
     /** 사람 상세 맨 위 단추: ☆ 즐겨찾기 · (즐겨찾기면) 새 판 알림 · 내 아이디로 */
@@ -1628,10 +1637,11 @@ final class LeaderboardFeature {
             });
             r.addView(ab, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
         }
-        TextView mb = Ui.chip(p.ctx, me ? "✓ 내 아이디" : "내 아이디로", me);
+        TextView mb = Ui.chip(p.ctx, me ? "내 아이디에서 빼기" : "내 아이디로", me);
         mb.setOnClickListener(x -> {
-            if (me) RankerMine.clearMe(p.ctx);
-            else { RankerMine.setMe(p.ctx, w); p.toast("내 아이디로 정했습니다 · 순위 탭 맨 위에 보이고 새 판을 알려 줍니다"); }
+            if (me) { RankerMine.removeMine(p.ctx, RankerMine.idOf(w).key()); p.toast("내 아이디에서 뺐습니다"); }
+            else if (RankerMine.addMine(p.ctx, w)) p.toast("내 아이디로 정했습니다 · 순위 탭 맨 위에 보이고 새 판을 알려 줍니다");
+            else { p.toast("내 아이디는 " + RankerMine.MAX_MINE + "개까지입니다 · 설정 「내 아이디」에서 지운 뒤 다시"); return; }
             drawDetail();
         });
         r.addView(mb);

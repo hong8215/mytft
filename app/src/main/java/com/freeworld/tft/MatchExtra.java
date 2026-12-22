@@ -527,7 +527,8 @@ final class MatchExtra {
             }
         }
 
-        /** 진행 중 게임: GET /rpc/spectator/{지역}/{이름-태그}. retryAfter(ms) 가 오면 기다렸다 다시 (최대 4번). spectator 가 없으면 게임 중 아님 */
+        /** 진행 중 게임: GET /rpc/spectator/{지역}/{이름-태그}. retryAfter(ms) 가 오면 기다렸다 다시 (최대 4번). spectator 가 없으면 게임 중 아님.
+         *  (lolchess 프로필 화면과 같은 호출 — 이름 칸은 spectator.participants[].summoner.gameName/tagLine) */
         private static void findLive(RankerMine.Id me, Runnable refresh) {
             liveLoading = true; liveMsg = null;
             new Thread(() -> {
@@ -547,7 +548,11 @@ final class MatchExtra {
                         int unknown = 0;
                         if (ps != null) for (int i = 0; i < ps.length(); i++) {
                             JSONObject x = ps.optJSONObject(i); if (x == null) continue;
+                            // lolchess 화면과 같이 participants[].summoner.gameName / tagLine (없으면 summoner.name)
+                            JSONObject su = x.optJSONObject("summoner");
+                            if (su != null) x = su;
                             String n = x.optString("gameName", ""), t = x.optString("tagLine", "");
+                            if (n.isEmpty()) n = x.optString("name", "");
                             String rid = x.optString("riotId", "");
                             if (n.isEmpty() && rid.contains("#")) { n = rid.substring(0, rid.lastIndexOf('#')); t = rid.substring(rid.lastIndexOf('#') + 1); }
                             if (n.isEmpty()) { unknown++; continue; }

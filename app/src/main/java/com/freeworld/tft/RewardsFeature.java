@@ -39,7 +39,7 @@ final class RewardsFeature {
      * 글자 크기 배율과 칸 폭(Ui.dp)이 같이 커져 「보통·크게·아주 크게」 모두 같은 비율: 가장 긴 낱말(「스테이지」 13.5sp 약 57dp)도 한 줄에 들어가고,
      * 「1,000,000 블링」처럼 긴 이름은 낱말 사이에서 두 줄로 내려감
      */
-    private static final int STEP_W = 72;
+    private static final int STEP_W = 62; // 12-22 오후: 72 → 62, 보상 이름 한 줄 자리
 
     /** 이번 데이터에서 보상표 탭을 보일지: 시즌 기능 목록에 있고 표 자료도 있을 때만 */
     static boolean available(Data d) { return d != null && d.hasFeature(ID) && (has(d.rewardPages) || has(d.rewardTables)); }
@@ -200,7 +200,7 @@ final class RewardsFeature {
             } else if (b.has("li")) body.addView(liRow(b), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
             else if (b.has("rw")) {
                 LinearLayout card = Ui.row(p.ctx);
-                card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+                card.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(8), Ui.dp(9));
                 card.setBackground(Ui.round(Ui.CARD, 10));
                 card.addView(grid(b.optJSONArray("rw")), Ui.lpw(0, -2, 1));
                 body.addView(card, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
@@ -230,7 +230,7 @@ final class RewardsFeature {
     /** 원래 보상표 단계 카드: 왼쪽 단계 이름, 오른쪽 확률별 보상 (확률이 100% 한 줄뿐이면 확률 글은 뺌) */
     private View stepCard(String label, JSONArray rows) {
         LinearLayout card = Ui.row(p.ctx);
-        card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+        card.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(8), Ui.dp(9));
         card.setBackground(Ui.round(Ui.CARD, 10));
         card.setGravity(Gravity.TOP); // 단계 글자는 묶음 맨 위 (가운데에 뜨면 어느 보상과 짝인지 헷갈림)
         boolean only = rows.length() == 1;
@@ -267,7 +267,7 @@ final class RewardsFeature {
     /** 목록 항목 (시작 조우자 등): 값 태그 + 이름 + 설명 — 보상표 카드 모양 */
     private View liRow(JSONObject b) {
         LinearLayout card = Ui.col(p.ctx);
-        card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+        card.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(8), Ui.dp(9));
         card.setBackground(Ui.round(Ui.CARD, 10));
         LinearLayout top = Ui.row(p.ctx);
         top.addView(Ui.text(p.ctx, b.optString("li"), 13.5f, Ui.TX, true), Ui.lpw(0, -2, 1));
@@ -300,7 +300,7 @@ final class RewardsFeature {
         int n = head == null ? 0 : head.length();
         for (int i = 0; rows != null && i < rows.length(); i++) n = Math.max(n, rows.optJSONArray(i).length());
         LinearLayout card = Ui.col(p.ctx);
-        card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+        card.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(8), Ui.dp(9));
         card.setBackground(Ui.round(Ui.CARD, 10));
         boolean probTable = n == 2 && head != null && head.length() == 2 && "확률".equals(head.optString(0));
         if (probTable) {
@@ -398,7 +398,7 @@ final class RewardsFeature {
             String cond = no.optString("d");
             JSONArray rw = r.optJSONArray(r.length() - 1);
             LinearLayout card = Ui.row(p.ctx);
-            card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+            card.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(8), Ui.dp(9));
             card.setBackground(Ui.round(Ui.CARD, 10));
             LinearLayout left = Ui.col(p.ctx);
             left.addView(Ui.text(p.ctx, label, 13.5f, Ui.MID, true));
@@ -577,7 +577,7 @@ final class RewardsFeature {
     private View tier(JSONObject tier) {
         Data data = p.data;
         LinearLayout card = Ui.row(p.ctx);
-        card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+        card.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(8), Ui.dp(9));
         card.setBackground(Ui.round(Ui.CARD, 10));
         card.setGravity(Gravity.TOP);
         LinearLayout left = Ui.col(p.ctx);
@@ -703,7 +703,9 @@ final class RewardsFeature {
         c.addView(fr);
         TextView nm = Ui.text(p.ctx, rewardName(o), 10.5f, Ui.TX2, false);
         nm.setGravity(Gravity.CENTER_HORIZONTAL);
-        nm.setMaxLines(2);
+        nm.setSingleLine(true); // 「같은 코스트 3장」이 두 줄로 갈라져 읽기 힘듦(12-22) → 한 줄, 넘치면 글자 크기를 줄임
+        int mx = Math.round(nm.getTextSize()); // 글자 크기 설정(보통·크게) 그대로가 최대
+        nm.setAutoSizeTextTypeUniformWithConfiguration(Math.round(mx * 0.75f), mx, 1, android.util.TypedValue.COMPLEX_UNIT_PX);
         nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
         nm.setPadding(Ui.dp(1), Ui.dp(1), Ui.dp(1), 0);
         c.addView(nm, Ui.lp(-1, -2));

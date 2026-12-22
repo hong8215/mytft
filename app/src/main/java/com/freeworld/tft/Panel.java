@@ -57,6 +57,11 @@ final class Panel {
     private int heightDp = 700;
     /** 세로가 낮은 패널 (가로로 든 휴대폰, 폴더블 바깥 화면): 위쪽 조작부를 줄여 내용이 보이게 */
     boolean shortH() { return heightDp < 540; }
+    /**
+     * 좁은 패널 (글자 「아주 크게」·「크게」를 고른 휴대폰 세로, 작은 가로 패널): 한 줄에 다 안 들어가는 줄을 두 줄로 나눔.
+     * 「보통」(배율 0.88)에서는 360dp 휴대폰도 폭이 395 이상이라 해당 없음 → 보통 화면은 그대로
+     */
+    boolean narrow() { return widthDp < 380; }
 
     /** 시즌 전용 기능 화면 (세트 19: 콜라보). 데이터의 season.features 에 있을 때만 탭이 보임 */
     private final CollabFeature collab = new CollabFeature(this);
@@ -1277,8 +1282,10 @@ final class Panel {
         statPart(sb, "픽률 ", Ui.f2(c.pick), statColor(0, c.pick));
         sb.append(" · ");
         statPart(sb, "승률 ", Ui.pct(c.win), statColor(1, c.win));
-        sb.append(wideRow ? "\n" : " · ");
+        // 좁은 패널: 한 줄(약 185dp)이면 왼쪽 조합 이름 칸이 10~60dp 로 눌려 이름이 「…」만 보임 → 순방률을 둘째 줄로
+        sb.append(wideRow || narrow() ? "\n" : " · ");
         statPart(sb, "순방률 ", Ui.pct0(c.top4), statColor(2, c.top4));
+        if (!wideRow) h.stat.setSingleLine(!narrow()); // 한 줄 고정이면 줄바꿈이 빈칸으로 바뀌므로 좁을 때만 풂
         h.stat.setText(sb);
         return conv;
     }
@@ -2107,8 +2114,21 @@ final class Panel {
         TextView augCmp = Ui.button(ctx, "증강 비교");
         augCmp.setOnClickListener(x -> openCompAug(c.id, null));
         if (shortH()) h.addView(augCmp, Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
+        // 이름 칸이 64dp(15sp 굵은 글자 4자)도 안 남으면 (글자 「아주 크게」·작은 패널) 단추들을 머리줄 아래 줄로 내림.
+        // 그대로 두면 이름이 「…」만 남고, 가로 화면(단추 4개)에서는 ✕ 가 패널 밖으로 밀려 안 보임
+        List<View> acts = new ArrayList<>(Arrays.asList(pin, code));
+        if (shortH()) { acts.add(toBuilder); acts.add(augCmp); }
+        int used = Ui.dp(10 + 8 + 34 + 8 + 28 + 34); // 머리줄 좌우 안쪽 여백 · ‹ · 티어 · ✕
+        for (View a : acts) used += Ui.wrapW(a);
+        Widgets.Flow actsRow = null;
+        if (Ui.dp(widthDp) - used < Ui.dp(64)) {
+            actsRow = new Widgets.Flow(ctx, 6, 6);
+            actsRow.setPadding(Ui.dp(10), 0, Ui.dp(8), Ui.dp(6));
+            for (View a : acts) { h.removeView(a); actsRow.addView(a); }
+        }
         h.addView(circleBtn("✕", x -> svc.closePanel()));
         v.addView(h);
+        if (actsRow != null) v.addView(actsRow);
 
         // 최종 덱 (별·아이템 포함) + 통계
         LinearLayout deck = wide ? Ui.row(ctx) : Ui.col(ctx);
@@ -2124,6 +2144,18 @@ final class Panel {
         if (!shortH()) st.addView(toBuilder, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
         if (!shortH()) st.addView(augCmp, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
         deck.addView(st, wide ? Ui.lp(-2, -2) : Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 0));
+        if (!wide && !shortH()) {
+            // 좁은 세로 패널: 숫자 4칸 + 단추 2개(약 360dp)가 한 줄을 넘으면 「증강 비교」가 「…」로 눌림 → 단추만 아랫줄로
+            int need = 0;
+            for (int i = 0; i < st.getChildCount(); i++) need += Ui.wrapW(st.getChildAt(i));
+            if (need > Ui.dp(widthDp - 20)) {
+                st.removeView(toBuilder); st.removeView(augCmp);
+                LinearLayout br = Ui.row(ctx);
+                br.addView(toBuilder, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+                br.addView(augCmp, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+                deck.addView(br, Ui.margins(Ui.lp(-2, -2), 0, 6, 0, 0));
+            }
+        }
         if (!shortH()) v.addView(deck); // 낮은 화면: 덱은 배치판·유닛 탭에서 보이므로 생략
 
         // 탭 (밑줄 강조)
@@ -2383,6 +2415,7 @@ final class Panel {
         hd.addView(Ui.line(ctx, "  평균 등수 · 누르면 상징 낀 구성 보기", 10.5f, Ui.TX3, false));
         box.addView(hd);
         LinearLayout row = Ui.row(ctx);
+        row.setPadding(0, Ui.dp(6), 0, 0); // 위 띄움은 줄에: 세로 가운데 줄 안 칸에 위 여백만 주면 칸 아래가 (여백/2)만큼 잘림
         for (int i = 0; i < list.size() && i < 4; i++) {
             Data.Emb e = list.get(i);
             LinearLayout cell = Ui.row(ctx);
@@ -2401,7 +2434,7 @@ final class Panel {
             tx.addView(sub);
             cell.addView(tx);
             cell.setOnClickListener(x -> { Prefs.level = "custom"; Prefs.embPick = e.trait; Prefs.boardPick = -1; render(); });
-            row.addView(cell, Ui.margins(Ui.lp(-2, -2), 0, 6, 6, 0));
+            row.addView(cell, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
         }
         box.addView(hscroll(row));
         return box;
@@ -2804,10 +2837,14 @@ final class Panel {
         look.addView(settingRow("버블 크기", new String[]{"아주 작게", "작게", "보통", "크게"}, Prefs.bubbleSize, i -> { Prefs.bubbleSize = i; svc.resizeBubble(); relayout(); }));
         look.addView(settingRow("외부 화면 클릭 시", new String[]{"패널 닫기", "패널 유지"}, Prefs.keepOpen ? 1 : 0, i -> { Prefs.keepOpen = i == 1; Prefs.save(); }));
         look.addView(rowHint("패널 유지: 게임을 조작해도 패널이 열려 있음 (폴더블 추천)"));
+        LinearLayout prOut = Ui.col(ctx); // 좁은 패널: 이름을 위 줄로 (단추 두 개가 이름 칸 옆에 다 안 들어가 「기본 강…」으로 잘림)
+        prOut.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
         LinearLayout pr = Ui.row(ctx);
-        pr.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
         pr.setGravity(Gravity.CENTER_VERTICAL);
-        pr.addView(Ui.line(ctx, "버블 사진", 13.5f, Ui.TX, false), Ui.lp(Ui.dp(LABEL_W), -2));
+        TextView prName = Ui.line(ctx, "버블 사진", 13.5f, Ui.TX, false);
+        if (narrow()) prOut.addView(prName, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 5));
+        else pr.addView(prName, Ui.lp(Ui.dp(LABEL_W), -2));
+        prOut.addView(pr);
         TextView pick = Ui.button(ctx, "내 사진 고르기");
         pick.setOnClickListener(x -> {
             svc.closePanel();
@@ -2819,7 +2856,7 @@ final class Panel {
             def.setOnClickListener(x -> { OverlayService.customBubble(ctx).delete(); svc.reloadBubble(); toast("기본 사진으로 바꿨습니다"); def.setVisibility(View.GONE); });
             pr.addView(def);
         }
-        look.addView(pr);
+        look.addView(prOut);
         look.addView(bullets("버블은 끌어서 원하는 곳에 둘 수 있습니다",
                 "버블을 길게 누르면 종료 버튼이 나옵니다",
                 "버블을 화면 아래 ✕로 끌어도 종료됩니다"), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
@@ -2957,7 +2994,7 @@ final class Panel {
     /** 설정 줄 바로 아래의 짧은 설명 (선택지와 같은 줄 시작) */
     private View rowHint(String s) {
         TextView t = Ui.text(ctx, s, 12, Ui.TX3, false);
-        t.setPadding(Ui.dp(LABEL_W), 0, 0, Ui.dp(4));
+        t.setPadding(narrow() ? 0 : Ui.dp(LABEL_W), 0, 0, Ui.dp(4));
         return t;
     }
 
@@ -2986,10 +3023,12 @@ final class Panel {
     }
 
     private View settingRow(String label, String[] opts, int on, IntAction act) {
-        LinearLayout r = Ui.row(ctx);
-        r.setGravity(Gravity.CENTER_VERTICAL);
+        // 좁은 패널(글자 「아주 크게」 등): 이름 칸 118dp 를 빼면 선택지 칸이 140dp 남짓이라 「아주 크게」 같은 끝 선택지가 밖으로 밀림 → 이름 아래 줄에 선택지
+        boolean stack = narrow();
+        LinearLayout r = stack ? Ui.col(ctx) : Ui.row(ctx);
+        if (!stack) r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
-        r.addView(Ui.line(ctx, label, 13.5f, Ui.TX, false), Ui.lp(Ui.dp(LABEL_W), -2));
+        r.addView(Ui.line(ctx, label, 13.5f, Ui.TX, false), stack ? Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 5) : Ui.lp(Ui.dp(LABEL_W), -2));
         LinearLayout seg = Ui.row(ctx);
         seg.setBackground(Ui.round(Ui.BG2, 9));
         seg.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
@@ -3003,7 +3042,7 @@ final class Panel {
             c.setOnClickListener(x -> { act.run(k); Prefs.save(); render(); });
             seg.addView(c);
         }
-        r.addView(hscroll(seg), Ui.lpw(0, -2, 1));
+        r.addView(hscroll(seg), stack ? Ui.lp(-1, -2) : Ui.lpw(0, -2, 1));
         return r;
     }
 

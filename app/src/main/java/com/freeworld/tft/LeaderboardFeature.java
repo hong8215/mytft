@@ -1620,9 +1620,10 @@ final class LeaderboardFeature {
                     d.setPadding(0, 0, 0, 0);
                     int ds = Ui.dp(22);
                     d.setBackground(Ui.roundStroke(Ui.BG2, placeColor(pl), 11));
-                    dr.addView(d, Ui.margins(Ui.lp(ds, ds), 3, row == 0 ? 0 : 3, 0, 0));
+                    dr.addView(d, Ui.margins(Ui.lp(ds, ds), 3, 0, 0, 0));
                 }
-                dots.addView(dr);
+                // 줄 사이 간격은 줄(dr)에 줌 — 동그라미에 위 여백 + 세로 가운데 맞춤이 겹치면 아래가 잘림 (12-22)
+                dots.addView(dr, Ui.margins(Ui.lp(-2, -2), 0, row == 0 ? 0 : 4, 0, 0));
             }
         }
         else if (w.gamesLoading) dots.addView(Ui.line(p.ctx, "최근 판…", 11, Ui.TX3, false));

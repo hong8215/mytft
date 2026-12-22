@@ -239,6 +239,16 @@ final class BuilderFeature {
         TextView lb = "load".equals(box) ? Ui.primary(ctx, "불러오기 ▴") : Ui.button(ctx, "불러오기 ▾");
         lb.setOnClickListener(x -> openBox("load"));
         head.addView(lb);
+        // 좁은 패널(글자 「아주 크게」 등): 단추 4개(약 255dp)에 밀려 「담은 챔피언 n/12」가 「담…」로 잘리면 단추 위 줄로 올림
+        int btnW = 0;
+        for (int i = 1; i < head.getChildCount(); i++) btnW += Ui.wrapW(head.getChildAt(i));
+        int cntW = (int) countLine.getPaint().measureText("담은 챔피언 " + MAX + "/" + MAX);
+        if (Ui.dp(p.widthDp - 22) - btnW < cntW) {
+            head.removeView(countLine);
+            head.addView(new View(ctx), 0, Ui.lpw(0, 1, 1)); // 단추는 오른쪽 그대로
+            countLine.setPadding(Ui.dp(12), 0, Ui.dp(10), Ui.dp(4));
+            v.addView(countLine);
+        }
         v.addView(head);
 
         traitBox = Ui.col(ctx);

@@ -241,6 +241,16 @@ final class Ui {
         return v;
     }
 
+    /** 감쌀 때 폭 + 좌우 여백 (px): 가로 줄에 다 들어가는지 붙이기 전에 셀 때 */
+    static int wrapW(View v) {
+        int u = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        v.measure(u, u);
+        int w = v.getMeasuredWidth();
+        ViewGroup.LayoutParams p = v.getLayoutParams();
+        if (p instanceof ViewGroup.MarginLayoutParams) w += ((ViewGroup.MarginLayoutParams) p).leftMargin + ((ViewGroup.MarginLayoutParams) p).rightMargin;
+        return w;
+    }
+
     static LinearLayout.LayoutParams lp(int w, int h) { return new LinearLayout.LayoutParams(w, h); }
 
     static LinearLayout.LayoutParams lpw(int w, int h, float weight) {

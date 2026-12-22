@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { SEASON, loadSeason } from "./season/config.mjs";
 import { collectInfo } from "./info.mjs";
 import { descText, statText } from "./desc.mjs";
+import * as delta from "./delta.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ASSETS = path.join(ROOT, "app", "src", "main", "assets");
@@ -754,6 +755,9 @@ async function main(DAYS, overlay = false) {
     };
     fs.writeFileSync(DATA_FILE, JSON.stringify(slim));
   } else {
+    // 어제 대비 변화: 직전 배포본(data 가지)과 비교해 delta·deltaBase 칸을 붙임. 못 받으면 빼고 계속
+    try { console.log(delta.describe(delta.attach(out, await delta.loadPrev()))); }
+    catch (e) { console.warn("  어제 대비 변화 실패 – 빼고 계속:", hide(e.message)); }
     fs.writeFileSync(DATA_FILE, JSON.stringify(out));
     fs.writeFileSync(path.join(ROOT, "app", "data.properties"), `dataDate=${date}\n`);
   }

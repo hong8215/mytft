@@ -44,6 +44,9 @@ import java.util.Map;
  * 상세 (순위표 줄·찾은 사람 카드를 누르면, 뒤로 가기로 돌아옴):
  *  - GET /summoners/{지역}/{이름-태그}/matches?page=N&size=10 (lolchess 프로필 「최근 게임」과 같은 자료) → 최근 n판, 맨 아래 「더 보기」로 다음 10판
  *    등수·게임 종류·레벨·○시간 전·특성 칩·챔피언 초상(별·아이템)·증강 — 칩/초상 줄은 상징 덱 카드(DeckFinderFeature)의 것을 그대로 씀
+ *  - 맨 위 「시즌 N 종합」: /profile 의 summonerLeagues(1100) — 티어·LP·rating.{tier,wins,winrate,tops,toprate,plays}.percent(상위 %)·rating.tier.rank(순위).
+ *    「다른 모드」는 같은 목록의 1130(초고속)·1160(더블 업)
+ *  - 「티어 변화」: GET /summoners/{지역}/{이름-태그}/league-logs?queueId=1100&season=&page=1&size=100&sort=desc (lolchess 「LP 변화 추이」) → 20/50/100판 꺾은선
  *  - GET /summoners/{지역}/{이름-태그}/overviews → 랭크(1100) 「last20」 묶음 = lolchess 「최근 20 매치 랭크 통계」 (챔피언·시너지·아이템)
  *  - 한 판을 누르면 판 상세: GET /summoners/{지역}/{이름-태그}/matches/{지역}/{matchId}?season={시즌} (lolchess 판 펼치기와 같은 자료) → 8명 등수 순
  *    뒤로 가기는 ItemAugFeature 화면 쌓기에 (사람, 판) 을 같이 넣어 돌아옴 (snapshot/restore)
@@ -93,6 +96,7 @@ final class LeaderboardFeature {
         long at, gamesAt;
         int gamesPage, gamesTotal = -1; boolean gamesEnd, moreLoading; String moreErr;   // 「더 보기」 쪽 넘김
         JSONObject ov; boolean ovLoading; String ovErr; long ovAt;                      // 최근 20판 랭크 통계 (overviews last20)
+        JSONArray logs; boolean logsLoading; String logsErr; long logsAt; int graphSel = -1; // 티어 그래프 (league-logs, 최근 판부터)
         static String key(String r, String n, String t) { return r + "/" + (n + "-" + t).replace(" ", "").toLowerCase(Locale.ROOT); }
     }
     private static final Map<String, Who> people = new HashMap<>();
@@ -118,6 +122,7 @@ final class LeaderboardFeature {
     static Match pickMatch;           // 판 상세를 띄웠으면 (아니면 사람 상세)
     private static Object[] pendingPrev;
     static String statTab = "champ"; static boolean statAll;
+    static int graphN = 50;           // 티어 그래프: 최근 몇 판 (20/50/100)
 
     /** 화면 쌓기(ItemAugFeature.push)가 부름: 떠나기 전의 (사람, 판) */
     static Object snapshot() {
@@ -716,6 +721,33 @@ final class LeaderboardFeature {
         }, "fw-ranker-ov").start();
     }
 
+    /** 티어 그래프 자료: lolchess 「LP 변화 추이」와 같은 GET /summoners/{지역}/{이름-태그}/league-logs?queueId=1100&season=&page=1&size=100&sort=desc
+     *  한 줄 = [시각(ms), 티어, 단계, LP, 시즌 판수, 순방 수], 최근 것부터 (size 보다 1개 더 옴 = 그 앞 상태). 프로필을 받은 뒤에 시즌을 붙여 부름 */
+    private void loadLogs(Who w) {
+        if (w.logsLoading || w.logsErr != null || w.notFound) return;
+        if (w.logsAt > 0 && System.currentTimeMillis() - w.logsAt < CACHE_MS) return;
+        if (w.profile == null && w.boardRow == null) return;
+        JSONObject lg = league(w.profile);
+        String season = lg == null ? "" : lg.optString("season", "");
+        w.logsLoading = true;
+        new Thread(() -> {
+            JSONArray got = null; String err = null;
+            try {
+                JSONObject d = get(SUM + w.region + "/" + enc(w.name + "-" + w.tag) + "/league-logs?queueId=1100"
+                        + (season.isEmpty() ? "" : "&season=" + enc(season)) + "&page=1&size=100&sort=desc");
+                got = d.optJSONArray("summonerLeagueLogs");
+                if (got == null) throw new org.json.JSONException("league-logs");
+            } catch (Exception e) { err = is404(e) ? "lolchess 에 없는 이름입니다." : errText(e); }
+            final JSONArray fg = got; final String fe = err;
+            main.post(() -> {
+                w.logsLoading = false;
+                if (fe != null) w.logsErr = fe;
+                else { w.logs = fg; w.logsAt = System.currentTimeMillis(); w.graphSel = -1; }
+                refresh();
+            });
+        }, "fw-ranker-lp").start();
+    }
+
     /** 판 상세 받기 */
     private void loadMatch(Match m) {
         if (m.loading || m.err != null || m.data != null) return;
@@ -1005,25 +1037,12 @@ final class LeaderboardFeature {
         loadProfile(w);
         loadGames(w);
         loadOverview(w);
+        loadLogs(w);
 
-        // 랭크 카드
-        LinearLayout rc = p.card(dbox, "랭크", "이번 시즌 랭크 게임");
-        if (w.profile != null || w.boardRow != null) {
-            String[] s = summary(w);
-            if (s[4].isEmpty()) rc.addView(p.note(s[0]));
-            else {
-                rc.addView(p.statStrip(new String[][]{{s[0], "티어"}, {s[1].isEmpty() ? "-" : s[1], "LP"}, {s[2].isEmpty() ? "-" : s[2], "지역 순위"}},
-                        new int[]{tierColor(s[4]), Ui.TX, Ui.AC}));
-                if (!s[3].isEmpty()) {
-                    TextView n = p.note(s[3]);
-                    n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f * Ui.scale);
-                    n.setPadding(0, Ui.dp(8), 0, 0);
-                    rc.addView(n);
-                }
-            }
-        } else if (w.loading) loadingBox(rc, "불러오는 중…");
-        else if (w.notFound) rc.addView(p.note(w.scanned ? "2000위 안에 없습니다." : "lolchess 에 없는 이름입니다."));
-        else if (w.err != null) errorBox(rc, w.err, () -> { w.err = null; drawDetail(); });
+        // 시즌 종합: 랭크 게임 카드 + 지표 6칸 → 티어 그래프 → 다른 모드
+        seasonCard(w);
+        graphCard(w);
+        otherModes(w);
 
         statsCard(w);
 
@@ -1036,7 +1055,7 @@ final class LeaderboardFeature {
             for (JSONObject g : w.games) { int pl = g.optInt("placement"); sum += pl; if (pl == 1) wins++; if (pl <= 4) tops++; }
             float avg = sum / (float) w.games.size();
             gc.addView(p.statStrip(new String[][]{{Ui.f2(avg), "평균 등수"}, {wins + "번", "1등"}, {tops + "번", "순방 (4등 안)"}},
-                    new int[]{Ui.avgColor(avg), placeColor(1), placeColor(4)}));
+                    new int[]{avgPlaceColor(avg), placeColor(1), placeColor(4)}));
             for (JSONObject g : w.games) {
                 View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN);
                 gc.addView(sep, Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(0.5f))), 0, 8, 0, 0));
@@ -1149,11 +1168,236 @@ final class LeaderboardFeature {
         }
     }
 
+    // ================= 시즌 종합 · 티어 그래프 · 다른 모드 =================
+
+    /** 전적 화면 평균 등수 색: 1점대 초록 · 2~4점대 파랑 · 5점 이상 회색 (Ui.avgColor 는 다른 탭 것이라 따로 둠) */
+    static int avgPlaceColor(float a) { return a < 2f ? Ui.GOOD : a < 5f ? Ui.AC : Ui.TX3; }
+
+    /** 엠블럼 대신 쓰는 티어 색 (랭크·더블 업 티어, 초고속 모드 색 등급) */
+    static int emblemColor(String t) {
+        switch (t == null ? "" : t) {
+            case "IRON": return 0xFF7A6A62;
+            case "BRONZE": return 0xFFA9714F;
+            case "SILVER": return 0xFF9AAAB4;
+            case "GOLD": return 0xFFE0B04A;
+            case "PLATINUM": return 0xFF3FB8A9;
+            case "EMERALD": return 0xFF2DB36E;
+            case "DIAMOND": return 0xFF5E8FEF;
+            case "MASTER": return 0xFFB06BEA;
+            case "GRANDMASTER": return 0xFFE5534F;
+            case "CHALLENGER": return 0xFFF2C94C;
+            case "GRAY": return 0xFF8A8F98;
+            case "GREEN": return 0xFF3FB36B;
+            case "BLUE": return 0xFF4A8BE0;
+            case "PURPLE": return 0xFFA06BE0;
+            case "ORANGE": return 0xFFF08A3A;
+            default: return Ui.BG3;
+        }
+    }
+
+    private static boolean apex(String t) { return "MASTER".equals(t) || "GRANDMASTER".equals(t) || "CHALLENGER".equals(t); }
+
+    /** 「에메랄드 IV」, 마스터 이상은 단계 없이. 초고속 모드 색 등급은 「하이퍼」 등 */
+    static String tierLabel(String t, String rank) {
+        switch (t == null ? "" : t) {
+            case "ORANGE": return "하이퍼";
+            case "PURPLE": return "보라";
+            case "BLUE": return "파랑";
+            case "GREEN": return "초록";
+            case "GRAY": return "회색";
+            case "UNRANKED": case "": return "배치 전";
+        }
+        return tierName(t) + (apex(t) || rank == null || rank.isEmpty() ? "" : " " + rank);
+    }
+
+    /** 원 안 글자 (E4, M …). 초고속 모드는 첫 글자 */
+    private static String emblemText(String t, String rank) {
+        String s = tierShort(t, rank);
+        return s.isEmpty() ? tierLabel(t, rank).substring(0, 1) : s;
+    }
+
+    /** 티어 엠블럼 자리: 티어 색 원 + 짧은 티어 글자 (앱에 엠블럼 그림이 없음) */
+    private View emblem(String t, String rank, float sizeDp) {
+        TextView e = Ui.line(p.ctx, emblemText(t, rank), sizeDp * 0.36f, 0xFF15161A, true);
+        e.setGravity(Gravity.CENTER);
+        e.setBackground(Ui.round(emblemColor(t), sizeDp / 2));
+        return e;
+    }
+
+    /** 백분위 「상위 3.863%」 (1% 아래는 소수 셋째, 그 위는 둘째 자리까지) */
+    private static String topPct(double v) {
+        java.math.BigDecimal b = new java.math.BigDecimal(v).setScale(v < 10 ? 3 : 2, java.math.RoundingMode.HALF_UP).stripTrailingZeros();
+        return "상위 " + b.toPlainString() + "%";
+    }
+
+    private static double pctOf(JSONObject rating, String k) {
+        JSONObject o = rating == null ? null : rating.optJSONObject(k);
+        return o == null ? -1 : o.optDouble("percent", -1);
+    }
+
+    /** 지표 한 칸: 이름 / 값 / 얇은 막대(상위일수록 길게) / 「상위 13.99%」. 백분위가 없으면 값만 */
+    private View metricCell(String label, String value, int color, double pct) {
+        LinearLayout c = Ui.col(p.ctx);
+        c.setBackground(Ui.round(Ui.BG2, 10));
+        c.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
+        c.addView(Ui.line(p.ctx, label, 10.5f, Ui.TX2, false));
+        TextView v = Ui.line(p.ctx, value, 15.5f, color, true);
+        v.setPadding(0, Ui.dp(3), 0, 0);
+        c.addView(v);
+        if (pct >= 0) {
+            float f = (float) Math.max(0.03, Math.min(1, (100 - pct) / 100));
+            LinearLayout bar = Ui.row(p.ctx);
+            bar.setBackground(Ui.round(Ui.BG3, 2));
+            View on = new View(p.ctx);
+            on.setBackground(Ui.round(Ui.AC, 2));
+            bar.addView(on, Ui.lpw(0, -1, f));
+            if (f < 1) bar.addView(new View(p.ctx), Ui.lpw(0, -1, 1 - f));
+            c.addView(bar, Ui.margins(Ui.lp(-1, Ui.dp(3)), 0, 6, 0, 0));
+            c.addView(Ui.line(p.ctx, topPct(pct), 10, Ui.TX3, false), Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 0));
+        }
+        return c;
+    }
+
+    /** lolchess 「시즌 19 종합」: 랭크 게임 카드(엠블럼·티어 LP·상위 %·지역 순위) + 지표 6칸(승리·승률·Top4·Top4 비율·게임 수·평균 등수) */
+    private void seasonCard(Who w) {
+        JSONObject lg = league(w.profile);
+        String season = lg == null ? "" : lg.optString("season");
+        String sn = season.startsWith("set") ? season.substring(3) : "";
+        LinearLayout rc = p.card(dbox, sn.isEmpty() ? "시즌 종합" : "시즌 " + sn + " 종합", "랭크 게임");
+        if (w.profile == null && w.boardRow == null) {
+            if (w.loading) loadingBox(rc, "불러오는 중…");
+            else if (w.notFound) rc.addView(p.note(w.scanned ? "2000위 안에 없습니다." : "lolchess 에 없는 이름입니다."));
+            else if (w.err != null) errorBox(rc, w.err, () -> { w.err = null; drawDetail(); });
+            return;
+        }
+        String tier = "", rank = ""; int lpv = -1, plays = 0, wins = 0, tops = 0, rk = -1; float avg = -1; JSONObject rt = null;
+        if (lg != null) {
+            tier = lg.optString("tier"); rank = lg.optString("rank"); lpv = lg.optInt("leaguePoints", -1);
+            plays = lg.optInt("plays"); wins = lg.optInt("wins"); tops = lg.optInt("tops");
+            try { avg = Float.parseFloat(lg.optString("avgPlacement", "-1")); } catch (Exception ignore) {}
+            rt = lg.optJSONObject("rating");
+            JSONObject tr = rt == null ? null : rt.optJSONObject("tier");
+            if (tr != null) rk = tr.optInt("rank", -1);
+        } else if (w.boardRow != null) {
+            JSONObject o = w.boardRow;
+            tier = o.optString("tier"); rank = o.optString("rank"); lpv = o.optInt("leaguePoints", -1);
+            plays = o.optInt("plays"); wins = o.optInt("wins"); tops = o.optInt("tops"); rk = w.boardRank;
+        }
+        if (tier.isEmpty()) { rc.addView(p.note("이번 시즌 랭크 기록 없음")); return; }
+        // 랭크 게임 카드
+        LinearLayout top = Ui.row(p.ctx);
+        top.addView(emblem(tier, rank, 44), Ui.margins(Ui.lp(Ui.dp(44), Ui.dp(44)), 0, 0, 10, 0));
+        LinearLayout tc = Ui.col(p.ctx);
+        LinearLayout tl = Ui.row(p.ctx);
+        tl.addView(Ui.line(p.ctx, tierLabel(tier, rank), 16, Ui.TX, true));
+        if (lpv >= 0) tl.addView(Ui.line(p.ctx, String.format(Locale.ROOT, "  %,d LP", lpv), 13, Ui.TX2, true));
+        tc.addView(tl);
+        double tp = pctOf(rt, "tier");
+        List<String> sub = new ArrayList<>();
+        if (tp >= 0) sub.add(topPct(tp));
+        if (rk > 0) sub.add(String.format(Locale.ROOT, "%,d위", rk));
+        if (!sub.isEmpty()) tc.addView(Ui.line(p.ctx, String.join(" | ", sub), 11.5f, Ui.TX2, false), Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 0));
+        top.addView(tc, Ui.lpw(0, -2, 1));
+        rc.addView(top);
+        if (plays <= 0) return;
+        // 지표 6칸 (2열 3줄)
+        View[] cells = {
+                metricCell("승리", String.valueOf(wins), Ui.TX, pctOf(rt, "wins")),
+                metricCell("승률", String.format(Locale.ROOT, "%.1f%%", wins * 100f / plays), Ui.TX, pctOf(rt, "winrate")),
+                metricCell("Top4", String.valueOf(tops), Ui.TX, pctOf(rt, "tops")),
+                metricCell("Top4 비율", String.format(Locale.ROOT, "%.1f%%", tops * 100f / plays), Ui.TX, pctOf(rt, "toprate")),
+                metricCell("게임 수", String.format(Locale.ROOT, "%,d", plays), Ui.TX, pctOf(rt, "plays")),
+                metricCell("평균 등수", avg > 0 ? "#" + Ui.f2(avg) : "-", avg > 0 ? avgPlaceColor(avg) : Ui.TX, -1)};
+        for (int i = 0; i < cells.length; i += 2) {
+            LinearLayout r = Ui.row(p.ctx);
+            r.setGravity(Gravity.TOP);
+            r.addView(cells[i], Ui.margins(Ui.lpw(0, -1, 1), 0, 0, 6, 0));
+            r.addView(cells[i + 1], Ui.lpw(0, -1, 1));
+            rc.addView(r, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 10 : 6, 0, 0));
+        }
+    }
+
+    private static final int[] GRAPH_NS = {20, 50, 100};
+
+    /** lolchess 「LP 변화 추이」: 최근 20/50/100판 티어·LP 꺾은선 (league-logs) */
+    private void graphCard(Who w) {
+        if (w.notFound) return;
+        LinearLayout gc = p.card(dbox, "티어 변화", "랭크 · 최근 " + graphN + "판");
+        LinearLayout tabs = Ui.row(p.ctx);
+        for (int n : GRAPH_NS) {
+            TextView c = Ui.chip(p.ctx, n + "판", n == graphN);
+            c.setOnClickListener(x -> { if (graphN != n) { graphN = n; w.graphSel = -1; drawDetail(); } });
+            tabs.addView(c, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        }
+        gc.addView(tabs, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+        if (w.logs == null) {
+            if (w.logsLoading || (w.logsErr == null && (w.loading || (w.profile == null && w.boardRow == null && w.err == null)))) loadingBox(gc, "LP 기록 불러오는 중…");
+            else if (w.logsErr != null) errorBox(gc, w.logsErr, () -> { w.logsErr = null; drawDetail(); });
+            else gc.addView(p.note("LP 기록을 받지 못했습니다."));
+            return;
+        }
+        // 최근 graphN 판 + 그 앞 상태 1개 → 오래된 것부터
+        List<long[]> pts = new ArrayList<>(); List<String> labs = new ArrayList<>();
+        int lim = Math.min(w.logs.length(), graphN + 1);
+        for (int i = lim - 1; i >= 0; i--) {
+            JSONArray e = w.logs.optJSONArray(i);
+            if (e == null) continue;
+            String t = e.optString(1), r = e.optString(2); int lp = e.optInt(3);
+            int v = ProfileViews.value(t, r, lp);
+            if (v < 0) continue;
+            pts.add(new long[]{e.optLong(0), v});
+            labs.add(tierLabel(t, r) + " " + lp + " LP");
+        }
+        if (pts.size() < 2) { gc.addView(p.note(pts.isEmpty() ? "이번 시즌 LP 기록이 없습니다." : "LP 기록이 아직 하나뿐입니다.")); return; }
+        long[] ts = new long[pts.size()]; int[] vs = new int[pts.size()];
+        for (int i = 0; i < ts.length; i++) { ts[i] = pts.get(i)[0]; vs[i] = (int) pts.get(i)[1]; }
+        if (w.graphSel >= ts.length) w.graphSel = -1;
+        ProfileViews.TierGraph g = new ProfileViews.TierGraph(p.ctx, ts, vs, labs.toArray(new String[0]), w.graphSel, i -> w.graphSel = i);
+        gc.addView(g, Ui.lp(-1, Ui.dp(170)));
+        int d = vs[vs.length - 1] - vs[0];
+        TextView n = p.note("이 구간 " + (d > 0 ? "+" : "") + d + " LP · 점을 누르거나 옆으로 끌면 그때 티어");
+        n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale);
+        n.setPadding(0, Ui.dp(6), 0, 0);
+        gc.addView(n);
+    }
+
+    /** 다른 모드 (초고속 모드·더블 업): 프로필의 summonerLeagues. 없으면 「기록 없음」 */
+    private void otherModes(Who w) {
+        if (w.profile == null) return;
+        LinearLayout mc = p.card(dbox, "다른 모드", "이번 시즌");
+        int[][] qs = {{1130}, {1160}};
+        JSONArray ls = w.profile.optJSONArray("summonerLeagues");
+        for (int k = 0; k < qs.length; k++) {
+            int q = qs[k][0];
+            JSONObject best = null;
+            if (ls != null) for (int i = 0; i < ls.length(); i++) {
+                JSONObject o = ls.optJSONObject(i);
+                if (o != null && o.optInt("queueId") == q && (best == null || o.optString("season").compareTo(best.optString("season")) >= 0)) best = o;
+            }
+            LinearLayout r = Ui.row(p.ctx);
+            r.setPadding(0, Ui.dp(k == 0 ? 0 : 6), 0, 0);
+            r.addView(Ui.line(p.ctx, queueName(q), 12, Ui.TX2, false), Ui.lp(Ui.dp(74), -2));
+            String t = best == null ? "" : best.optString("tier");
+            if (t.isEmpty() || "UNRANKED".equals(t)) { r.addView(Ui.line(p.ctx, "기록 없음", 11.5f, Ui.TX3, false)); mc.addView(r); continue; }
+            String rank = best.optString("rank");
+            r.addView(emblem(t, rank, 22), Ui.margins(Ui.lp(Ui.dp(22), Ui.dp(22)), 0, 0, 7, 0));
+            boolean turbo = q == 1130;
+            int lp = best.optInt("leaguePoints", -1);
+            r.addView(Ui.line(p.ctx, tierLabel(t, rank) + (lp >= 0 ? String.format(Locale.ROOT, " %,d", lp) + (turbo ? "점" : " LP") : ""), 12.5f, Ui.TX, true));
+            int pl = best.optInt("plays");
+            if (pl > 0) {
+                String avg = best.optString("avgPlacement", "");
+                r.addView(Ui.line(p.ctx, "  " + pl + "판" + (avg.isEmpty() ? "" : " · 평균 #" + avg), 11, Ui.TX3, false), Ui.lpw(0, -2, 1));
+            }
+            mc.addView(r);
+        }
+    }
+
     // ================= 최근 20판 랭크 통계 =================
 
     private static final String[][] STAT_TABS = {{"champ", "챔피언"}, {"trait", "시너지"}, {"item", "아이템"}};
 
-    /** lolchess 「최근 20 매치 랭크 통계」: 챔피언·시너지·아이템 칩으로 바꿔 보고, 각 5개 + 「더 보기」 */
+    /** lolchess 「최근 20 매치 랭크 통계」: 챔피언·시너지·아이템 칩으로 바꿔 보는 표, 각 5개 + 「전체 보기」 */
     private void statsCard(Who w) {
         String hint = w.ov != null ? "랭크 " + w.ov.optInt("plays") + "판 · lolchess 와 같은 자료" : "랭크 게임만";
         LinearLayout sc = p.card(dbox, "최근 20판 랭크 통계", hint);
@@ -1165,12 +1409,14 @@ final class LeaderboardFeature {
             return;
         }
         LinearLayout tabs = Ui.row(p.ctx);
+        String tabName = "챔피언";
         for (String[] t : STAT_TABS) {
+            if (t[0].equals(statTab)) tabName = t[1];
             TextView c = Ui.chip(p.ctx, t[1], t[0].equals(statTab));
             c.setOnClickListener(x -> { statTab = t[0]; statAll = false; drawDetail(); });
             tabs.addView(c, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
         }
-        sc.addView(tabs, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4));
+        sc.addView(tabs, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
         String arr = "trait".equals(statTab) ? "traitStyleStats" : "item".equals(statTab) ? "itemStats" : "championStats";
         JSONArray a = w.ov.optJSONArray(arr);
         List<JSONObject> l = new ArrayList<>();
@@ -1178,27 +1424,36 @@ final class LeaderboardFeature {
         java.util.Collections.sort(l, (x, y) -> x.optInt("plays") != y.optInt("plays") ? y.optInt("plays") - x.optInt("plays")
                 : Float.compare(x.optInt("placements") / (float) x.optInt("plays"), y.optInt("placements") / (float) y.optInt("plays")));
         if (l.isEmpty()) { sc.addView(p.note("랭크 게임 기록이 없습니다.")); return; }
-        TextView hd = Ui.line(p.ctx, "게임 수 · 평균 등수", 10.5f, Ui.TX3, false);
-        hd.setGravity(Gravity.END);
-        sc.addView(hd, Ui.lp(-1, -2));
+        // 표 머리줄
+        boolean item = "item".equals(statTab);
+        LinearLayout hd = Ui.row(p.ctx);
+        hd.addView(Ui.line(p.ctx, tabName, 10.5f, Ui.TX3, false), Ui.lpw(0, -2, 1));
+        TextView h2 = Ui.line(p.ctx, "게임 수", 10.5f, Ui.TX3, false); h2.setGravity(Gravity.CENTER);
+        hd.addView(h2, Ui.lp(Ui.dp(STAT_PLAYS_W), -2));
+        TextView h3 = Ui.line(p.ctx, item ? "선호 챔피언" : "평균 등수", 10.5f, Ui.TX3, false); h3.setGravity(Gravity.END);
+        hd.addView(h3, Ui.lp(Ui.dp(item ? STAT_CHAMPS_W : STAT_AVG_W), -2));
+        sc.addView(hd, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 2));
         int lim = statAll ? l.size() : Math.min(5, l.size());
         for (int i = 0; i < lim; i++) {
-            if (i > 0) { View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN); sc.addView(sep, Ui.lp(-1, Math.max(1, Ui.dp(0.5f)))); }
+            View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN); sc.addView(sep, Ui.lp(-1, Math.max(1, Ui.dp(0.5f))));
             sc.addView(statRow(l.get(i)));
         }
         if (l.size() > 5) {
-            TextView more = Ui.button(p.ctx, statAll ? "접기" : "더 보기 (" + l.size() + ")");
+            TextView more = Ui.button(p.ctx, statAll ? "접기" : "전체 보기 (" + l.size() + ")");
             more.setOnClickListener(x -> { statAll = !statAll; drawDetail(); });
             sc.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         }
     }
+
+    private static final float STAT_PLAYS_W = 44, STAT_AVG_W = 52, STAT_CHAMPS_W = 76;
 
     /** 특성 단계 짧은 이름 (칩 글자) */
     private static String styleShort(int s) {
         switch (s) { case 1: return "동"; case 2: return "은"; case 3: return "금"; case 4: return "프리즘"; default: return "고유"; }
     }
 
-    /** 통계 한 줄: (초상) 이름 / 단계별 횟수 또는 선호 챔피언 … 평균 등수 · n게임 */
+    /** 표 한 줄 — 챔피언: [초상 이름] [게임 수] [평균 등수] / 시너지: [흰 실루엣 아이콘 이름 … 단계 육각 배지+횟수] [게임 수] [평균 등수]
+     *  / 아이템: [아이콘 이름] [게임 수] [선호 챔피언 초상 3] */
     private View statRow(JSONObject o) {
         LinearLayout r = Ui.row(p.ctx);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -1206,15 +1461,25 @@ final class LeaderboardFeature {
         String key = o.optString("key");
         int plays = o.optInt("plays");
         float avg = o.optInt("placements") / (float) Math.max(1, plays);
+        boolean trait = "trait".equals(statTab), item = "item".equals(statTab);
+        LinearLayout nc = Ui.row(p.ctx);
+        nc.setGravity(Gravity.CENTER_VERTICAL);
         String name;
-        if ("trait".equals(statTab)) {
+        if (trait) {
             Data.Trait dt = p.data.traits.get(key);
             name = dt == null ? key : dt.name;
+            android.graphics.Bitmap b = Icons.get('t', key);
+            if (b != null) {
+                android.widget.ImageView iv = new android.widget.ImageView(p.ctx);
+                iv.setImageBitmap(b);
+                iv.setColorFilter(Ui.TX, android.graphics.PorterDuff.Mode.SRC_IN); // 흰 실루엣 (밝은 테마에선 글자색)
+                nc.addView(iv, Ui.margins(Ui.lp(Ui.dp(18), Ui.dp(18)), 0, 0, 6, 0));
+            }
         } else {
-            Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 30, false);
+            Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 28, false);
             ic.tap = p.nav();
             Widgets.IconRow.E e;
-            if ("item".equals(statTab)) {
+            if (item) {
                 e = new Widgets.IconRow.E();
                 e.b = Icons.get('i', key); e.border = Ui.LN; e.kind = 'i'; e.api = key;
                 name = p.itemName(key);
@@ -1223,37 +1488,38 @@ final class LeaderboardFeature {
                 name = p.unitName(key);
             }
             ic.es.add(e);
-            r.addView(ic, Ui.margins(Ui.lp(Ui.dp(32), -2), 0, 0, 8, 0));
+            nc.addView(ic, Ui.margins(Ui.lp(Ui.dp(30), -2), 0, 0, 7, 0));
         }
-        LinearLayout nc = Ui.col(p.ctx);
-        nc.addView(Ui.line(p.ctx, name, 13, Ui.TX, true));
-        if ("trait".equals(statTab)) { // 단계 색별 횟수 (금3 동6 …)
+        nc.addView(Ui.line(p.ctx, name, 12.5f, Ui.TX, true), Ui.lpw(0, -2, 1));
+        if (trait) { // 단계 육각 배지 + 횟수 (금1 은2 동11 …)
             JSONObject st = o.optJSONObject("styles");
-            LinearLayout sr = Ui.row(p.ctx);
             if (st != null) for (int s = 6; s >= 1; s--) {
                 int n = st.optInt(String.valueOf(s));
                 if (n <= 0) continue;
-                TextView tv = Ui.line(p.ctx, styleShort(s) + n, 10.5f, 0xFF15161A, true);
-                tv.setPadding(Ui.dp(5), Ui.dp(1), Ui.dp(5), Ui.dp(1));
-                tv.setBackground(Ui.round(Ui.traitColor(s), 5));
-                sr.addView(tv, Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
-            }
-            nc.addView(sr, Ui.margins(Ui.lp(-2, -2), 0, 3, 0, 0));
-        } else if ("item".equals(statTab)) { // 선호 챔피언 3
-            JSONArray cs = o.optJSONArray("itemChampionStats");
-            if (cs != null && cs.length() > 0) {
-                Widgets.IconRow cr = new Widgets.IconRow(p.ctx, 20, false);
-                cr.tap = p.nav();
-                for (int i = 0; i < cs.length() && i < 3; i++) { JSONObject c = cs.optJSONObject(i); if (c != null) cr.es.add(Widgets.unitEntry(p.data, c.optString("key"), null, null, null)); }
-                nc.addView(cr, Ui.margins(Ui.lp(Ui.dp(72), -2), 0, 3, 0, 0));
+                ProfileViews.Hex hx = new ProfileViews.Hex(p.ctx, Ui.traitColor(s));
+                hx.setContentDescription(styleShort(s));
+                nc.addView(hx, Ui.margins(Ui.lp(Ui.dp(13), Ui.dp(14)), 5, 0, 2, 0));
+                nc.addView(Ui.line(p.ctx, String.valueOf(n), 11, Ui.TX2, true));
             }
         }
         r.addView(nc, Ui.lpw(0, -2, 1));
-        LinearLayout rc = Ui.col(p.ctx);
-        rc.setGravity(Gravity.END);
-        rc.addView(Ui.line(p.ctx, Ui.f2(avg), 13, Ui.avgColor(avg), true));
-        rc.addView(Ui.line(p.ctx, plays + "게임", 11, Ui.TX2, false));
-        r.addView(rc, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        TextView pv = Ui.line(p.ctx, String.valueOf(plays), 12, Ui.TX2, false);
+        pv.setGravity(Gravity.CENTER);
+        r.addView(pv, Ui.lp(Ui.dp(STAT_PLAYS_W), -2));
+        if (item) { // 선호 챔피언 3
+            Widgets.IconRow cr = new Widgets.IconRow(p.ctx, 22, false);
+            cr.tap = p.nav();
+            JSONArray cs = o.optJSONArray("itemChampionStats");
+            if (cs != null) for (int i = 0; i < cs.length() && i < 3; i++) { JSONObject c = cs.optJSONObject(i); if (c != null) cr.es.add(Widgets.unitEntry(p.data, c.optString("key"), null, null, null)); }
+            LinearLayout wrap = Ui.row(p.ctx);
+            wrap.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            wrap.addView(cr, Ui.lp(-2, -2));
+            r.addView(wrap, Ui.lp(Ui.dp(STAT_CHAMPS_W), -2));
+        } else {
+            TextView av = Ui.line(p.ctx, "#" + Ui.f2(avg), 13, avgPlaceColor(avg), true);
+            av.setGravity(Gravity.END);
+            r.addView(av, Ui.lp(Ui.dp(STAT_AVG_W), -2));
+        }
         return r;
     }
 

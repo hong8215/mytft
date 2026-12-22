@@ -345,6 +345,14 @@ async function main(DAYS, overlay = false) {
       buildOut[U(u)] = builds[u].sort((a, b) => b.count - a.count).slice(0, 3)
         .map((b) => ({ i: b.buildName.map(I), avg: r2(b.avg), n: b.count }));
     }
+    // 원본이 덱 줄에 아이템을 보여 주는 유닛과 그 아이템 = 조합 정의(cd.builds)의 추천 목록 (유닛당 첫 항목, 보통 4명)
+    // det.builds 는 전체 통계라 위 buildOut 에 쓰고, 화면 표시는 이 목록을 따름 → 앱이 comp.iu 를 우선 씀
+    const itemUnits = {};
+    for (const b of cd.builds || []) {
+      if (!b.unit || b.unit in itemUnits) continue;
+      const it = (b.buildName || []).filter((x) => !NOT_RECOMMENDED.has(x));
+      if (it.length) itemUnits[U(b.unit)] = it.map(I);
+    }
     // 캐리 순서 (빌드 등장 순)
     const carryOrder = [...new Set((cd.builds || []).map((b) => b.unit))];
 
@@ -488,7 +496,7 @@ async function main(DAYS, overlay = false) {
       situ: situational,
       avg: r2(avg), pick: r2(st ? (st.count / totalGames) * 8 : 0), win: r3(st ? st.win : 0), top4: r3(st ? st.top4 : 0), n: st ? st.count : ov.count || 0, bn: ov.count || 0,
       rk: Object.fromEntries(Object.entries(rankStats).filter(([, v]) => v.m[id]).map(([r, v]) => { const x = v.m[id]; return [r, [r2(x[0]), r2((x[1] / v.tg) * 8), r3(x[2]), r3(x[3]), x[1]]]; })),
-      units, stars, traits, alts, embl, builds: buildOut, early, options, finalLevels, levelUp, rerolls, pos, carousel, topItems, unitStats, traitStats, counters, pro, code,
+      units, stars, traits, alts, embl, builds: buildOut, iu: itemUnits, early, options, finalLevels, levelUp, rerolls, pos, carousel, topItems, unitStats, traitStats, counters, pro, code,
       ...(recAugs.length ? { ra: recAugs } : {}), ...(trends.length >= 2 ? { tr: trends } : {}), ...(rankRows.length ? { rs: rankRows } : {}),
     });
   }

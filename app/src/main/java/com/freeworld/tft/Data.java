@@ -58,6 +58,7 @@ final class Data {
         String baseTier;
         Map<String, float[]> rk = new HashMap<>();      // 다른 티어 통계
         Map<String, Build[]> builds = new LinkedHashMap<>();
+        Map<String, String[]> iu;                       // 원본이 덱 줄에 보여 주는 유닛별 추천 아이템 (옛 자료엔 없음 → null, Widgets.compItems 가 근사)
         TreeMap<Integer, Early[]> early = new TreeMap<>();
         TreeMap<Integer, Opt[]> options = new TreeMap<>();
         int[] finalLv; float[] finalPct, finalAvg;
@@ -408,6 +409,11 @@ final class Data {
                     bs[j] = x;
                 }
                 c2.builds.put(k, bs);
+            }
+            JSONObject iu = o.optJSONObject("iu");
+            if (iu != null) {
+                c2.iu = new HashMap<>();
+                for (Iterator<String> it = iu.keys(); it.hasNext(); ) { String k = it.next(); String[] xs = strs(iu.optJSONArray(k)); if (xs.length > 0) c2.iu.put(k, xs); }
             }
             JSONObject e = o.optJSONObject("early");
             if (e != null) for (Iterator<String> it = e.keys(); it.hasNext(); ) {

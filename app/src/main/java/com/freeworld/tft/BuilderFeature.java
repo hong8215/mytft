@@ -690,7 +690,7 @@ final class BuilderFeature {
                 fill.setColor((Ui.BG & 0x00FFFFFF) | 0xB0000000);
                 r.set(cx[y] - tw / 2 - Ui.dp(2), sy - ts, cx[y] + tw / 2 + Ui.dp(2), sy + ts * 0.25f);
                 c.drawRoundRect(r, Ui.dp(3), Ui.dp(3), fill);
-                txt.setColor(Ui.STAR);
+                txt.setColor(du == null ? Ui.STAR : Ui.costColor(du.cost)); // 별 = 테두리(코스트) 색
                 txt.setAlpha(alpha);
                 c.drawText(st, cx[y], sy, txt);
                 txt.setAlpha(255);
@@ -1114,9 +1114,8 @@ final class BuilderFeature {
             Slot s = new Slot();
             s.u = u;
             s.star = stars.contains(u) ? 3 : 2;
-            Data.Build[] bs = comp.builds.get(u);
-            if (bs != null && bs.length > 0 && bs[0].n >= comp.bn * 0.03f && bs[0].items.length >= 2) // Widgets.unitEntry 와 같은 기준
-                for (String it : bs[0].items) if (s.items.size() < MAX_ITEMS) s.items.add(it);
+            String[] its = Widgets.compItems(comp, u); // 덱 줄(Widgets.unitEntry)과 같은 아이템
+            if (its != null) for (String it : its) if (s.items.size() < MAX_ITEMS) s.items.add(it);
             slots.add(s);
         }
         // 배치: 조합 상세 배치판(Widgets.Board)과 같은 방식 — 덱 순서대로, 유닛마다 선호 칸(pos) 중 비어 있는 첫 칸

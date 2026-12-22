@@ -13,7 +13,10 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -189,7 +192,7 @@ final class Widgets {
                     c.drawBitmap(e.badge, src, r, bmp);
                 }
                 if (e.stars > 1) {
-                    txt.setColor(Ui.STAR); txt.setTextSize(Ui.dp(10)); txt.setTextAlign(Paint.Align.CENTER);
+                    txt.setColor(e.border != 0 && e.border != Ui.LN ? e.border : Ui.STAR); /* 별 = 테두리(코스트) 색 */ txt.setTextSize(Ui.dp(10)); txt.setTextAlign(Paint.Align.CENTER);
                     c.drawText(stars(e.stars), x + size / 2, y - Ui.dp(0.5f), txt);
                 }
                 float by = y + size;
@@ -320,7 +323,7 @@ final class Widgets {
                 stroke.setStrokeWidth(Ui.dp(1.6f));
                 c.drawPath(hex[y], stroke);
                 if (stars != null && stars.contains(u)) {
-                    txt.setColor(Ui.STAR); txt.setTextSize(Ui.dp(9)); txt.setTextAlign(Paint.Align.CENTER);
+                    txt.setColor(du == null ? Ui.STAR : Ui.costColor(du.cost)); /* 별 = 테두리(코스트) 색 */ txt.setTextSize(Ui.dp(9)); txt.setTextAlign(Paint.Align.CENTER);
                     c.drawText("★★★", box[y].centerX(), box[y].top + Ui.dp(1), txt);
                 }
             }
@@ -480,15 +483,37 @@ final class Widgets {
         e.kind = 'u'; e.api = u;
         e.lock = d.locked.contains(u);
         if (itemsFrom != null) {
-            Data.Build[] bs = itemsFrom.builds.get(u);
-            // 아이템 2개 이상을 드는 유닛만 표시 (게임의 3% 이상, 1개짜리 보조 아이템은 생략)
-            if (bs != null && bs.length > 0 && bs[0].n >= itemsFrom.bn * 0.03f && bs[0].items.length >= 2) {
-                e.items = new Bitmap[bs[0].items.length];
-                for (int k = 0; k < e.items.length; k++) e.items[k] = Icons.get('i', bs[0].items[k]);
-                e.itemApis = bs[0].items;
+            String[] it = compItems(itemsFrom, u);
+            if (it != null) {
+                e.items = new Bitmap[it.length];
+                for (int k = 0; k < e.items.length; k++) e.items[k] = Icons.get('i', it[k]);
+                e.itemApis = it;
             }
         }
         return e;
+    }
+
+    /** 조합 덱 줄에서 유닛 아래에 보일 아이템 (없으면 null).
+     *  원본처럼 조합마다 정해진 유닛(보통 4명)에게만 추천 3아이템 — 수집 자료의 comp.iu.
+     *  옛 자료(iu 없음)면 근사: 덱 유닛 중 그 조합 게임 0.5% 이상에서 쓴 3아이템 묶음이 있는 유닛을
+     *  별 표시 유닛 먼저, 그다음 그 묶음 비율 높은 순으로 4명까지 (12-22: 템 안 보이는 챔피언이 많다) */
+    static String[] compItems(Data.Comp c, String u) {
+        if (c == null) return null;
+        if (c.iu == null) {
+            Map<String, String[]> m = new HashMap<>();
+            Set<String> st = new HashSet<>(Arrays.asList(c.stars == null ? new String[0] : c.stars));
+            List<Object[]> cand = new ArrayList<>(); // {유닛, 아이템, 비율, 별}
+            for (String x : c.units) {
+                Data.Build[] bs = c.builds.get(x);
+                Data.Build best = null;
+                if (bs != null) for (Data.Build b : bs) if (b.items.length >= 3 && b.n >= c.bn * 0.005f && (best == null || b.n > best.n)) best = b;
+                if (best != null) cand.add(new Object[]{x, best.items, c.bn > 0 ? (float) best.n / c.bn : 0f, st.contains(x)});
+            }
+            Collections.sort(cand, (a, b) -> (Boolean) a[3] != (Boolean) b[3] ? ((Boolean) a[3] ? -1 : 1) : Float.compare((Float) b[2], (Float) a[2]));
+            for (int i = 0; i < cand.size() && i < 4; i++) m.put((String) cand.get(i)[0], (String[]) cand.get(i)[1]);
+            c.iu = m; // 한 번만 계산
+        }
+        return c.iu.get(u);
     }
 
     static IconRow.E itemEntry(Data d, String i, String sub) {

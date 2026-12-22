@@ -22,6 +22,14 @@ import java.util.TreeMap;
 
 /** assets/data.json 을 한 번 읽어 가벼운 객체로 바꿔 둡니다. */
 final class Data {
+    /**
+     * 재료 아이템(B.F. 대검·곡궁·뒤집개 등 조합 전 기본 재료)인지: 게임 자료 이름 DA_Component_* (수집기 itemCat 의 「component」와 같은 기준).
+     * 조합·유닛 화면의 「아이템 한 벌」에서 재료가 섞인 벌은 빼는 데 씀 (12-22 「칼 하나 이런 건 굳이 표시해야 하나」). 아이템 탭 「재료」는 그대로
+     */
+    static boolean isComponent(String api) { return api != null && api.contains("_Component_"); }
+
+    static boolean hasComponent(String[] items) { if (items != null) for (String i : items) if (isComponent(i)) return true; return false; }
+
     static final class Unit { String api, name; int cost; String[] traits; }
     static final class Trait { String api, name; int[] bp, st; }
     static final class Item { String api, name; String[] cp; boolean emblem; String desc = "", stat = ""; }  // desc·stat: 게임 자료의 설명·능력치 줄 (옛 데이터는 빈 값)

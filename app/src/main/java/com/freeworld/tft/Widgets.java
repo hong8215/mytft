@@ -75,7 +75,9 @@ final class Widgets {
             this.base = this.size = Ui.dp(sizeDp); this.labels = labels; this.gap = Ui.dp(4);
         }
 
-        private boolean anyStars() { for (E e : es) if (e.stars > 1) return true; return false; }
+        /** true면 별이 없어도 별 자리(위 8dp)를 비워 둠 — 별 있는 칸·없는 칸이 섞인 줄에서 아이콘 높이를 맞출 때 (12-22) */
+        boolean starRoom = false;
+        private boolean anyStars() { if (starRoom) return true; for (E e : es) if (e.stars > 1) return true; return false; }
         private boolean anyItems() { for (E e : es) if (e.items != null && e.items.length > 0) return true; return false; }
         /** 아이템 아이콘: 칸 너비를 3등분해서 최대한 크게 */
         private float itemSize() { return (size - Ui.dp(2)) / 3f; }
@@ -88,8 +90,11 @@ final class Widgets {
             if (labels) h += Ui.dp(13);
             else if (smallNames) h += Ui.dp(11);
             if (anySub()) h += Ui.dp(13);
-            return h + Ui.dp(4);
+            return h + padT() * 2; // 줄 사이 여백 4dp 를 위·아래 2dp 씩 (예전엔 아래에만 4dp → 가운데 맞춤 줄 안에서 아이콘이 위로 붙어 보임, 12-22)
         }
+
+        /** 각 줄 위쪽 여백 (아래쪽에도 같은 만큼) */
+        private static int padT() { return Ui.dp(2); }
 
         @Override protected void onMeasure(int ws, int hs) {
             // 아이템을 함께 그리면 유닛 사이를 더 띄워 묶음이 구분되게 함
@@ -114,7 +119,7 @@ final class Widgets {
 
         /** (x, y) 에 있는 아이콘: {번호, 작은 아이템 번호(없으면 -1)}. 빈 곳이면 null */
         private int[] hit(float px, float py) {
-            float cell = size + gap, rh = rowH(), top0 = anyStars() ? Ui.dp(8) : 0;
+            float cell = size + gap, rh = rowH(), top0 = (anyStars() ? Ui.dp(8) : 0) + padT();
             int col = (int) (px / cell), row = (int) (py / rh);
             if (px < 0 || py < 0 || col >= cols || px - col * cell > size + gap / 2f) return null;
             int i = row * cols + col;
@@ -159,7 +164,7 @@ final class Widgets {
 
         @Override protected void onDraw(Canvas c) {
             float cell = size + gap, rh = rowH();
-            float top0 = anyStars() ? Ui.dp(8) : 0;
+            float top0 = (anyStars() ? Ui.dp(8) : 0) + padT();
             for (int i = 0; i < es.size(); i++) {
                 E e = es.get(i);
                 float x = (i % cols) * cell, y = (i / cols) * rh + top0;
@@ -371,6 +376,62 @@ final class Widgets {
                 x += w + hg;
             }
             // 세로 가운데 정렬은 하지 않음 (칩 높이가 같음)
+        }
+    }
+
+    /**
+     * 같은 폭 칸 격자: 칸 폭 = (폭 - 간격) / 열 수, 열 수 = minCell 이 들어가는 만큼 (1 ~ maxCols).
+     * 한 줄의 칸은 그 줄에서 가장 높은 칸 높이로 맞춰서(배경 칸 아래끝이 같게) 위에서부터 놓음.
+     * Flow(칸 폭이 글자 길이에 따라 다름)는 줄마다 칸 위치가 달라 세로줄이 안 맞아서 (12-22 랭크별 성적·특성 단계·유닛별 아이템·보상표)
+     */
+    static final class Grid extends ViewGroup {
+        final int minCell, maxCols, hg, vg;
+        private int cols = 1, cellW = 0;
+        private final List<Integer> rowH = new ArrayList<>();
+
+        Grid(Context c, int minCellDp, int maxCols, int hgapDp, int vgapDp) {
+            super(c); minCell = Ui.dp(minCellDp); this.maxCols = Math.max(1, maxCols); hg = Ui.dp(hgapDp); vg = Ui.dp(vgapDp);
+        }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            int w = MeasureSpec.getMode(ws) == MeasureSpec.UNSPECIFIED ? maxCols * (minCell + hg) - hg : MeasureSpec.getSize(ws);
+            w -= getPaddingLeft() + getPaddingRight();
+            cols = Math.max(1, Math.min(maxCols, (w + hg) / Math.max(1, minCell + hg)));
+            cellW = Math.max(0, (w - hg * (cols - 1)) / cols);
+            rowH.clear();
+            int k = 0, h = 0, total = 0;
+            List<View> row = new ArrayList<>();
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (v.getVisibility() == GONE) continue;
+                v.measure(MeasureSpec.makeMeasureSpec(cellW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                h = Math.max(h, v.getMeasuredHeight());
+                row.add(v);
+                if (++k == cols) { total += finishRow(row, h); k = 0; h = 0; }
+            }
+            if (!row.isEmpty()) total += finishRow(row, h);
+            if (!rowH.isEmpty()) total += vg * (rowH.size() - 1);
+            int mw = MeasureSpec.getMode(ws) == MeasureSpec.UNSPECIFIED ? w + getPaddingLeft() + getPaddingRight() : MeasureSpec.getSize(ws);
+            setMeasuredDimension(mw, total + getPaddingTop() + getPaddingBottom());
+        }
+
+        private int finishRow(List<View> row, int h) {
+            for (View v : row) if (v.getMeasuredHeight() != h)
+                v.measure(MeasureSpec.makeMeasureSpec(cellW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
+            row.clear();
+            rowH.add(h);
+            return h;
+        }
+
+        @Override protected void onLayout(boolean ch, int l, int t, int r, int b) {
+            int k = 0, ri = 0, x = getPaddingLeft(), y = getPaddingTop();
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (v.getVisibility() == GONE) continue;
+                v.layout(x, y, x + cellW, y + v.getMeasuredHeight());
+                x += cellW + hg;
+                if (++k == cols) { k = 0; x = getPaddingLeft(); y += (ri < rowH.size() ? rowH.get(ri) : 0) + vg; ri++; }
+            }
         }
     }
 
@@ -593,14 +654,15 @@ final class Widgets {
             for (String x : c.units) {
                 Data.Build[] bs = c.builds.get(x);
                 Data.Build best = null;
-                if (bs != null) for (Data.Build b : bs) if (b.items.length >= 3 && b.n >= c.bn * 0.005f && (best == null || b.n > best.n)) best = b;
+                if (bs != null) for (Data.Build b : bs) if (b.items.length >= 3 && !Data.hasComponent(b.items) && b.n >= c.bn * 0.005f && (best == null || b.n > best.n)) best = b;
                 if (best != null) cand.add(new Object[]{x, best.items, c.bn > 0 ? (float) best.n / c.bn : 0f, st.contains(x)});
             }
             Collections.sort(cand, (a, b) -> (Boolean) a[3] != (Boolean) b[3] ? ((Boolean) a[3] ? -1 : 1) : Float.compare((Float) b[2], (Float) a[2]));
             for (int i = 0; i < cand.size() && i < 4; i++) m.put((String) cand.get(i)[0], (String[]) cand.get(i)[1]);
             c.iu = m; // 한 번만 계산
         }
-        return c.iu.get(u);
+        String[] it = c.iu.get(u);
+        return Data.hasComponent(it) ? null : it; // 재료가 섞인 벌은 덱 줄·빌더에 안 보임
     }
 
     /** 찬란한 아이템 테두리 색 (원본 사이트처럼 금빛) */

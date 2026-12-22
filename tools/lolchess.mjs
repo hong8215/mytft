@@ -78,7 +78,22 @@ export function cellLabel(c) {
   return t || decode((c.attrs.match(/aria-label="([^"]*)"/) || c.html.match(/aria-label="([^"]*)"/) || [])[1] || "");
 }
 
-/** 보상 칸 html → 조각 배열: 보상은 { key, n, label }, 그 사이 글자(「OR」 등)는 { s } */
+/**
+ * 보상 그림에서 읽는 것: img = 대표 그림 이름(ico-gold.png → "gold", 모를 때 쓰는 ico-unknown 은 뺌),
+ * cost = 「N단계 챔피언」 그림(ico-5cost-unit.png)의 코스트, stars = 그림 위 별(ico-stars-cost-5 = 2성, ico-stars-3-cost-5 = 3성)
+ */
+function pictureOf(h) {
+  const o = {};
+  const img = (h.match(/\/(?:guide\/rewards|rewards\/icons)\/ico-([a-z0-9-]+)\.png/) || [])[1];
+  if (img && img !== "unknown") o.img = img;
+  const cost = (h.match(/ico-(\d)cost-unit\.png/) || [])[1];
+  if (cost) o.cost = +cost;
+  const st = h.match(/ico-stars-(3-)?cost-\d\.svg/);
+  if (st) o.stars = st[1] ? 3 : 2;
+  return o;
+}
+
+/** 보상 칸 html → 조각 배열: 보상은 { key, n, label, img?, cost?, stars? }, 그 사이 글자(「OR」 등)는 { s } */
 export function rewardParts(cellHtml) {
   const parts = [];
   // 보상 칸 두 가지: data-reward-key 가 있는 것(아이템·챔피언·골드 등)과
@@ -88,11 +103,11 @@ export function rewardParts(cellHtml) {
   const pushText = (h) => { const t = text(h); if (t) parts.push({ s: t }); };
   while ((m = re.exec(cellHtml))) {
     pushText(cellHtml.slice(last, m.index));
-    if (m[1] === undefined) { parts.push({ key: "", n: 1, label: text(m[3]) }); last = re.lastIndex; continue; }
+    if (m[1] === undefined) { parts.push({ key: "", n: 1, label: text(m[3]), ...pictureOf(m[0]) }); last = re.lastIndex; continue; }
     const inner = m[2];
     const cnt = (inner.match(/<span[^>]*>\s*x(\d+)\s*<\/span>/) || [])[1];
     const label = text(inner.replace(/<span[^>]*>\s*x\d+\s*<\/span>/, ""));
-    parts.push({ key: decode(m[1]), n: cnt ? +cnt : 1, label });
+    parts.push({ key: decode(m[1]), n: cnt ? +cnt : 1, label, ...pictureOf(inner) });
     last = re.lastIndex;
   }
   pushText(cellHtml.slice(last));
@@ -131,6 +146,10 @@ export function rewardPage(html) {
   s = s.slice(a);
   const end = s.indexOf("</main>");
   if (end > 0) s = s.slice(0, end);
+  // 단계 그림 칸(예: 고풍 「10 → 11레벨」 앞 「11」 레벨 그림 숫자)은 글이 아님 → 빼서 본문 글에 숫자가 섞이지 않게
+  s = s.replace(/<div[^>]*class="step-visual"[^>]*>[\s\S]*?<\/div>/g, "");
+  // 「굵은 제목 + 글」 상자(예: 고풍 「11레벨 달성」·「플레이어 전투 2연패」) → 「제목: 글」 한 줄 (제목이 빠지던 것)
+  s = s.replace(/<div[^>]*class="(?:finale|failure)"[^>]*>\s*<strong[^>]*>([\s\S]*?)<\/strong>\s*<p\b[^>]*>([\s\S]*?)<\/p>\s*<\/div>/g, (m, t, x) => `<p>${text(t)}: ${text(x)}</p>`);
   const updated = (s.match(/<time dateTime="([^"]+)"/) || [])[1] || "";
   let title = "";
   const blocks = [];
@@ -161,10 +180,19 @@ export function rewardPage(html) {
       const li = m[3];
       const hm = li.match(/<(h[2-5])\b[^>]*>([\s\S]*?)<\/\1>/);
       if (keys(li)) { blocks.push({ rw: li }); got += keys(li); } // 보상 아이콘이 든 목록 항목 → 보상 줄
-      else if (hm) { // 제목이 든 목록 항목: 제목 + 나머지 글
+      else if (hm) { // 제목이 든 목록 항목: 제목 + 나머지 글 (단계 설명은 「조건: 글」 처럼 항목마다 한 줄)
         blocks.push({ h: +hm[1][1], t: text(hm[2]) });
-        const rest = text(li.replace(hm[0], " "));
-        if (rest) blocks.push({ p: rest });
+        const body = li.replace(hm[0], " ");
+        const lines = [];
+        let label = null;
+        for (const x of body.matchAll(/<span[^>]*class="step-label"[^>]*>([\s\S]*?)<\/span>|<p\b[^>]*>([\s\S]*?)<\/p>/g)) {
+          if (x[1] !== undefined) { if (label) lines.push(label); label = text(x[1]); continue; }
+          const t = text(x[2]);
+          if (t) { lines.push(label ? `${label}: ${t}` : t); label = null; }
+        }
+        if (label) lines.push(label);
+        if (lines.length) for (const t of lines) blocks.push({ p: t });
+        else { const rest = text(body); if (rest) blocks.push({ p: rest }); }
       } else {
         const name = text((li.match(/<strong[^>]*>([\s\S]*?)<\/strong>/) || [])[1] || "");
         const v = text((li.match(/<span[^>]*>([\s\S]*?)<\/span>/) || [])[1] || "");
@@ -260,6 +288,10 @@ export function convertRewards(raw, ctx) {
     else if (itemBy[r.key]) { I(r.key); o.i = r.key; }
     if (label) o.t = label;
     else if (!o.u && !o.i) o.t = r.label || r.key; // 우리 사전에 없는 아이디: 원본 글자 그대로
+    // 앱 보상표 아이콘: r = 대표 그림 이름(앱 assets/icons/r, 골드·모루·복제기·「N단계 챔피언」 등), c = 코스트, st = 별(2·3성)
+    if (r.img && !o.u && !o.i) o.r = r.img.replace(/-/g, "_");
+    if (r.cost) o.c = r.cost;
+    if (r.stars) o.st = r.stars;
     return o;
   };
   const cellOut = (c) => {
@@ -267,6 +299,9 @@ export function convertRewards(raw, ctx) {
     // 「이름 <span class="note">조건</span>」 칸 (예: 트위스티드 페이트 특수 패): 이름과 조건을 나눠 둠 → 앱이 원래 보상표처럼 단계 카드로 그림
     const nm = c.html.match(/^([\s\S]*?)<span[^>]*class="note"[^>]*>([\s\S]*?)<\/span>\s*$/);
     if (nm && !/data-reward-key=/.test(c.html)) { const t = text(nm[1]), d = text(nm[2]); if (t && d) return [{ s: t, d }]; }
+    // 「(2)」 + 능력치 그림 칸 (예: 고풍 레벨 표 줄 이름) → 그림 설명(aria-label)을 붙여 「(2) 공격력, 주문력 각각」 (「(2)」만 보여 무슨 줄인지 몰랐던 것)
+    const tierM = c.html.match(/class="stat-tiers"[^>]*>([^<]*)<\/span>[\s\S]*?aria-label="([^"]*)"/);
+    if (tierM && !/data-reward-key=/.test(c.html)) return [{ s: `${text(tierM[1])} ${decode(tierM[2])}`.trim() }];
     return rewardParts(c.html).map((x) => (x.s !== undefined ? { s: x.s } : reward(x)));
   };
   // 페이지 아이콘: 이름이 특성·챔피언·증강 이름과 정확히 같을 때만 (애매하면 아이콘 없음)

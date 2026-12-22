@@ -29,13 +29,13 @@ final class Icons {
 
     /** 내려받은 아이콘이 있으면 그것을, 없으면 앱에 들어 있는 아이콘을 엶 */
     private static InputStream open(char type, String api) throws java.io.IOException {
-        String name = api.toLowerCase(Locale.ROOT) + ".webp";
+        String name = api.toLowerCase(Locale.ROOT) + (type == 'r' ? ".png" : ".webp"); // 'r' 보상표 대표 아이콘(골드·모루·복제기 등)은 투명 배경 png
         java.io.File f = dl == null ? null : new java.io.File(dl, type + "/" + name);
         if (f != null && f.exists()) return new java.io.FileInputStream(f);
         return am.open("icons/" + type + "/" + name);
     }
 
-    /** type: 'u' 유닛, 'i' 아이템, 't' 특성, 'a' 증강 */
+    /** type: 'u' 유닛, 'i' 아이템, 't' 특성, 'a' 증강, 'r' 보상표 대표 아이콘 */
     static Bitmap get(char type, String api) {
         if (api == null || am == null) return null;
         String key = type + api;

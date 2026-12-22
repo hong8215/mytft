@@ -34,6 +34,13 @@ final class RewardsFeature {
 
     RewardsFeature(Panel p) { this.p = p; }
 
+    /**
+     * 단계 카드 왼쪽 이름 칸 폭 (「1050 열광」·「125,000 블링」). 108·150dp → 72dp 로 줄여 오른쪽 아이콘 격자에 폭을 줌 (12-22).
+     * 글자 크기 배율과 칸 폭(Ui.dp)이 같이 커져 「보통·크게·아주 크게」 모두 같은 비율: 가장 긴 낱말(「스테이지」 13.5sp 약 57dp)도 한 줄에 들어가고,
+     * 「1,000,000 블링」처럼 긴 이름은 낱말 사이에서 두 줄로 내려감
+     */
+    private static final int STEP_W = 72;
+
     /** 이번 데이터에서 보상표 탭을 보일지: 시즌 기능 목록에 있고 표 자료도 있을 때만 */
     static boolean available(Data d) { return d != null && d.hasFeature(ID) && (has(d.rewardPages) || has(d.rewardTables)); }
 
@@ -195,7 +202,7 @@ final class RewardsFeature {
                 LinearLayout card = Ui.row(p.ctx);
                 card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
                 card.setBackground(Ui.round(Ui.CARD, 10));
-                card.addView(parts(b.optJSONArray("rw"), false), Ui.lpw(0, -2, 1));
+                card.addView(grid(b.optJSONArray("rw")), Ui.lpw(0, -2, 1));
                 body.addView(card, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
             } else if (b.has("tb")) body.addView(table(b.optJSONObject("tb")), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
         }
@@ -225,20 +232,30 @@ final class RewardsFeature {
         LinearLayout card = Ui.row(p.ctx);
         card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
         card.setBackground(Ui.round(Ui.CARD, 10));
-        card.addView(Ui.text(p.ctx, label, 13.5f, Ui.MID, true), new LinearLayout.LayoutParams(Ui.dp(p.widthDp >= 520 ? 150 : 108), -2));
-        LinearLayout right = Ui.col(p.ctx);
+        card.setGravity(Gravity.TOP); // 단계 글자는 묶음 맨 위 (가운데에 뜨면 어느 보상과 짝인지 헷갈림)
         boolean only = rows.length() == 1;
+        card.addView(stepLabel(label, !only), new LinearLayout.LayoutParams(Ui.dp(STEP_W), -2));
+        LinearLayout right = Ui.col(p.ctx);
         for (int i = 0; i < rows.length(); i++) {
             JSONArray rw = rows.optJSONArray(i);
             String pct = cellText(rw.optJSONArray(0));
             LinearLayout line = groupLine(!only);
             if (!pct.isEmpty() && !(only && pct.equals("100%"))) line.addView(pctHead(pct, true));
             JSONArray rwd = rw.optJSONArray(rw.length() - 1);
-            line.addView(rwd == null ? new View(p.ctx) : parts(rwd, false), Ui.lpw(0, -2, 1));
+            line.addView(rwd == null ? new View(p.ctx) : grid(rwd), Ui.lpw(0, -2, 1));
             right.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 6, 0, 0));
         }
         card.addView(right, Ui.lpw(0, -2, 1));
         return card;
+    }
+
+    /** 단계 이름: 첫 아이콘 줄과 같은 높이에서 세로 가운데 (묶음 칸이면 칸 안쪽 여백만큼 내림) */
+    private TextView stepLabel(String label, boolean boxed) {
+        TextView t = Ui.text(p.ctx, label, 13.5f, Ui.MID, true);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setMinHeight(Ui.dp(ICON_ROW_H));
+        t.setPadding(0, boxed ? Ui.dp(GROUP_PAD) : 0, Ui.dp(4), 0);
+        return t;
     }
 
     private View footer(String s) {
@@ -290,12 +307,9 @@ final class RewardsFeature {
             for (int i = 0; i < rows.length(); i++) {
                 JSONArray r = rows.optJSONArray(i);
                 LinearLayout line = Ui.row(p.ctx);
-                line.setGravity(Gravity.CENTER_VERTICAL);
-                TextView h = Ui.line(p.ctx, cellText(r.optJSONArray(0)), 12, Ui.AC, true);
-                h.setMinWidth(Ui.dp(46));
-                h.setPadding(0, 0, Ui.dp(6), 0);
-                line.addView(h);
-                line.addView(parts(r.optJSONArray(1), false), Ui.lpw(0, -2, 1));
+                line.setGravity(Gravity.TOP);
+                line.addView(pctHead(cellText(r.optJSONArray(0)), true));
+                line.addView(grid(r.optJSONArray(1)), Ui.lpw(0, -2, 1));
                 card.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 4, 0, 0));
             }
             return card;
@@ -304,17 +318,30 @@ final class RewardsFeature {
         if (cards != null) return cards;
         int avail = p.widthDp - 44;
         final int GAP = 12; // 칸 사이 간격(dp): 긴 조건 글과 보상이 붙어 보이지 않게 (예: 트위스티드 페이트 특수 패)
+        // 칸마다 정렬 하나로 (머리줄도 같게): 짧은 글(숫자·「2%」 등)만 있는 칸은 가운데, 긴 글이 있는 칸은 왼쪽 + 줄 위 맞춤
+        // (예전엔 머리줄·글 칸은 오른쪽, 보상 칸은 왼쪽이라 「2%」와 「2」, 머리줄 「1 2 3」이 서로 다른 자리였음 — 12-22 고풍)
+        boolean[] longCol = new boolean[n];
+        boolean anyLong = false;
+        for (int i = 0; rows != null && i < rows.length(); i++) for (int k = 1; k < n; k++) {
+            JSONArray c = rows.optJSONArray(i).optJSONArray(k);
+            if (c == null) continue;
+            boolean textOnly = true;
+            for (int j = 0; j < c.length(); j++) if (!c.optJSONObject(j).has("s")) textOnly = false;
+            if (!textOnly || cellText(c).length() > 8) { longCol[k] = true; anyLong = true; }
+        }
         int colW = Math.max(64, (avail - GAP * Math.max(0, n - 1)) / Math.max(1, n));
         boolean wide = colW * n + GAP * Math.max(0, n - 1) > avail;
         if (wide) colW = 72;
+        // 「이름 | 긴 설명」 두 칸 표(예: 두루마리 | 효과): 이름 칸 104dp, 나머지는 설명
+        boolean nameDesc = !wide && n == 2 && longCol[1];
         LinearLayout grid = Ui.col(p.ctx);
         if (head != null && head.length() > 0) {
             LinearLayout hr = Ui.row(p.ctx);
             hr.setPadding(0, 0, 0, Ui.dp(6));
             for (int k = 0; k < n; k++) {
                 TextView t = Ui.text(p.ctx, head.optString(k), 11, Ui.TX3, false);
-                if (k > 0) t.setGravity(Gravity.END);
-                hr.addView(t, Ui.margins(Ui.lp(Ui.dp(colW), -2), 0, 0, k < n - 1 ? GAP : 0, 0));
+                t.setGravity(colGravity(k, longCol));
+                hr.addView(t, colLp(k, n, colW, GAP, nameDesc));
             }
             grid.addView(hr);
         }
@@ -322,20 +349,31 @@ final class RewardsFeature {
             JSONArray r = rows.optJSONArray(i);
             if (i > 0) grid.addView(Ui.divider(p.ctx));
             LinearLayout line = Ui.row(p.ctx);
-            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setGravity(anyLong ? Gravity.TOP : Gravity.CENTER_VERTICAL);
             line.setPadding(0, Ui.dp(5), 0, Ui.dp(5));
             for (int k = 0; k < n; k++) {
                 JSONArray c = r.optJSONArray(k);
                 View cell;
                 if (c == null) cell = new View(p.ctx); // 위 칸과 합친 칸
-                else if (k == 0 && c.length() == 1 && c.optJSONObject(0).has("s")) cell = Ui.text(p.ctx, c.optJSONObject(0).optString("s"), 12.5f, Ui.TX2, true);
-                else cell = parts(c, k > 0);
-                line.addView(cell, Ui.margins(Ui.lp(Ui.dp(colW), -2), 0, 0, k < n - 1 ? GAP : 0, 0));
+                else if (c.length() == 1 && c.optJSONObject(0).has("s")) {
+                    TextView t = Ui.text(p.ctx, c.optJSONObject(0).optString("s"), 12.5f, k == 0 ? Ui.TX2 : Ui.TX, k == 0);
+                    t.setGravity(colGravity(k, longCol));
+                    if (k > 0 && longCol[k]) t.setLineSpacing(0, 1.2f);
+                    cell = t;
+                } else cell = parts(c, false);
+                line.addView(cell, colLp(k, n, colW, GAP, nameDesc));
             }
             grid.addView(line);
         }
         if (wide) card.addView(p.hscroll(grid)); else card.addView(grid);
         return card;
+    }
+
+    private static int colGravity(int k, boolean[] longCol) { return k == 0 || longCol[k] ? Gravity.START : Gravity.CENTER_HORIZONTAL; }
+
+    private static LinearLayout.LayoutParams colLp(int k, int n, int colW, int gap, boolean nameDesc) {
+        if (nameDesc) return k == 0 ? Ui.margins(Ui.lp(Ui.dp(104), -2), 0, 0, gap, 0) : Ui.lpw(0, -2, 1);
+        return Ui.margins(Ui.lp(Ui.dp(colW), -2), 0, 0, k < n - 1 ? gap : 0, 0);
     }
 
     /** 「이름 + 조건」 칸이 있는 표 (예: 트위스티드 페이트 특수 패) → 원래 보상표처럼 줄마다 카드:
@@ -377,7 +415,8 @@ final class RewardsFeature {
                 left.addView(f, Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 0));
             }
             card.addView(left, new LinearLayout.LayoutParams(Ui.dp(p.widthDp >= 520 ? 150 : 108), -2));
-            View right = rw == null ? new View(p.ctx) : parts(rw, false);
+            card.setGravity(Gravity.TOP);
+            View right = rw == null ? new View(p.ctx) : grid(rw);
             card.addView(right, Ui.margins(Ui.lpw(0, -2, 1), 10, 0, 0, 0));
             out.addView(card, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, i == rows.length() - 1 ? 0 : 6));
         }
@@ -514,16 +553,23 @@ final class RewardsFeature {
         line.setGravity(Gravity.TOP);
         if (boxed) {
             line.setBackground(Ui.round(Ui.BG, 8)); // 카드보다 한 톤 어둡게 — 안의 칩은 그대로 보임
-            line.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+            line.setPadding(Ui.dp(6), Ui.dp(GROUP_PAD), Ui.dp(6), Ui.dp(GROUP_PAD));
         }
         return line;
     }
 
-    /** 묶음 맨 위 왼쪽 확률 글 (보상 첫 줄 칩 높이에 맞춤) */
+    /** 묶음 칸 안쪽 위아래 여백 (dp) */
+    private static final int GROUP_PAD = 4;
+    /** 아이콘 줄 높이 (dp): 아이콘 30 + IconRow 위아래 2·2. 확률·단계 글자를 이 높이 안 세로 가운데에 둬 아이콘과 같은 줄로 보이게 */
+    private static final int ICON = 30, ICON_ROW_H = ICON + 4;
+
+    /** 묶음 맨 위 왼쪽 확률 글: 첫 아이콘 줄과 같은 높이 안에서 세로 가운데 (위에 붙어 아이콘과 높이가 안 맞던 것, 12-22) */
     private TextView pctHead(String s, boolean pct) {
         TextView h = Ui.line(p.ctx, s, 12, pct ? Ui.AC : Ui.TX2, true);
         h.setMinWidth(Ui.dp(pct ? 46 : 0));
-        h.setPadding(0, Ui.dp(7), Ui.dp(6), 0);
+        h.setMinHeight(Ui.dp(ICON_ROW_H));
+        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setPadding(0, 0, Ui.dp(6), 0);
         return h;
     }
 
@@ -533,8 +579,10 @@ final class RewardsFeature {
         LinearLayout card = Ui.row(p.ctx);
         card.setPadding(Ui.dp(12), Ui.dp(9), Ui.dp(10), Ui.dp(9));
         card.setBackground(Ui.round(Ui.CARD, 10));
+        card.setGravity(Gravity.TOP);
         LinearLayout left = Ui.col(p.ctx);
-        left.addView(Ui.text(p.ctx, tier.optString("label"), 13.5f, Ui.MID, true));
+        JSONArray rows0 = tier.optJSONArray("rows");
+        left.addView(stepLabel(tier.optString("label"), rows0 != null && rows0.length() > 1));
         if (!tier.optString("sub").isEmpty()) left.addView(Ui.text(p.ctx, tier.optString("sub"), 11.5f, Ui.TX2, false));
         JSONArray cu = tier.optJSONArray("cu");
         if (cu != null) {
@@ -546,18 +594,16 @@ final class RewardsFeature {
             }
             left.addView(f, Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 0));
         }
-        card.addView(left, new LinearLayout.LayoutParams(Ui.dp(p.widthDp >= 520 ? 150 : 108), -2));
+        card.addView(left, new LinearLayout.LayoutParams(Ui.dp(STEP_W), -2));
         LinearLayout right = Ui.col(p.ctx);
-        JSONArray rows = tier.optJSONArray("rows");
+        JSONArray rows = rows0;
         for (int i = 0; rows != null && i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
             LinearLayout line = groupLine(rows.length() > 1);
             String head = row.has("p") ? pctLabel(row.optDouble("p")) : row.optString("label");
             if (!head.isEmpty()) line.addView(pctHead(head, row.has("p")));
-            Widgets.Flow f = new Widgets.Flow(p.ctx, 5, 4);
             JSONArray r = row.optJSONArray("r");
-            for (int j = 0; r != null && j < r.length(); j++) f.addView(chip(r.optJSONObject(j)));
-            line.addView(f, Ui.lpw(0, -2, 1));
+            line.addView(grid(r), Ui.lpw(0, -2, 1));
             right.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 6, 0, 0));
             if (!row.optString("note").isEmpty()) {
                 TextView n = Ui.text(p.ctx, "※ " + row.optString("note"), 11, Ui.TX2, false);
@@ -576,6 +622,205 @@ final class RewardsFeature {
         return String.format(Locale.ROOT, "%.1f%%", x);
     }
 
+    // ================= 보상 아이콘 격자 (12-22) =================
+
+    /** 「또는」 처럼 보상 사이를 잇는 짧은 글: 격자 한 칸에 글자로 (순서에 뜻이 있어 이런 글이 있는 묶음은 정렬하지 않음) */
+    private static boolean connector(String s) {
+        String t = s.trim();
+        return t.length() <= 3 || t.equalsIgnoreCase("or") || t.equals("또는") || t.equals("및");
+    }
+
+    /**
+     * 보상 칸 조각 → 아이콘 격자: 보상마다 아이콘(30dp, 테두리) + 아래 이름 두 줄까지, 개수는 아이콘 오른쪽 아래 「x3」, 별은 아이콘 위.
+     * 한 줄 3칸 같은 폭. 「4코스트 챔피언 ×1」 같은 묶음 제목 글은 격자 위 따로 한 줄(작은 회색 글).
+     * 묶음 안 보상 순서는 rewardOrder 하나로 (골드 → 아이템 → 도구 → 챔피언 → 그 밖)
+     */
+    private View grid(JSONArray a) {
+        if (a == null) return new View(p.ctx);
+        if (a.length() == 1 && a.optJSONObject(0).has("s")) { // 글자 하나뿐인 칸 (숫자 등)
+            TextView t = Ui.text(p.ctx, a.optJSONObject(0).optString("s"), 12.5f, Ui.TX, false);
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            t.setMinHeight(Ui.dp(ICON_ROW_H));
+            return t;
+        }
+        boolean starRoom = false;
+        for (int j = 0; j < a.length(); j++) if (a.optJSONObject(j).optInt("st") > 1) starRoom = true;
+        LinearLayout out = Ui.col(p.ctx);
+        // 제목 글을 기준으로 묶음을 나눔: {제목(없으면 null), 조각들}
+        List<Object[]> segs = new ArrayList<>();
+        Object[] cur = {null, new ArrayList<JSONObject>()};
+        segs.add(cur);
+        for (int j = 0; j < a.length(); j++) {
+            JSONObject o = a.optJSONObject(j);
+            if (o.has("s") && !connector(o.optString("s"))) { cur = new Object[]{o.optString("s"), new ArrayList<JSONObject>()}; segs.add(cur); }
+            else ((List<JSONObject>) cur[1]).add(o);
+        }
+        for (Object[] sg : segs) {
+            @SuppressWarnings("unchecked") List<JSONObject> l = (List<JSONObject>) sg[1];
+            if (sg[0] != null) {
+                TextView h = Ui.line(p.ctx, (String) sg[0], 11, Ui.TX3, true);
+                h.setPadding(0, out.getChildCount() == 0 ? 0 : Ui.dp(6), 0, Ui.dp(3));
+                out.addView(h);
+            }
+            if (l.isEmpty()) continue;
+            boolean joined = false;
+            for (JSONObject o : l) if (o.has("s")) joined = true;
+            if (!joined) l.sort(rewardOrder);
+            Widgets.Grid g = new Widgets.Grid(p.ctx, 1, 3, 4, 6); // 늘 한 줄 3칸
+            for (JSONObject o : l) g.addView(o.has("s") ? connectorCell(o.optString("s"), starRoom) : o.has("of") ? chip(o) : cell(o, starRoom)); // 「○○ 중」(손 json)은 글자 칩 그대로
+            out.addView(g, Ui.lp(-1, -2));
+        }
+        return out;
+    }
+
+    private View connectorCell(String s, boolean starRoom) {
+        TextView t = Ui.line(p.ctx, s, 11, Ui.TX3, true);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(Ui.dp(ICON_ROW_H + (starRoom ? 8 : 0)));
+        return t;
+    }
+
+    /** 보상 한 칸 (격자): 아이콘 + 「x개수」 + 아래 이름 */
+    private View cell(JSONObject o, boolean starRoom) {
+        LinearLayout c = Ui.col(p.ctx);
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        Widgets.IconRow ic = new Widgets.IconRow(p.ctx, ICON, false);
+        ic.starRoom = starRoom;
+        Widgets.IconRow.E e = entry(o);
+        ic.es.add(e);
+        if (e.api != null) ic.tap = p.nav(); // 챔피언 → 유닛 화면, 아이템 → 아이템 상세
+        android.widget.FrameLayout fr = new android.widget.FrameLayout(p.ctx);
+        fr.addView(ic, new android.widget.FrameLayout.LayoutParams(-2, -2));
+        int n = o.optInt("n", 1);
+        if (n > 1) {
+            TextView x = Ui.line(p.ctx, "x" + n, 9.5f, 0xFFFFFFFF, true);
+            x.setPadding(Ui.dp(3), 0, Ui.dp(3), 0);
+            x.setBackground(Ui.round(0xD915161A, 4));
+            android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+            lp.bottomMargin = Ui.dp(2); // IconRow 아래 여백 2dp 위 = 아이콘 오른쪽 아래 모서리
+            fr.addView(x, lp);
+        }
+        c.addView(fr);
+        TextView nm = Ui.text(p.ctx, rewardName(o), 10.5f, Ui.TX2, false);
+        nm.setGravity(Gravity.CENTER_HORIZONTAL);
+        nm.setMaxLines(2);
+        nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nm.setPadding(Ui.dp(1), Ui.dp(1), Ui.dp(1), 0);
+        c.addView(nm, Ui.lp(-1, -2));
+        return c;
+    }
+
+    private static final java.util.regex.Pattern TIER_CHAMP = java.util.regex.Pattern.compile("^(서로 다른 )?(\\d)단계( 콜라보)?( 챔피언)?$");
+    private static final java.util.regex.Pattern EMBLEM_KEY = java.util.regex.Pattern.compile("^(DA_\\w+?\\d*)_Emblem$");
+
+    /** 대상이 정해지지 않은 보상의 코스트 (「5단계 챔피언」 = 5코스트, 수집 자료 c). 없으면 0 */
+    private static int costOf(JSONObject o) {
+        if (o.optInt("c") > 0) return o.optInt("c");
+        java.util.regex.Matcher m = TIER_CHAMP.matcher(o.optString("t"));
+        return m.matches() ? m.group(2).charAt(0) - '0' : 0;
+    }
+
+    /**
+     * 보이는 이름: 원본 「5단계 챔피언」은 무엇인지 모르겠다고 해서(12-22) 앱 낱말대로 「3성 5코스트 챔피언」 (별 수는 수집 자료 st, 없으면 1성이라 안 붙임).
+     * 게임 데이터에 없는 상징 키(DA_Prodigy19_Emblem)는 「신동 상징」
+     */
+    private String rewardName(JSONObject o) {
+        String t = o.optString("t");
+        if (o.has("g")) return t.isEmpty() ? o.optInt("g") + " 골드" : t;
+        if (o.has("u")) return t.isEmpty() ? p.unitName(o.optString("u")) : t;
+        if (o.has("i")) return t.isEmpty() ? p.itemName(o.optString("i")) : t;
+        java.util.regex.Matcher m = TIER_CHAMP.matcher(t);
+        if (m.matches()) {
+            int st = o.optInt("st");
+            return (m.group(1) == null ? "" : m.group(1)) + (st > 1 ? st + "성 " : "") + m.group(2) + "코스트" + (m.group(3) == null ? "" : m.group(3)) + " 챔피언";
+        }
+        java.util.regex.Matcher em = EMBLEM_KEY.matcher(t);
+        if (em.matches()) { Data.Trait tr = p.data.traits.get(em.group(1)); if (tr != null) return tr.name + " 상징"; }
+        return t;
+    }
+
+    /** 원본 보상 글 → 앱 assets/icons/r 대표 그림 (수집 자료에 r 이 없던 옛 데이터용. 새 데이터는 수집기가 r 을 넣음) */
+    private static final Map<String, String> ICON_BY_NAME = new java.util.HashMap<>();
+    static {
+        String[][] m = {
+                {"무작위 조합 아이템", "random_loot"}, {"무작위 조합 아이템 1종", "random_loot"}, {"서로 다른 무작위 조합 아이템", "random_loot"},
+                {"무작위 완성 아이템", "random_completed_item"}, {"무작위 유물", "artifact"}, {"무작위 전략가 아이템", "random_tacticians_item"},
+                {"무작위 상징", "random_emblem"}, {"찬란한 아이템", "radiant_item"}, {"무작위 찬란한 아이템", "radiant_item"},
+                {"완성 아이템 모루", "anvil_completed"}, {"조합 아이템 모루", "anvil_component"}, {"유물 모루", "anvil_artifact"},
+                {"상점 새로고침", "reroll"}, {"경험치", "exp"}, {"황금 알", "golden_egg"}, {"블루 구체", "pve_orb_blue"}, {"실버 구체", "pve_orb_silver"},
+                {"소형 챔피언 복제기", "tiny_champion_duplicater"}, {"챔피언 복제기", "champion_duplicater"}, {"하급 챔피언 복제기", "lesser_champion_duplicater"},
+                {"자석 제거기", "item_remover"}, {"황금 자석 제거기", "golden_item_remover"}, {"재조합기", "reforger"},
+                {"행운의 아이템 상자", "lucky_item_chest"}, {"찬란한 행운의 아이템 상자", "radiant_lucky_item_chest"}, {"걸작 업그레이드", "masterwork_upgrade"},
+                {"모든 현재 아이템이 찬란한 아이템으로 변환", "radiant_conversion_all"}};
+        for (String[] x : m) ICON_BY_NAME.put(x[0], x[1]);
+    }
+
+    private static String iconKey(JSONObject o) {
+        if (!o.optString("r").isEmpty()) return o.optString("r");
+        if (o.has("g") || o.optString("t").endsWith(" 골드")) return "gold"; // 동전 더미 (원본 ico-gold)
+        int c = costOf(o);
+        if (c > 0) return c + "cost_unit";
+        return ICON_BY_NAME.get(o.optString("t"));
+    }
+
+    private Widgets.IconRow.E entry(JSONObject o) {
+        Data data = p.data;
+        Widgets.IconRow.E e;
+        if (o.has("u")) e = Widgets.unitEntry(data, o.optString("u"), null, null, null);
+        else if (o.has("i")) {
+            e = Widgets.itemEntry(data, o.optString("i"), null);
+            if (e.b == null) { String k = iconKey(o); if (k != null) e.b = Icons.get('r', k); }
+        } else {
+            e = new Widgets.IconRow.E();
+            String t = o.optString("t"), k = iconKey(o);
+            if (k != null) e.b = Icons.get('r', k);
+            java.util.regex.Matcher em = EMBLEM_KEY.matcher(t);
+            if (e.b == null && em.matches()) e.b = Icons.get('t', em.group(1)); // 게임 데이터에 없는 상징: 특성 그림
+            int c = costOf(o);
+            e.border = c > 0 ? Ui.costColor(c) : t.contains("찬란한") ? Widgets.RADIANT : Ui.LN;
+        }
+        e.stars = o.optInt("st");
+        e.label = rewardName(o); // 그림이 없으면 IconRow 가 칸 안에 이름 앞 두 글자를 씀
+        return e;
+    }
+
+    /** 정렬 큰 갈래: 0 골드 · 1 아이템 · 2 아이템 도구(제거기·복제기·재조합기 등) · 3 챔피언 · 4 그 밖 */
+    private int rewardGroup(JSONObject o) {
+        String n = rewardName(o), i = o.optString("i");
+        if (o.has("g") || n.endsWith(" 골드")) return 0;
+        if (i.contains("Consumable_") || i.contains("Reforger") || i.contains("Masterwork") || n.contains("제거기") || n.contains("복제기") || n.contains("재조합기") || n.contains("업그레이드") || n.contains("변환")) return 2;
+        if (o.has("u") || costOf(o) > 0 || n.endsWith("챔피언")) return 3;
+        if (o.has("i") || n.contains("아이템") || n.contains("상징") || n.contains("유물") || n.contains("모루")) return 1;
+        return 4;
+    }
+
+    /** 아이템 안 순서: 0 일반 · 1 찬란한 · 2 상징 · 3 전략가·유물 */
+    private int itemKind(JSONObject o) {
+        String n = rewardName(o), i = o.optString("i");
+        if (i.contains("Tacticians") || i.contains("Artifact") || n.contains("전략가") || n.contains("유물")) return 3;
+        if (i.contains("Emblem") || n.contains("상징")) return 2;
+        if (Widgets.isRadiant(i, n) || n.contains("찬란한")) return 1;
+        return 0;
+    }
+
+    private int champCost(JSONObject o) {
+        if (o.has("u")) { Data.Unit u = p.data.units.get(o.optString("u")); return u == null ? 9 : u.cost; }
+        int c = costOf(o);
+        return c > 0 ? c : 9;
+    }
+
+    private final java.text.Collator ko = java.text.Collator.getInstance(Locale.KOREAN);
+
+    /** 묶음 안 보상 순서 (한곳): 골드(적은 것부터) → 아이템(일반·찬란·상징·전략가/유물, 이름순) → 도구 → 챔피언(코스트·별 낮은 것부터) → 그 밖 */
+    private final java.util.Comparator<JSONObject> rewardOrder = (a, b) -> {
+        int ga = rewardGroup(a), gb = rewardGroup(b);
+        if (ga != gb) return ga - gb;
+        if (ga == 0 && a.has("g") && b.has("g")) return a.optInt("g") - b.optInt("g");
+        if (ga == 1) { int ka = itemKind(a), kb = itemKind(b); if (ka != kb) return ka - kb; }
+        if (ga == 3) { int ca = champCost(a), cb = champCost(b); if (ca != cb) return ca - cb; if (a.optInt("st") != b.optInt("st")) return a.optInt("st") - b.optInt("st"); }
+        return ko.compare(rewardName(a), rewardName(b));
+    };
+
     /** 보상 한 칸: 아이콘 + 이름 (+ ×개수) */
     private View chip(JSONObject o) {
         Data data = p.data;
@@ -584,25 +829,13 @@ final class RewardsFeature {
         c.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(8), Ui.dp(3));
         c.setBackground(Ui.round(Ui.BG2, 7));
         int n = o.optInt("n", 1);
-        String name;
-        if (o.has("g")) {
-            name = o.has("t") ? o.optString("t") : o.optInt("g") + " 골드";
-            TextView t = Ui.line(p.ctx, "● " + name, 12, Ui.MID, true);
-            t.setPadding(Ui.dp(5), Ui.dp(2), 0, Ui.dp(2));
-            c.addView(t);
-            return c;
-        }
+        // 아이콘·이름은 격자 칸과 같은 규칙 (골드는 동전 아이콘, 「5단계 챔피언」은 「5코스트 챔피언」). 아이콘이 없으면 글자만 — 높이는 아이콘 칩과 같게
+        Widgets.IconRow.E e = entry(o);
         Widgets.IconRow ic = null;
-        if (o.has("i")) {
-            ic = new Widgets.IconRow(p.ctx, 22, false); ic.es.add(Widgets.itemEntry(data, o.optString("i"), null));
-            name = o.has("t") ? o.optString("t") : p.itemName(o.optString("i"));
-        } else if (o.has("u")) {
-            ic = new Widgets.IconRow(p.ctx, 22, false); ic.es.add(Widgets.unitEntry(data, o.optString("u"), null, null, null));
-            name = o.has("t") ? o.optString("t") : p.unitName(o.optString("u"));
-        } else name = o.optString("t");
-        if (ic != null) c.addView(ic);
-        TextView t = Ui.line(p.ctx, name + (n > 1 ? " ×" + n : ""), 12, Ui.TX, false);
-        t.setPadding(Ui.dp(ic == null ? 5 : 4), Ui.dp(2), 0, Ui.dp(2));
+        if (e.b != null) { ic = new Widgets.IconRow(p.ctx, 22, false); ic.es.add(e); c.addView(ic); }
+        else c.setMinimumHeight(Ui.dp(22 + 4 + 6));
+        TextView t = Ui.line(p.ctx, rewardName(o) + (n > 1 ? " ×" + n : ""), 12, o.has("g") ? Ui.MID : Ui.TX, false);
+        t.setPadding(Ui.dp(ic == null ? 5 : 4), 0, 0, 0);
         c.addView(t);
         JSONArray of = o.optJSONArray("of");
         if (of != null) {

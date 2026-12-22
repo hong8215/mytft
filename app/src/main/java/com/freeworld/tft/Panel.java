@@ -1182,7 +1182,7 @@ final class Panel {
             h = new Holder();
             LinearLayout r = Ui.row(ctx);
             r.setBackground(Ui.round(Ui.CARD, 10));
-            r.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(10), Ui.dp(5));
+            r.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(10), Ui.dp(6)); // 위아래 같게 (가운데 맞춤 줄)
             h.badge = Ui.badge(ctx, "S");
             r.addView(h.badge);
             LinearLayout nameCol = Ui.col(ctx);
@@ -1687,7 +1687,7 @@ final class Panel {
                     h = new ItemRowHolder();
                     LinearLayout r = Ui.row(ctx);
                     r.setBackground(Ui.round(Ui.CARD, 10));
-                    r.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(8), Ui.dp(4));
+                    r.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(8), Ui.dp(5)); // 위아래 같게 (가운데 맞춤 줄)
                     h.badge = Ui.badge(ctx, t.tier);
                     h.badge.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
                     r.addView(h.badge);
@@ -1970,11 +1970,11 @@ final class Panel {
                     new int[]{Ui.avgColor(ui.avg), Ui.TX, Ui.TX}), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, data.multiRank() ? 2 : 8));
             if (data.multiRank()) b.addView(note(data.selLabel() + " 기준 · 삼신기·아이템은 전체 랭크 통계"), Ui.margins(Ui.lp(-1, -2), 4, 0, 0, 8));
             LinearLayout bc = card(b, "삼신기", "많이 쓰는 아이템 3개 조합 · 오른쪽 = 평균 등수");
-            if (ui.builds.length == 0) bc.addView(note("아이템 3개 조합 통계가 아직 부족합니다."));
-            int total = 0;
-            for (Data.Build bd : ui.builds) total += bd.n;
-            for (int i = 0; i < ui.builds.length; i++) {
-                Data.Build bd = ui.builds[i];
+            List<Data.Build> ubs = new ArrayList<>();
+            for (Data.Build bd : ui.builds) if (!Data.hasComponent(bd.items)) ubs.add(bd); // 재료가 섞인 벌은 뺌 (12-22)
+            if (ubs.isEmpty()) bc.addView(note("아이템 3개 조합 통계가 아직 부족합니다."));
+            for (int i = 0; i < ubs.size(); i++) {
+                Data.Build bd = ubs.get(i);
                 LinearLayout r = Ui.row(ctx);
                 r.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(6), Ui.dp(5));
                 if (i == 0) r.setBackground(Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 8));
@@ -2017,10 +2017,12 @@ final class Panel {
                         nc2.addView(note("고른 랭크·기간과 상관없이 " + ItemAugFeature.basis(data.unitDistRank, data.unitDistDays) + " 기준입니다."), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
                 }
             }
-            if (ui.items.length > 0) {
+            List<String> uis = new ArrayList<>();
+            for (String it : ui.items) if (!Data.isComponent(it)) uis.add(it); // 재료는 뺌
+            if (!uis.isEmpty()) {
                 LinearLayout ic2 = card(b, "자주 드는 아이템", "왼쪽일수록 많이 씀");
                 Widgets.IconRow ir = new Widgets.IconRow(ctx, 30, true);
-                for (String it : ui.items) ir.es.add(Widgets.itemEntry(data, it, null));
+                for (String it : uis) ir.es.add(Widgets.itemEntry(data, it, null));
                 ir.tap = itemAug.nav;
                 ic2.addView(ir);
             }
@@ -2601,38 +2603,40 @@ final class Panel {
         Set<String> stars = starSet(c);
         int rows = 0;
         for (String u : order) {
-            Data.Build[] bs = c.builds.get(u);
-            if (bs == null || bs.length == 0 || rows >= 14) continue;
+            // 재료(B.F. 대검 등)가 섞인 벌은 뺌 — 남는 벌이 없으면 유닛 줄도 뺌 (12-22)
+            List<Data.Build> bs = new ArrayList<>();
+            Data.Build[] all = c.builds.get(u);
+            if (all != null) for (Data.Build bd : all) if (!Data.hasComponent(bd.items)) bs.add(bd);
+            if (bs.isEmpty() || rows >= 14) continue;
             if (rows > 0) cd.addView(Ui.divider(ctx), Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(1))), 0, 6, 0, 6));
             rows++;
             LinearLayout r = Ui.row(ctx);
-            r.setGravity(Gravity.TOP);
-            Widgets.IconRow ur = new Widgets.IconRow(ctx, 32, true);
-            ur.es.add(Widgets.unitEntry(data, u, stars, null, null));
-            ur.tap = itemAug.nav;
-            r.addView(ur, Ui.lp(Ui.dp(48), -2));
-            Widgets.Flow f = new Widgets.Flow(ctx, 6, 6);
+            r.setGravity(Gravity.TOP); // 유닛 칸·아이템 칸 모두 위 맞춤
+            r.addView(unitCell(u, stars, 32), Ui.margins(Ui.lp(Ui.dp(56), -2), 0, 0, 6, 0));
+            // 같은 폭 칸 격자 (3아이템 기준 92dp, 좁으면 2칸) — 칸 폭이 아이템 수에 따라 달라 줄마다 세로줄이 안 맞던 것 (12-22)
+            Widgets.Grid g = new Widgets.Grid(ctx, 92, 3, 6, 6);
             for (Data.Build bd : bs) {
                 LinearLayout one = Ui.col(ctx);
                 // 3아이템 한 벌을 칸으로 묶어 어디서 어디까지가 한 세트인지 보이게 (12-22, 보상표 묶음 칸과 같은 모양)
                 one.setBackground(Ui.round(Ui.BG2, 8));
                 one.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(6), Ui.dp(5));
-                one.setGravity(Gravity.CENTER_HORIZONTAL);
+                one.setGravity(Gravity.CENTER_HORIZONTAL); // 아이콘 줄·숫자 모두 칸 가운데
                 Widgets.IconRow ir = new Widgets.IconRow(ctx, 24, false);
                 for (String it : bd.items) ir.es.add(Widgets.itemEntry(data, it, null));
                 ir.tap = itemAug.nav;
                 one.addView(ir);
                 TextView t = Ui.line(ctx, Ui.f2(bd.avg) + " · " + Ui.pct0((float) bd.n / c.bn), 11, Ui.avgColor(bd.avg), true);
+                t.setGravity(Gravity.CENTER);
                 t.setPadding(0, Ui.dp(2), 0, 0);
-                one.addView(t);
-                f.addView(one);
+                one.addView(t, Ui.lp(-1, -2));
+                g.addView(one);
             }
-            r.addView(f, Ui.lpw(0, -2, 1));
+            r.addView(g, Ui.lpw(0, -2, 1));
             cd.addView(r);
         }
         LinearLayout ti = card(b, "핵심 아이템", "숫자 = 게임당 개수");
         Widgets.IconRow top = new Widgets.IconRow(ctx, 28, true);
-        for (Data.ItemP p : c.topItems) top.es.add(Widgets.itemEntry(data, p.item, String.format(Locale.ROOT, "%.2f", p.p)));
+        for (Data.ItemP p : c.topItems) if (!Data.isComponent(p.item)) top.es.add(Widgets.itemEntry(data, p.item, String.format(Locale.ROOT, "%.2f", p.p))); // 재료는 뺌
         top.tap = itemAug.nav;
         ti.addView(top);
         LinearLayout car = card(b, "초밥집 우선순위", "×개수 = 필요한 재료 수");
@@ -2653,6 +2657,37 @@ final class Panel {
         return b;
     }
 
+    /**
+     * 유닛 칸: 초상화(별 자리는 별이 없어도 비워 둠 — 줄마다 아이콘 높이가 같게) + 아래 이름 두 줄까지.
+     * IconRow 의 이름(초상화 폭에서 「…」)으로는 「그라가…」처럼 잘려서 따로 씀 (12-22)
+     */
+    private View unitCell(String u, Set<String> stars, float size) {
+        LinearLayout uc = Ui.col(ctx);
+        uc.setGravity(Gravity.CENTER_HORIZONTAL);
+        Widgets.IconRow ur = new Widgets.IconRow(ctx, size, false);
+        ur.starRoom = true;
+        ur.es.add(Widgets.unitEntry(data, u, stars, null, null));
+        ur.tap = itemAug.nav;
+        uc.addView(ur);
+        TextView un = Ui.text(ctx, unitName(u), 10.5f, Ui.TX2, false);
+        un.setGravity(Gravity.CENTER);
+        un.setMaxLines(2);
+        un.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        uc.addView(un, Ui.lp(-1, -2));
+        return uc;
+    }
+
+    /** 숫자 칸 (랭크별 성적·최종 레벨 분포): 같은 폭 격자 안에서 두 줄 모두 가운데 */
+    private LinearLayout statCellBox() {
+        LinearLayout cell = Ui.col(ctx);
+        cell.setGravity(Gravity.CENTER);
+        cell.setBackground(Ui.round(Ui.BG2, 8));
+        cell.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(6), Ui.dp(5));
+        return cell;
+    }
+
+    private static TextView centered(TextView t) { t.setGravity(Gravity.CENTER); return t; }
+
     // ---- 특성 & 통계 ----
 
     private View tabTraits(Data.Comp c) {
@@ -2666,28 +2701,36 @@ final class Panel {
         }
         if (c.rsRank.length > 0) {
             LinearLayout rc = card(b, "랭크별 성적", "위 = 평균 등수 · 아래 = 픽률");
-            Widgets.Flow f = new Widgets.Flow(ctx, 6, 6);
+            // 같은 폭 격자 (한 줄 3칸, 좁으면 2칸). 티어 이름은 순위·전적과 같은 영어 + 티어 색, 평균 등수는 등수 색 (12-22)
+            Widgets.Grid f = new Widgets.Grid(ctx, 104, 3, 6, 6);
             for (int i = 0; i < c.rsRank.length; i++) {
-                LinearLayout cell = Ui.col(ctx);
-                cell.setGravity(Gravity.CENTER);
-                cell.setBackground(Ui.round(Ui.BG2, 8));
-                cell.setPadding(Ui.dp(10), Ui.dp(5), Ui.dp(10), Ui.dp(5));
-                cell.addView(Ui.line(ctx, Data.tierName(c.rsRank[i]) + "  " + Ui.f2(c.rsAvg[i]), 12.5f, Ui.avgColor(c.rsAvg[i]), true));
-                cell.addView(Ui.line(ctx, "픽률 " + Ui.f2(c.rsPick[i]) + String.format(Locale.ROOT, " · %,d판", c.rsN[i]), 11, Ui.TX2, false));
+                LinearLayout cell = statCellBox();
+                android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+                statPart(sb, "", LeaderboardFeature.tierName(c.rsRank[i]), LeaderboardFeature.tierColor(c.rsRank[i]));
+                sb.append("  ");
+                statPart(sb, "", Ui.f2(c.rsAvg[i]), Ui.avgColor(c.rsAvg[i]));
+                cell.addView(centered(Ui.line(ctx, sb, 12.5f, Ui.TX, true)), Ui.lp(-1, -2));
+                cell.addView(centered(Ui.line(ctx, "픽률 " + Ui.f2(c.rsPick[i]) + String.format(Locale.ROOT, " · %,d판", c.rsN[i]), 11, Ui.TX2, false)), Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 0));
                 f.addView(cell);
             }
             rc.addView(f);
         }
         LinearLayout tc = card(b, "특성 단계별 평균 등수", "괄호 = 비율");
+        // 뱃지 폭: 이 조합 특성 이름 중 가장 긴 것이 들어가는 만큼 (아이콘 22 + 여백 4·8 + 사이 5), 너무 넓으면 128dp 에서 「…」
+        int badgeW = 0;
+        for (Data.TraitStat ts : c.traitStats) { Data.Trait t = data.traits.get(ts.trait); if (t != null) badgeW = Math.max(badgeW, Ui.wrapW(Ui.line(ctx, t.name, 13.5f, Ui.TX, true))); }
+        badgeW = Math.min(Ui.dp(128), badgeW + Ui.dp(22 + 4 + 8 + 5) + 1);
         for (Data.TraitStat ts : c.traitStats) {
             Data.Trait t = data.traits.get(ts.trait);
             if (t == null) continue;
             int total = 0;
             for (int n : ts.n) total += n;
-            LinearLayout r = Ui.row(ctx); // 세로 가운데: 아이콘과 글자 높이를 맞춤 (12-22 「글자가 아이콘보다 작고 위로 붙음」)
-            r.setPadding(0, Ui.dp(5), 0, Ui.dp(5));
+            if (tc.getChildCount() > 1) tc.addView(Ui.divider(ctx), Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(1))), 0, 6, 0, 6)); // 특성끼리 구분선 (첫 줄 앞은 제목)
+            LinearLayout r = Ui.row(ctx);
+            r.setGravity(Gravity.TOP); // 특성 뱃지는 첫 칩 줄 높이에 (칩이 여러 줄이면 가운데에 떠서 어느 줄과 짝인지 헷갈림, 12-22)
             // 아이콘 + 특성 이름을 한 뱃지로 묶고 글자는 세로 가운데 (폭 고정이라 줄마다 단계 칸이 같은 자리에서 시작)
             LinearLayout badge = Ui.row(ctx);
+            badge.setGravity(Gravity.CENTER_VERTICAL);
             badge.setBackground(Ui.round(Ui.BG2, 8));
             badge.setPadding(Ui.dp(4), Ui.dp(3), Ui.dp(8), Ui.dp(3));
             Widgets.IconRow ic = new Widgets.IconRow(ctx, 22, false);
@@ -2700,14 +2743,17 @@ final class Panel {
             tn.setSingleLine(true);
             tn.setEllipsize(android.text.TextUtils.TruncateAt.END);
             badge.addView(tn, Ui.margins(Ui.lpw(0, -2, 1), 5, 0, 0, 0));
-            r.addView(badge, Ui.margins(Ui.lp(Ui.dp(128), -2), 0, 0, 8, 0));
-            Widgets.Flow f = new Widgets.Flow(ctx, 6, 4);
+            r.addView(badge, Ui.margins(Ui.lp(badgeW, -2), 0, 0, 8, 0));
+            Widgets.Grid f = new Widgets.Grid(ctx, 96, 2, 6, 4); // 단계 칩: 같은 폭 2열 (좁으면 1열)
             for (int i = 0; i < ts.lv.length; i++) {
                 int l = ts.lv[i];
                 String cnt = l == 0 ? "미활성" : (l <= t.bp.length ? t.bp[l - 1] + "명" : l + "단계");
                 TextView lt = Ui.line(ctx, cnt + " " + Ui.f2(ts.avg[i]) + " (" + Math.round(100f * ts.n[i] / Math.max(1, total)) + "%)", 13.5f, Ui.avgColor(ts.avg[i]), true);
                 lt.setBackground(Ui.round(Ui.BG2, 6)); // 단계마다 칸으로 나눠 어디까지가 한 단계인지 보이게
                 lt.setPadding(Ui.dp(7), Ui.dp(3), Ui.dp(7), Ui.dp(3));
+                lt.setGravity(Gravity.CENTER_VERTICAL);
+                // 뱃지(아이콘 22dp + 위아래 여백) 높이와 칩 한 줄 높이를 같게 → 뱃지 글자와 첫 칩 글자가 한 줄에 놓임
+                lt.setMinHeight(Ui.dp(22 + 4 + 6));
                 f.addView(lt);
             }
             r.addView(f, Ui.lpw(0, -2, 1));
@@ -2726,14 +2772,11 @@ final class Panel {
         uc.addView(us);
         if (c.finalLv.length > 0) {
             LinearLayout fc = card(b, "최종 레벨 분포", null);
-            Widgets.Flow f = new Widgets.Flow(ctx, 6, 6);
+            Widgets.Grid f = new Widgets.Grid(ctx, 104, 3, 6, 6); // 랭크별 성적과 같은 격자
             for (int i = 0; i < c.finalLv.length; i++) {
-                LinearLayout cell = Ui.col(ctx);
-                cell.setGravity(Gravity.CENTER);
-                cell.setBackground(Ui.round(Ui.BG2, 8));
-                cell.setPadding(Ui.dp(10), Ui.dp(5), Ui.dp(10), Ui.dp(5));
-                cell.addView(Ui.line(ctx, "Lv" + c.finalLv[i] + "  " + Math.round(c.finalPct[i] * 100) + "%", 12.5f, Ui.TX, true));
-                cell.addView(Ui.line(ctx, "평균 " + Ui.f2(c.finalAvg[i]), 11, Ui.avgColor(c.finalAvg[i]), false));
+                LinearLayout cell = statCellBox();
+                cell.addView(centered(Ui.line(ctx, "Lv" + c.finalLv[i] + "  " + Math.round(c.finalPct[i] * 100) + "%", 12.5f, Ui.TX, true)), Ui.lp(-1, -2));
+                cell.addView(centered(Ui.line(ctx, "평균 " + Ui.f2(c.finalAvg[i]), 11, Ui.avgColor(c.finalAvg[i]), false)), Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 0));
                 f.addView(cell);
             }
             fc.addView(f);

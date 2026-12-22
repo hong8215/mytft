@@ -94,6 +94,7 @@ public class MainActivity extends Activity {
      * 거절해도 앱은 그대로 켜짐. 물었으면 true (결과가 오면 onRequestPermissionsResult 에서 마저 켬)
      */
     private boolean askNotifyOnce() {
+        if (true) return false; // 12-22 사용자: 「실행 중」 알림이 「앱 위에 표시됨」 알림과 두 개 떠서 불편 → 묻지 않음 (예전처럼)
         if (android.os.Build.VERSION.SDK_INT < 33) return false;
         android.content.SharedPreferences sp = Updater.sp(this);
         if (sp.getBoolean("askedNotify", false)) return false;

@@ -146,6 +146,14 @@ final class Ui {
         return t;
     }
 
+    /** 만들어 둔 칩의 켜짐·꺼짐만 바꿈 (chip 과 같은 글자색·굵기·배경 — 화면을 다시 안 만들고 칩만 고칠 때) */
+    static void chipStyle(TextView t, CharSequence s, boolean on) {
+        if (!TextUtils.equals(t.getText(), s)) t.setText(s);
+        t.setTextColor(on ? AC : TX2);
+        t.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        t.setBackground(on ? roundStroke(AC_SOFT, AC, 16) : roundStroke(BG2, BG2, 16));
+    }
+
     /** 주요 동작 버튼 (꽉 찬 파란색) */
     static TextView primary(Context c, CharSequence s) {
         TextView t = line(c, s, 12.5f, ON_AC, true);

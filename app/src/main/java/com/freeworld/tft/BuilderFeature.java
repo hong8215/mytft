@@ -20,6 +20,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewConfiguration;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -801,15 +802,13 @@ final class BuilderFeature {
         LinearLayout c = p.card(lower, "챔피언 고르기", "누르면 판의 빈 칸에 놓임 · 같은 챔피언 여러 번 가능");
         c.addView(p.nameFilter("챔피언 이름 검색"));
         String[][] costs = {{"0", "전체"}, {"1", "1코"}, {"2", "2코"}, {"3", "3코"}, {"4", "4코"}, {"5", "5코"}};
-        c.addView(p.hscroll(p.chipRow(costs, String.valueOf(poolCost), i -> poolCost = Integer.parseInt(costs[i][0]))), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        // 가격 칩: 칩 모양과 고르기 목록만 다시 (예전엔 빌더 전체 — 판·특성·비슷한 조합까지). 스크롤은 예전처럼 그 자리
+        c.addView(p.hscroll(p.chipRowQuick(costs, String.valueOf(poolCost), i -> poolCost = Integer.parseInt(costs[i][0]), false)), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         LinearLayout list = Ui.col(ctx);
         c.addView(list, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 0));
-        List<String> us = new ArrayList<>(data.unitInfo.keySet());
-        Collections.sort(us, (x, y) -> {
-            Data.Unit ux = data.units.get(x), uy = data.units.get(y);
-            int cx = ux == null ? 0 : ux.cost, cy = uy == null ? 0 : uy.cost;
-            return cx != cy ? cx - cy : p.unitName(x).compareTo(p.unitName(y));
-        });
+        List<String> us = p.unitOrder(); // 유닛 탭과 같은 순서 (코스트 → 이름), 데이터당 한 번만 정렬
+        // 챔피언을 담을 때마다 초상화 94칸을 새로 만들던 것을, 이 목록 안에서는 만든 칸을 다시 쓰고 파란 테두리만 바꿈
+        Map<String, Widgets.IconRow> cells = new HashMap<>();
         p.tierRefresh = () -> {
             list.removeAllViews();
             Set<String> mine = mine();
@@ -826,9 +825,17 @@ final class BuilderFeature {
                     fl = new Widgets.Flow(ctx, 6, 6);
                     list.addView(fl);
                 }
-                Widgets.IconRow ic = new Widgets.IconRow(ctx, 38, true);
-                ic.es.add(Widgets.unitEntry(data, u, null, null, mine)); // 담은 챔피언 = 파란 테두리
-                ic.setOnClickListener(x -> addUnit(u));
+                Widgets.IconRow ic = cells.get(u);
+                if (ic == null) {
+                    ic = new Widgets.IconRow(ctx, 38, true);
+                    ic.es.add(Widgets.unitEntry(data, u, null, null, mine)); // 담은 챔피언 = 파란 테두리
+                    ic.setOnClickListener(x -> addUnit(u));
+                    cells.put(u, ic);
+                } else {
+                    boolean hl = mine.contains(u);
+                    if (ic.es.get(0).hl != hl) { ic.es.get(0).hl = hl; ic.invalidate(); }
+                    if (ic.getParent() instanceof ViewGroup) ((ViewGroup) ic.getParent()).removeView(ic);
+                }
                 fl.addView(ic);
                 shown++;
             }
@@ -871,7 +878,7 @@ final class BuilderFeature {
         LinearLayout ic = p.card(lower, "아이템 고르기", "누르면 달림");
         ic.addView(p.nameFilter("아이템 이름 검색"));
         String[][] cats = {{"all", "전체"}, {"craft", "완성"}, {"emblem", "상징"}, {"radiant", "찬란"}, {"artifact", "유물"}, {"support", "서포트"}};
-        ic.addView(p.hscroll(p.chipRow(cats, itemCat, i -> itemCat = cats[i][0])), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        ic.addView(p.hscroll(p.chipRowQuick(cats, itemCat, i -> itemCat = cats[i][0], false)), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         LinearLayout list = Ui.col(ctx);
         ic.addView(list, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 0));
         Map<String, List<String>> byCat = new LinkedHashMap<>();
@@ -881,6 +888,8 @@ final class BuilderFeature {
             if (l != null && data.items.containsKey(t.item) && !l.contains(t.item)) l.add(t.item);
         }
         for (List<String> l : byCat.values()) Collections.sort(l, (x, y) -> p.itemName(x).compareTo(p.itemName(y)));
+        // 아이템을 달 때마다 아이콘 칸을 전부 새로 만들던 것을, 만든 칸을 다시 쓰고 파란 테두리만 바꿈
+        Map<String, Widgets.IconRow> cells = new HashMap<>();
         p.tierRefresh = () -> {
             list.removeAllViews();
             if (editIdx < 0 || editIdx >= slots.size()) return;
@@ -899,11 +908,19 @@ final class BuilderFeature {
                         fl = new Widgets.Flow(ctx, 6, 6);
                         list.addView(fl);
                     }
-                    Widgets.IconRow r = new Widgets.IconRow(ctx, 34, true);
-                    Widgets.IconRow.E e = Widgets.itemEntry(data, it, null);
-                    e.hl = have.contains(it); // 이 챔피언이 든 아이템 = 파란 테두리
-                    r.es.add(e);
-                    r.setOnClickListener(x -> addItem(it));
+                    Widgets.IconRow r = cells.get(it);
+                    boolean hl = have.contains(it); // 이 챔피언이 든 아이템 = 파란 테두리
+                    if (r == null) {
+                        r = new Widgets.IconRow(ctx, 34, true);
+                        Widgets.IconRow.E e = Widgets.itemEntry(data, it, null);
+                        e.hl = hl;
+                        r.es.add(e);
+                        r.setOnClickListener(x -> addItem(it));
+                        cells.put(it, r);
+                    } else {
+                        if (r.es.get(0).hl != hl) { r.es.get(0).hl = hl; r.invalidate(); }
+                        if (r.getParent() instanceof ViewGroup) ((ViewGroup) r.getParent()).removeView(r);
+                    }
                     fl.addView(r);
                     shown++;
                 }

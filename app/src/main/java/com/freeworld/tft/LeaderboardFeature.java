@@ -238,7 +238,7 @@ final class LeaderboardFeature {
         RankerMine.badge = false; // 순위 탭을 열었으니 새 판 점은 끔
         LinearLayout top = Ui.col(p.ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
-        top.addView(p.hscroll(p.chipRow(REGIONS, region, i -> {
+        top.addView(p.hscroll(p.chipRowQuick(REGIONS, region, i -> { // 지역 칩: 칩 모양과 순위표만 다시 (예전엔 패널 전체)
             region = REGIONS[i][0];
             sp(p.ctx).edit().putString("region", region).apply();
         })));
@@ -254,6 +254,7 @@ final class LeaderboardFeature {
         box = Ui.col(p.ctx);
         box.setPadding(Ui.dp(8), Ui.dp(2), Ui.dp(8), Ui.dp(8));
         sv.addView(box);
+        p.tierScroller = sv; // 지역을 바꾸면 예전처럼 맨 위로
         v.addView(sv, Ui.lpw(-1, 0, 1));
         p.setContent(v);
         draw();

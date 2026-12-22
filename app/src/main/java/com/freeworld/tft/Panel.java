@@ -352,6 +352,7 @@ final class Panel {
         // 검색칸 글자 바꿈 뒤 늦게 도는 목록 갱신·앞 화면의 목록 갱신은 버림 (새 화면이 필요하면 다시 정함)
         main.removeCallbacks(tierRun);
         tierRefresh = null;
+        tierScroller = null;
         // 고른 랭크들을 합친 통계 적용 (랭크별 통계가 없는 데이터면 예전처럼 티어 하나). 같은 선택이면 아무것도 안 함
         data.applySelection(Prefs.rankSel, Prefs.rank);
         // 세트가 바뀌었으면 고정 조합·검색을 세트별로 나눔 (지난 세트 것은 보관)
@@ -623,6 +624,40 @@ final class Panel {
         return hs;
     }
 
+    // ---- 조합 목록 필터 줄: 칩을 누르면 칩 모양과 목록만 바꿈 ----
+    // 예전엔 리롤·정렬·상황별·고정됨 칩 하나에도 머리줄·탭·검색창·필터 줄·목록을 전부 새로 만듦
+
+    private final List<TextView> filterChips = new ArrayList<>();
+    private LinearLayout sortBox;
+    private TextView situHelp, situQ;
+
+    /** 지금 붙어 있는 화면이 조합 목록(초반 아님)이라 칩·목록만 바꿔도 되는지 */
+    private boolean quickFilter() {
+        return "list".equals(Prefs.screen) && "meta".equals(Prefs.mode) && list != null && list.getParent() != null
+                && root != null && list.isAttachedToWindow() && earlyRefresh == null;
+    }
+
+    /** 「?」 단추 모양 (renderList 에서 만든 것과 같게) */
+    private void styleSitu(TextView sq) {
+        sq.setTextColor(showSituHelp ? Ui.ON_AC : Ui.TX2);
+        sq.setBackground(Ui.round(showSituHelp ? Ui.AC : Ui.BG2, 14));
+    }
+
+    /** 정렬 단추 글자와 펼친 목록 (고른 것 ✓·파란 굵은 글씨) */
+    private void drawSort(TextView sort, String[][] sorts) {
+        String label = "평균 등수";
+        for (String[] so : sorts) if (so[0].equals(Prefs.sort)) label = so[1];
+        sort.setText("정렬: " + label + (sortOpen ? " ▴" : " ▾"));
+        for (int i = 0; i < sortBox.getChildCount() && i < sorts.length; i++) {
+            TextView o = (TextView) sortBox.getChildAt(i);
+            boolean on = sorts[i][0].equals(Prefs.sort);
+            o.setText((on ? "✓ " : "") + sorts[i][1]);
+            o.setTextColor(on ? Ui.AC : Ui.TX);
+            o.setTypeface(on ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+        }
+        sortBox.setVisibility(sortOpen ? View.VISIBLE : View.GONE);
+    }
+
     private void renderList() {
         buildDict();
         LinearLayout v = Ui.col(ctx);
@@ -819,11 +854,21 @@ final class Panel {
         if ("early".equals(Prefs.filter) && !earlyOn) Prefs.filter = "all";
         boolean earlyMode = "early".equals(Prefs.filter);
         earlyRefresh = null;
+        filterChips.clear();
         String[][] fs = earlyOn ? new String[][]{{"all", "전체"}, {"reroll", "리롤"}, {"fast", "빠른 레벨업"}, {"early", "초반"}, {"pinned", "📌 고정됨"}}
                 : new String[][]{{"all", "전체"}, {"reroll", "리롤"}, {"fast", "빠른 레벨업"}, {"pinned", "📌 고정됨"}};
         for (String[] f : fs) {
             TextView c = Ui.chip(ctx, f[1], f[0].equals(Prefs.filter));
-            c.setOnClickListener(x -> { Prefs.filter = f[0]; Prefs.listPos = 0; Prefs.listTop = 0; render(); });
+            filterChips.add(c);
+            c.setOnClickListener(x -> {
+                boolean wasEarly = "early".equals(Prefs.filter);
+                Prefs.filter = f[0]; Prefs.listPos = 0; Prefs.listTop = 0;
+                // 「초반」으로 들어가거나 나올 때는 줄 모양(단계 칩·목록 종류)이 달라져 전부 다시 그림
+                if (wasEarly || "early".equals(f[0]) || !quickFilter()) { render(); return; }
+                for (int i = 0; i < fs.length; i++) Ui.chipStyle(filterChips.get(i), fs[i][1], fs[i][0].equals(Prefs.filter));
+                refreshList();
+                list.setSelectionFromTop(Prefs.listPos, Prefs.listTop);
+            });
             fr.addView(c, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
         }
         View sep = new View(ctx); sep.setBackgroundColor(Ui.LN);
@@ -837,12 +882,24 @@ final class Panel {
             }
         }
         TextView situ = Ui.chip(ctx, (Prefs.situ ? "☑ " : "☐ ") + "상황별 조합", Prefs.situ);
-        situ.setOnClickListener(x -> { Prefs.situ = !Prefs.situ; Prefs.save(); render(); });
+        situ.setOnClickListener(x -> {
+            Prefs.situ = !Prefs.situ; Prefs.save();
+            if (!quickFilter()) { render(); return; }
+            Ui.chipStyle(situ, (Prefs.situ ? "☑ " : "☐ ") + "상황별 조합", Prefs.situ);
+            refreshList();
+            list.setSelectionFromTop(Prefs.listPos, Prefs.listTop); // 예전과 같이 저장된 위치 그대로
+        });
         if (!earlyMode) fr.addView(situ, Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
         TextView sq = Ui.line(ctx, "?", 12, showSituHelp ? Ui.ON_AC : Ui.TX2, true);
         sq.setGravity(Gravity.CENTER);
         sq.setBackground(Ui.round(showSituHelp ? Ui.AC : Ui.BG2, 14));
-        sq.setOnClickListener(x -> { showSituHelp = !showSituHelp; render(); });
+        sq.setOnClickListener(x -> {
+            showSituHelp = !showSituHelp;
+            if (situHelp == null || !quickFilter()) { render(); return; }
+            styleSitu(sq);
+            situHelp.setVisibility(showSituHelp ? View.VISIBLE : View.GONE);
+        });
+        situQ = sq;
         if (!earlyMode) fr.addView(sq, Ui.margins(Ui.lp(Ui.dp(26), Ui.dp(26)), 0, 0, 8, 0));
         // 상승세: 날짜별 추세가 있는 데이터일 때만
         boolean riseOn = false;
@@ -853,7 +910,11 @@ final class Panel {
         for (String[] s : sorts) if (s[0].equals(Prefs.sort)) sortLabel = s[1];
         // 정렬: 누를 때마다 바뀌는 대신 랭크 단추처럼 「▾」로 펼쳐 고르기
         TextView sort = Ui.button(ctx, "정렬: " + sortLabel + (sortOpen ? " ▴" : " ▾"));
-        sort.setOnClickListener(x -> { sortOpen = !sortOpen; render(); });
+        sort.setOnClickListener(x -> {
+            sortOpen = !sortOpen;
+            if (sortBox == null || !quickFilter()) { render(); return; }
+            drawSort(sort, sorts);
+        });
         if (!earlyMode) fr.addView(sort);
         // 통계 티어 고르기 (티어별 통계가 있는 데이터일 때만). 낮은 화면에서는 필터 줄에 이어 붙임
         if (!data.multiRank() && data.ranks.size() > 1 && !shortH()) {
@@ -870,26 +931,42 @@ final class Panel {
             v.addView(hscroll(fr));
             v.addView(hscroll(rr), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         } else v.addView(hscroll(fr));
-        if (sortOpen && !earlyMode) {
-            // 펼친 정렬 목록: 검색 추천 상자와 같은 모양, 고른 것은 파란 글씨
+        sortBox = null; situHelp = null;
+        if (!earlyMode) {
+            // 펼친 정렬 목록: 검색 추천 상자와 같은 모양, 고른 것은 파란 글씨. 늘 만들어 두고 닫혀 있으면 숨김 (펼치기·고르기 때 화면 전체를 다시 안 만듦)
             LinearLayout box = Ui.col(ctx);
             box.setBackground(Ui.roundStroke(Ui.POP, Ui.LN, 10));
             for (String[] so : sorts) {
                 boolean on = so[0].equals(Prefs.sort);
                 TextView o = Ui.line(ctx, (on ? "✓ " : "") + so[1], 13, on ? Ui.AC : Ui.TX, on);
                 o.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10));
-                o.setOnClickListener(x -> { Prefs.sort = so[0]; sortOpen = false; Prefs.listPos = 0; Prefs.listTop = 0; Prefs.save(); render(); });
+                o.setOnClickListener(x -> {
+                    Prefs.sort = so[0]; sortOpen = false; Prefs.listPos = 0; Prefs.listTop = 0; Prefs.save();
+                    if (!quickFilter()) { render(); return; }
+                    drawSort(sort, sorts);
+                    refreshList();
+                    list.setSelectionFromTop(Prefs.listPos, Prefs.listTop);
+                });
                 box.addView(o);
             }
+            box.setVisibility(sortOpen ? View.VISIBLE : View.GONE);
             v.addView(box, Ui.margins(Ui.lp(-1, -2), 10, 6, 10, 0));
+            sortBox = box;
         }
 
-        if (showSituHelp) {
+        {
             TextView help = Ui.text(ctx, "상황별 조합: 특정 증강·상징·아이템이 나왔을 때만 노려 볼 만한 조합입니다.\n체크를 끄면 언제든 쓰기 좋은 기본 조합만 보입니다.", 12, Ui.TX2, false);
             help.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
             help.setBackground(Ui.round(Ui.BG2, 8));
-            help.setOnClickListener(x -> { showSituHelp = false; render(); });
+            help.setOnClickListener(x -> {
+                showSituHelp = false;
+                if (!quickFilter()) { render(); return; }
+                help.setVisibility(View.GONE);
+                if (situQ != null) styleSitu(situQ);
+            });
+            help.setVisibility(showSituHelp ? View.VISIBLE : View.GONE);
             v.addView(help, Ui.margins(Ui.lp(-1, -2), 10, 6, 10, 0));
+            situHelp = help;
         }
 
         // 조건 검색 결과 안내 (조건 칩이 있을 때만 보임 — 평소 「N개 조합 · 판 수」 줄은 없앰, 판 수는 머리줄에)
@@ -1704,6 +1781,39 @@ final class Panel {
         return n.toLowerCase(Locale.ROOT).contains(q.toLowerCase(Locale.ROOT)) || (Hangul.isCho(q) && Hangul.cho(n).contains(q));
     }
 
+    /** 아이템·증강·유닛 탭 목록의 스크롤 (필터 칩을 바꾸면 예전처럼 맨 위로). render 가 비움 */
+    View tierScroller;
+
+    /**
+     * 아이템·증강·유닛 탭 필터 칩 줄: 모양은 chipRow 와 같고, 누르면 칩 모양과 목록(tierRefresh)만 바꿈.
+     * 예전엔 칩 하나에 머리줄·탭·검색창·필터 줄까지 전부 새로 만듦. 목록 위치는 예전처럼 맨 위로
+     */
+    LinearLayout chipRowQuick(String[][] opts, String cur, IntAction act) { return chipRowQuick(opts, cur, act, true); }
+
+    /** toTop = false: 목록 위치를 그대로 둠 (빌더처럼 다시 그려도 스크롤을 지키던 화면) */
+    LinearLayout chipRowQuick(String[][] opts, String cur, IntAction act, boolean toTop) {
+        LinearLayout r = Ui.row(ctx);
+        List<TextView> cs = new ArrayList<>();
+        for (int i = 0; i < opts.length; i++) {
+            final int k = i;
+            TextView c = Ui.chip(ctx, opts[i][1], opts[i][0].equals(cur));
+            cs.add(c);
+            c.setOnClickListener(x -> {
+                act.run(k);
+                Runnable tr = tierRefresh;
+                View sc = tierScroller;
+                if (tr == null || !c.isAttachedToWindow() || (toTop && (sc == null || !sc.isAttachedToWindow()))) { render(); return; }
+                for (int j = 0; j < cs.size(); j++) Ui.chipStyle(cs.get(j), opts[j][1], j == k);
+                main.removeCallbacks(tierRun);
+                tr.run();
+                if (!toTop) return;
+                if (sc instanceof ListView) ((ListView) sc).setSelection(0); else sc.scrollTo(0, 0);
+            });
+            r.addView(c, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        }
+        return r;
+    }
+
     LinearLayout chipRow(String[][] opts, String cur, IntAction act) {
         LinearLayout r = Ui.row(ctx);
         for (int i = 0; i < opts.length; i++) {
@@ -1728,7 +1838,7 @@ final class Panel {
             top.addView(sr);
         } else top.addView(nameFilter("아이템 이름 검색"));
         String[][] cats = {{"all", "전체"}, {"craft", "완성"}, {"radiant", "찬란"}, {"artifact", "유물"}, {"emblem", "상징"}, {"support", "서포트"}, {"component", "재료"}, {"etc", "기타"}};
-        top.addView(hscroll(chipRow(cats, Prefs.itemCat, i -> Prefs.itemCat = cats[i][0])), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        top.addView(hscroll(chipRowQuick(cats, Prefs.itemCat, i -> Prefs.itemCat = cats[i][0])), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         TextView info = Ui.line(ctx, "평균 등수 순 · 등급은 종류별 순위 (상위 15% S) · " + (data.multiRank() ? data.selLabel() : Data.rankName(data.rank)) + " 최근 " + data.days + "일", 11, Ui.TX3, false);
         info.setPadding(Ui.dp(2), Ui.dp(6), 0, 0);
         top.addView(info);
@@ -1805,6 +1915,7 @@ final class Panel {
             }
         };
         lv.setAdapter(ad);
+        tierScroller = lv;
         lv.setOnItemClickListener((pa, x, pos, id) -> { if (pos >= 0 && pos < rows.size()) itemAug.openItem(rows.get(pos).item); });
         tierRefresh = () -> {
             rows.clear();
@@ -1913,13 +2024,13 @@ final class Panel {
         String[][] rar = {{"all", "전체 등급"}, {"silver", "실버"}, {"gold", "골드"}, {"prismatic", "프리즘"}};
         String[][] rnd = {{"all", "전체 라운드"}, {"2-1", "2-1"}, {"3-2", "3-2"}, {"4-2", "4-2"}};
         String[][] tg = {{"all", "전체 유형"}, {"combat", "전투"}, {"econ", "경제"}, {"items", "아이템"}, {"scaling", "성장"}};
-        LinearLayout f1 = chipRow(rar, Prefs.augRarity, i -> Prefs.augRarity = rar[i][0]);
+        LinearLayout f1 = chipRowQuick(rar, Prefs.augRarity, i -> Prefs.augRarity = rar[i][0]);
         View sep = new View(ctx); sep.setBackgroundColor(Ui.LN);
         f1.addView(sep, Ui.margins(Ui.lp(Math.max(1, Ui.dp(1)), Ui.dp(18)), 3, 0, 8, 0));
-        LinearLayout r2 = chipRow(rnd, Prefs.augRound, i -> Prefs.augRound = rnd[i][0]);
+        LinearLayout r2 = chipRowQuick(rnd, Prefs.augRound, i -> Prefs.augRound = rnd[i][0]);
         while (r2.getChildCount() > 0) { View c = r2.getChildAt(0); r2.removeViewAt(0); f1.addView(c); }
         top.addView(hscroll(f1), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
-        top.addView(hscroll(chipRow(tg, Prefs.augTag, i -> Prefs.augTag = tg[i][0])), Ui.margins(Ui.lp(-1, -2), 0, 5, 0, 0));
+        top.addView(hscroll(chipRowQuick(tg, Prefs.augTag, i -> Prefs.augTag = tg[i][0])), Ui.margins(Ui.lp(-1, -2), 0, 5, 0, 0));
         if (data.multiRank()) {
             TextView info = Ui.line(ctx, "증강은 전문가 티어표라 랭크 선택과 무관합니다", 11, Ui.TX3, false);
             info.setPadding(Ui.dp(2), Ui.dp(6), 0, 0);
@@ -1932,8 +2043,9 @@ final class Panel {
         LinearLayout body = Ui.col(ctx);
         body.setPadding(Ui.dp(8), Ui.dp(2), Ui.dp(8), Ui.dp(8));
         sv.addView(body);
+        tierScroller = sv;
+        List<Data.AugTier> lastShown = new ArrayList<>();
         tierRefresh = () -> {
-            body.removeAllViews();
             Map<String, List<Data.AugTier>> by = new LinkedHashMap<>();
             for (String t : new String[]{"S", "A", "B", "C", "D"}) by.put(t, new ArrayList<>());
             int shownN = 0;
@@ -1946,6 +2058,12 @@ final class Panel {
                 List<Data.AugTier> l = by.get(a.tier);
                 if (l != null) { l.add(a); shownN++; }
             }
+            // 보이는 증강이 그대로면 (검색 글자를 더 쳐도 결과가 같을 때 등) 칩 수백 개를 떼었다 붙이지 않음
+            List<Data.AugTier> now = new ArrayList<>(shownN);
+            for (List<Data.AugTier> l : by.values()) now.addAll(l);
+            if (body.getChildCount() > 0 && now.equals(lastShown)) return;
+            lastShown.clear(); lastShown.addAll(now);
+            body.removeAllViews();
             for (Map.Entry<String, List<Data.AugTier>> e : by.entrySet()) {
                 if (e.getValue().isEmpty()) continue;
                 LinearLayout row = Ui.row(ctx);
@@ -1978,7 +2096,7 @@ final class Panel {
     private List<String> unitOrder;
     private Object unitOrderFor;
 
-    private List<String> unitOrder() {
+    List<String> unitOrder() {
         if (unitOrder != null && unitOrderFor == data) return unitOrder;
         List<String> us = new ArrayList<>(data.unitInfo.keySet());
         Collections.sort(us, (x, y) -> {
@@ -2014,13 +2132,14 @@ final class Panel {
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
         top.addView(nameFilter("챔피언 이름 검색"));
         String[][] costs = {{"0", "전체"}, {"1", "1코"}, {"2", "2코"}, {"3", "3코"}, {"4", "4코"}, {"5", "5코"}};
-        top.addView(hscroll(chipRow(costs, String.valueOf(Prefs.unitCost), i -> Prefs.unitCost = Integer.parseInt(costs[i][0]))), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        top.addView(hscroll(chipRowQuick(costs, String.valueOf(Prefs.unitCost), i -> Prefs.unitCost = Integer.parseInt(costs[i][0]))), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         v.addView(top);
         ScrollView sv = new ScrollView(ctx);
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout body = Ui.col(ctx);
         body.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(10));
         sv.addView(body);
+        tierScroller = sv;
         tierRefresh = () -> {
             body.removeAllViews();
             List<String> us = unitOrder();

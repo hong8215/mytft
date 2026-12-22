@@ -351,21 +351,29 @@ final class LeaderboardFeature {
 
     private static String lp(int v) { return v < 0 ? "-" : String.format(Locale.ROOT, "%,d LP", v); }
 
+    /** 순위·전적의 티어 이름은 lolchess 처럼 영어 (Emerald, Challenger …) — 12-22 사용자 */
     static String tierName(String t) {
+        if (t == null || t.isEmpty()) return "";
         switch (t) {
-            case "CHALLENGER": return "챌린저";
-            case "GRANDMASTER": return "그랜드마스터";
-            case "MASTER": return "마스터";
-            case "DIAMOND": return "다이아몬드";
-            default: return Data.tierName(t);
+            case "GRANDMASTER": return "Grandmaster";
+            case "UNRANKED": return "Unranked";
+            default: return t.substring(0, 1) + t.substring(1).toLowerCase(Locale.ROOT);
         }
     }
 
+    /** 티어 글자 색 (엠블럼 색과 어울리게, 어두운·밝은 화면 모두 읽히는 정도) */
     static int tierColor(String t) {
-        switch (t) {
+        switch (t == null ? "" : t) {
             case "CHALLENGER": return Ui.STAR;
             case "GRANDMASTER": return Ui.BAD;
             case "MASTER": return 0xFFB06BEA;
+            case "DIAMOND": return 0xFF5A8DEB;
+            case "EMERALD": return 0xFF22B573;
+            case "PLATINUM": return 0xFF3AAFA9;
+            case "GOLD": return 0xFFD4A23A;
+            case "SILVER": return 0xFF95A3B3;
+            case "BRONZE": return 0xFFB0754E;
+            case "IRON": return 0xFF8A7F7A;
             default: return Ui.TX2;
         }
     }
@@ -1241,25 +1249,26 @@ final class LeaderboardFeature {
     }
 
     /** 지표 한 칸: 이름 / 값 / 얇은 막대(상위일수록 길게) / 「상위 13.99%」. 백분위가 없으면 값만 */
-    private View metricCell(String label, String value, int color, double pct) {
+    private View metricCell(String label, String value, int color, float barFrac, double pct) {
         LinearLayout c = Ui.col(p.ctx);
         c.setBackground(Ui.round(Ui.BG2, 10));
         c.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
-        c.addView(Ui.line(p.ctx, label, 10.5f, Ui.TX2, false));
+        boolean accent = color == Ui.GOOD || color == Ui.AC; // lolchess 처럼 승리=초록, Top4=파랑 (이름·값·막대 모두), 나머지는 글자색 막대
+        c.addView(Ui.line(p.ctx, label, 10.5f, accent ? color : Ui.TX2, accent));
         TextView v = Ui.line(p.ctx, value, 15.5f, color, true);
         v.setPadding(0, Ui.dp(3), 0, 0);
         c.addView(v);
-        if (pct >= 0) {
-            float f = (float) Math.max(0.03, Math.min(1, (100 - pct) / 100));
+        if (barFrac >= 0) {
+            float f = Math.max(0.02f, Math.min(1f, barFrac));
             LinearLayout bar = Ui.row(p.ctx);
             bar.setBackground(Ui.round(Ui.BG3, 2));
             View on = new View(p.ctx);
-            on.setBackground(Ui.round(Ui.AC, 2));
+            on.setBackground(Ui.round(accent ? color : Ui.TX, 2));
             bar.addView(on, Ui.lpw(0, -1, f));
             if (f < 1) bar.addView(new View(p.ctx), Ui.lpw(0, -1, 1 - f));
             c.addView(bar, Ui.margins(Ui.lp(-1, Ui.dp(3)), 0, 6, 0, 0));
-            c.addView(Ui.line(p.ctx, topPct(pct), 10, Ui.TX3, false), Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 0));
         }
+        if (pct >= 0) c.addView(Ui.line(p.ctx, topPct(pct), 10, Ui.TX3, false), Ui.margins(Ui.lp(-2, -2), 0, 4, 0, 0));
         return c;
     }
 
@@ -1294,7 +1303,7 @@ final class LeaderboardFeature {
         top.addView(emblem(tier, rank, 64), Ui.margins(Ui.lp(Ui.dp(64), Ui.dp(64)), 0, 0, 10, 0));
         LinearLayout tc = Ui.col(p.ctx);
         LinearLayout tl = Ui.row(p.ctx);
-        tl.addView(Ui.line(p.ctx, tierLabel(tier, rank), 16, Ui.TX, true));
+        tl.addView(Ui.line(p.ctx, tierLabel(tier, rank), 16, tierColor(tier), true));
         if (lpv >= 0) tl.addView(Ui.line(p.ctx, String.format(Locale.ROOT, "  %,d LP", lpv), 13, Ui.TX2, true));
         tc.addView(tl);
         double tp = pctOf(rt, "tier");
@@ -1307,12 +1316,13 @@ final class LeaderboardFeature {
         if (plays <= 0) return;
         // 지표 6칸 (2열 3줄)
         View[] cells = {
-                metricCell("승리", String.valueOf(wins), Ui.TX, pctOf(rt, "wins")),
-                metricCell("승률", String.format(Locale.ROOT, "%.1f%%", wins * 100f / plays), Ui.TX, pctOf(rt, "winrate")),
-                metricCell("Top4", String.valueOf(tops), Ui.TX, pctOf(rt, "tops")),
-                metricCell("Top4 비율", String.format(Locale.ROOT, "%.1f%%", tops * 100f / plays), Ui.TX, pctOf(rt, "toprate")),
-                metricCell("게임 수", String.format(Locale.ROOT, "%,d", plays), Ui.TX, pctOf(rt, "plays")),
-                metricCell("평균 등수", avg > 0 ? "#" + Ui.f2(avg) : "-", avg > 0 ? avgPlaceColor(avg) : Ui.TX, -1)};
+                // 막대 = 보이는 숫자 그대로 (승리·승률 → 승률, Top4·Top4 비율 → 순방률, 게임 수 → 꽉, 평균 등수 → 1등일수록 길게) — 12-22 「바가 수치랑 안 맞다」
+                metricCell("승리", String.valueOf(wins), Ui.GOOD, wins / (float) plays, pctOf(rt, "wins")),
+                metricCell("승률", String.format(Locale.ROOT, "%.1f%%", wins * 100f / plays), Ui.TX, wins / (float) plays, pctOf(rt, "winrate")),
+                metricCell("Top4", String.valueOf(tops), Ui.AC, tops / (float) plays, pctOf(rt, "tops")),
+                metricCell("Top4 비율", String.format(Locale.ROOT, "%.1f%%", tops * 100f / plays), Ui.TX, tops / (float) plays, pctOf(rt, "toprate")),
+                metricCell("게임 수", String.format(Locale.ROOT, "%,d", plays), Ui.TX, 1f, pctOf(rt, "plays")),
+                metricCell("평균 등수", avg > 0 ? "#" + Ui.f2(avg) : "-", avg > 0 ? avgPlaceColor(avg) : Ui.TX, avg > 0 ? (8 - avg) / 7f : -1f, -1)};
         for (int i = 0; i < cells.length; i += 2) {
             LinearLayout r = Ui.row(p.ctx);
             r.setGravity(Gravity.TOP);
@@ -1388,7 +1398,7 @@ final class LeaderboardFeature {
             r.addView(emblem(t, rank, 28), Ui.margins(Ui.lp(Ui.dp(28), Ui.dp(28)), 0, 0, 7, 0));
             boolean turbo = q == 1130;
             int lp = best.optInt("leaguePoints", -1);
-            r.addView(Ui.line(p.ctx, tierLabel(t, rank) + (lp >= 0 ? String.format(Locale.ROOT, " %,d", lp) + (turbo ? "점" : " LP") : ""), 12.5f, Ui.TX, true));
+            r.addView(Ui.line(p.ctx, tierLabel(t, rank) + (lp >= 0 ? String.format(Locale.ROOT, " %,d", lp) + (turbo ? "점" : " LP") : ""), 12.5f, tierColor(t), true));
             int pl = best.optInt("plays");
             if (pl > 0) {
                 String avg = best.optString("avgPlacement", "");
@@ -1606,13 +1616,17 @@ final class LeaderboardFeature {
                     int pl = w.games.get(i).optInt("placement");
                     TextView d = Ui.line(p.ctx, String.valueOf(pl), 11, placeColor(pl), true);
                     d.setGravity(Gravity.CENTER);
+                    d.setIncludeFontPadding(false); // 글자 위아래 여백 때문에 아래가 잘리던 것 (12-22)
+                    d.setPadding(0, 0, 0, 0);
+                    int ds = Ui.dp(22);
                     d.setBackground(Ui.roundStroke(Ui.BG2, placeColor(pl), 11));
-                    dr.addView(d, Ui.margins(Ui.lp(Ui.dp(22), Ui.dp(22)), 3, row == 0 ? 0 : 3, 0, 0));
+                    dr.addView(d, Ui.margins(Ui.lp(ds, ds), 3, row == 0 ? 0 : 3, 0, 0));
                 }
                 dots.addView(dr);
             }
         }
         else if (w.gamesLoading) dots.addView(Ui.line(p.ctx, "최근 판…", 11, Ui.TX3, false));
+        dots.setPadding(0, Ui.dp(2), 0, Ui.dp(3));
         r.addView(dots, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
         r.addView(Ui.line(p.ctx, "  ›", 16, Ui.TX3, false));
         r.setOnClickListener(x -> open(w));

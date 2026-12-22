@@ -72,12 +72,16 @@ final class ValueUp {
         static final int SYN_BOT_COST = 2;
         /** 빼는 유닛과 같은 여러 명 특성을 가진 유닛을 넣고 그 단계 유지 + 코스트 오름 — 가렌(4)→라칸(7) 같은 대표 밸류업이라 가장 크게 */
         static final float SAME = 4f;
+        /** 덱 이름에 든 유닛을 뺌 — 빼도 되지만(덱 이름이 이상할 때가 있음, 12-22 사용자) 덱의 중심일 때가 많아 조금 감점하고 근거에 「덱 이름 유닛」 */
+        static final float NAMED = -2f;
         /** 탱커 자리를 빼는 것 자체 — 시너지 자리를 먼저 빼게 조금 감점 */
         static final float TANK_OUT = -1f;
         /** 탱커 자리를 딜러로 확인된 유닛으로 채움 — 앞줄이 빔 (아이템 3개 탱커는 아예 후보에서 뺌) */
         static final float TANK_TO_DEAL = -4f;
         /** 핵심 특성이 높은 단계(high)로 오름 — 덱이 노리는 큰 단계(펜타킬 5→7). 이때는 코스트가 내려가도 밸류업 */
         static final float TOP = 6f;
+        /** 높은 단계 예외(코스트가 내려가도 밸류업)를 주는 코스트 차 상한 — 스미치(7)→직스(1)처럼 차이가 너무 크면 예외 없음(12-22 사용자). 7코는 늘 예외 없음 */
+        static final int TOP_MAX_DROP = 4;
         /** 올라간 단계 가치(tv: 단계 + 색 0.5) 1당 — 중간 단계 상승(3→5 등)은 이 항목만 받음 (작은 +) */
         static final float TIER = 2f;
         /** 상징 특성 단계 손해 1당 (손해 갈래에서만 나옴) */
@@ -311,6 +315,8 @@ final class ValueUp {
         float s = W.COST * (cv - cu);
         c.why.add(cu + "코→" + cv + "코");
         if (ru.r == R_NONE && cu <= W.SYN_BOT_COST) s += W.SYN_BOT;
+        Data.Unit du = x.d.units.get(c.u);
+        if (du != null && du.name != null && !du.name.isEmpty() && x.c.name != null && x.c.name.contains(du.name)) { s += W.NAMED; c.why.add("덱 이름 유닛"); }
         int[] tu = uT.get(c.u), tw = uT.get(c.v);
         if (cv > cu && tu != null && tw != null)
             for (int t : tu) if (multi(t) && contains(tw, t) && c.L[t] >= LB[t] && c.L[t] > 0) { s += W.SAME; c.same = true; c.why.add(tName[t] + " 유지"); break; }
@@ -320,8 +326,9 @@ final class ValueUp {
             if (rv.r == R_DEAL) { s += W.TANK_TO_DEAL; if (ru.items3) c.ban = true; c.why.add("탱커 자리에 딜러"); }
             else if (rv.r == R_TANK) c.why.add("탱커→탱커");
         }
+        boolean topOk = cu < 7 && cu - cv <= W.TOP_MAX_DROP;
         for (int t : x.core)
-            if (c.L[t] > LB[t] && high(t, c.L[t], cu >= 5)) { s += W.TOP; c.top = true; c.why.add(tName[t] + " " + tBp[t][c.L[t] - 1] + " 높은 단계"); break; }
+            if (topOk && c.L[t] > LB[t] && high(t, c.L[t], cu >= 5)) { s += W.TOP; c.top = true; c.why.add(tName[t] + " " + tBp[t][c.L[t] - 1] + " 높은 단계"); break; }
         // 성적
         Data.Stat sv = x.st.get(c.v);
         s += W.PERF * (Ctx.clamp(4.5f - x.avg(c.v)) - Ctx.clamp(4.5f - x.avg(c.u)));

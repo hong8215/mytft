@@ -275,16 +275,17 @@ final class ItemFit {
             f.c = c;
             if (!es.isEmpty()) f.v = ValueUp.compute(d, c, es);
             if (hasItems) f.it = ItemFit.compute(d, c, owned, parts);
-            boolean ok = (f.v != null && f.v.used > 0) || (f.it != null && f.it.matched() > 0);
+            boolean ok = (f.v != null && (f.v.used > 0 || f.v.usedDown > 0)) || (f.it != null && f.it.matched() > 0);
             if (!ok) continue;
-            f.total = (f.v == null ? 0 : 10 * f.v.used + 2 * f.v.gain) + (f.it == null ? 0 : f.it.score);
+            // 상징 몫 = ValueUp 점수 (살린 상징 ×10 + 단계 가치 ×2, 「시너지 바꿈 · 코스트 ↓」로만 얻는 몫은 ValueUp.W.DOWN 배)
+            f.total = (f.v == null ? 0 : f.v.score) + (f.it == null ? 0 : f.it.score);
             rs.add(f);
         }
         String tiers = "SABCD";
         Collections.sort(rs, (a, b) -> {
-            if (!hasItems) { // 상징만: 살린 상징 수 → 올라간 단계 가치 (예전과 같음)
+            if (!hasItems) { // 상징만: 밸류업으로 살린 상징 수 → 상징 점수(코스트 ↓ 몫은 덜 침)
                 if (a.v.used != b.v.used) return b.v.used - a.v.used;
-                if (Math.abs(a.v.gain - b.v.gain) > 1e-4f) return Float.compare(b.v.gain, a.v.gain);
+                if (Math.abs(a.v.score - b.v.score) > 1e-4f) return Float.compare(b.v.score, a.v.score);
             } else if (Math.abs(a.total - b.total) > 1e-4f) return Float.compare(b.total, a.total);
             int ta = a.c.tier == null ? 9 : tiers.indexOf(a.c.tier), tb = b.c.tier == null ? 9 : tiers.indexOf(b.c.tier);
             if (ta < 0) ta = 9; if (tb < 0) tb = 9;

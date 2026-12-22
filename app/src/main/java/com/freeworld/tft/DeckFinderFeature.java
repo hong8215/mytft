@@ -491,7 +491,8 @@ final class DeckFinderFeature {
 
     /**
      * 고른 상징·아이템에 맞는 추천 조합: 앱의 추천 조합(조합 탭) 하나하나에
-     *  - 상징: 고른 상징을 달고 밸류업(ValueUp) — 살린 상징 수 ×10 + 올라간 단계 가치 ×2
+     *  - 상징: 고른 상징을 달고 밸류업(ValueUp) — 살린 상징 수 ×10 + 올라간 단계 가치 ×2.
+     *    코스트가 내려가는 바꿈(「시너지 바꿈 · 코스트 ↓」)으로만 얻는 몫은 ValueUp.W.DOWN 배(0.5)만 (ValueUp.Res.score)
      *  - 아이템: ItemFit 점수 (핵심 아이템 가짐·재료로 만듦 가산, 핵심 없음 감점, 초반용은 0)
      * 합이 큰 순 → 티어 → 평균 등수 순으로 10개 (「더 보기」로 10개씩 더). 카드 위에 맞는 아이템·경고, 아래에 「상징 밸류업」 칸
      */
@@ -522,7 +523,7 @@ final class DeckFinderFeature {
             Data.Comp c = f.c;
             // 첫 줄: 「상징 1/2 활용 · 가진 아이템 2개 맞음 · 무한의 대검·피바라기」
             List<String> head = new ArrayList<>();
-            if (f.v != null) head.add("상징 " + f.v.used + "/" + f.v.total + " 활용");
+            if (f.v != null) head.add("상징 " + f.v.used + "/" + f.v.total + " 활용" + (f.v.usedDown > 0 ? " (코스트 ↓ 바꿈까지 " + (f.v.used + f.v.usedDown) + "/" + f.v.total + ")" : ""));
             if (f.it != null && !f.it.have.isEmpty()) head.add("가진 아이템 " + f.it.have.size() + "개 맞음 · " + names(f.it.have));
             if (!head.isEmpty()) {
                 TextView w = Ui.line(p.ctx, String.join(" · ", head), 11.5f, Ui.AC, true);

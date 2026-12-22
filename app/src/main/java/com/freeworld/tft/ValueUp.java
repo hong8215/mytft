@@ -22,42 +22,173 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 상징 밸류업: 조합 하나에 고른 상징을 달았을 때, 특성 단계를 하나도 안 떨어뜨리고 약한 자리를 더 좋은 챔피언으로 바꾸는 제안.
- * 게임 지식 없이 자료만 씀:
+ * 상징 밸류업: 조합 하나에 고른 상징을 달았을 때, 특성 단계를 떨어뜨리지 않고 약한 자리를 더 좋은 챔피언으로 바꾸는 제안.
+ * 바꿈 한 줄은 점수 틀 하나(W 가중치 표 · score())로 평가함. 게임 상식은 규칙으로 흩지 않고 이 표의 항목으로 넣음.
+ *
+ * 밸류업의 뜻 (사용자 기준, 12/22)
+ *  - 기본: 상징이 시너지 숫자를 대신 채워 주니, 시너지용으로만 있던 저코스트(역할 없음 · 1~2코)를 빼고 고코스트 강한 챔피언을 넣음.
+ *  - 대표: 같은 특성을 가진 더 높은 코스트 유닛으로 바꿈 (가렌 4코 → 라칸 7코, 둘 다 안무가). 숫자는 그대로, 유닛만 강해짐.
+ *  - 코스트가 내려가는 바꿈(5코 빼고 3코)은 시너지가 올라도 밸류업이 아님 → 「시너지 바꿈 · 코스트 ↓」로 뒤에 보여 주고 덱 점수는 W.DOWN 배만.
+ *    판단: 한 줄의 넣는 유닛 코스트 합 < 빼는 유닛 코스트 합 (1명 빼고 2명 넣기 같은 바꿈도 같은 셈으로 다룰 수 있게 합으로 봄).
+ *    예외: 조합의 핵심 특성이 「높은 단계」로 오르면 코스트가 내려가도 밸류업 (펜타킬 5→7 등). high() 참고.
+ *
+ * 자료에서 쓰는 것 (게임 지식 대신)
  *  - 특성 수 = 조합 유닛 + 상징(그 특성 +1). K/DA 는 별 합 (조합 stars = 3성, 나머지 2성, 상징 +2 — 스미치 계산과 같음).
- *    단계 = BuilderFeature.level. 1명 단계(고유 특성·1 하트스틸 등)는 기존 특성 칩처럼 셈에서 뺌.
- *  - 캐리 = 조합 자료에서 가장 많이 쓴 아이템 묶음이 3개인 유닛(게임 3% 이상 — 조합 줄에 아이템 3개가 보이는 유닛). 절대 빼지 않음.
+ *    단계 = BuilderFeature.level. 1명 단계(bp 1 — 가렌 「신스웨이브」 같은 단독·고유 특성, 1 하트스틸 등)는 셈에서 뺌(lv) →
+ *    단독 특성이 사라져도 손해·「특성 유지」 판단에 안 들어감 (점수 0).
+ *  - 역할(role): 유닛 자료에 역할 칸이 없음(data.json units = 이름·코스트·특성뿐). 그래서 아이템으로 판정:
+ *      아이템 분류 = 게임 자료 아이템 능력치 줄(Item.stat). 체력·방어력·마법 저항력·내구력이 공격력·주문력·공격 속도·치명타·피해 증폭·흡혈보다 많으면 탱커 아이템,
+ *        반대면 딜 아이템, 같으면 모름 (상징·능력치 없는 아이템은 모름).
+ *      이 조합에서 가장 많이 쓴 묶음(게임 3% 이상 — 조합 줄에 아이템이 보이는 기준):
+ *        3개 묶음 = 예전 캐리 판정 그대로. 탱커 아이템이 더 많으면 「탱커(아이템 3개)」, 아니면 「캐리」.
+ *        1~2개 묶음 = 탱커 아이템이 많으면 탱커, 딜 아이템이 많으면 서브캐리.
+ *      조합 묶음이 없으면 전체 자료(unitInfo) 가장 많이 쓴 묶음이 탱커 아이템이면 탱커 (탱커는 어느 덱에서나 앞줄이라서).
+ *        전체 자료가 딜 묶음이어도 이 조합에서 아이템을 안 들면 서브캐리로 보지 않음 (올라프처럼 다른 덱 캐리가 여기선 시너지용).
+ *      그 밖은 모름 → 제약 없음. 넣는 유닛은 전체 자료로 탱커 / 딜러 / 모름.
+ *  - 캐리·서브캐리는 빼지 않음. 탱커 자리는 W.TANK_* 로 뒤로, 딜러로 확인된 유닛으로 채우면 감점 (아이템 3개 탱커는 금지 — 아이템 옮길 곳이 없어짐).
  *  - 계산한 단계가 조합 자료의 단계와 다른 특성(특수 조건 특성)을 가진 유닛도 빼지 않음.
- *  - 뺄 유닛 약함 = 코스트 낮음 + 이 조합에서의 평균 등수(unitStats) 나쁨.
- *  - 넣을 유닛 = 앱 유닛 목록(unitInfo)의 챔피언. 뺄 유닛보다 코스트가 낮아도 됨 (예: 펜타킬 5 → 7 로 4코 케일·1코 나르).
- *    코스트는 점수 가산으로만 반영 (같은 단계 이득이면 높은 코스트가 먼저).
- *    단 특성 단계가 하나도 안 오르는 바꿈(「특성 유지」)은 코스트·성적 점수가 실제로 나아질 때만.
- *    해금 유닛·7코스트가 뽑히면, 같은 자리에서 그 바꿈이 올리는 특성 단계를 똑같이 맞추는 바로 쓸 수 있는 유닛 중 가장 좋은 것을
- *    「먼저」 넣고 「해금되면 ○○」을 같이 보여 줌 (맞출 유닛이 없으면 해금 유닛 그대로).
- *    가산: 코스트, 평균 등수(이 조합 unitStats, 없으면 전체 unitInfo), 이 조합에서 쓰인 비율(= 캐리와 같이 쓰인 비율), 캐리와 특성 공유.
- *  - 상징 하나마다 한 자리. 「상징을 하나 더 살리거나(단계를 올리거나 단계를 지켜 줌) 상징 특성 단계를 올리는」 바꿈만 골라 차례로 적용.
- *  - 갈래: 상징 특성마다 「그 특성 다음 단계로」 한 자리 바꿈 + 「상징으로 단계 유지, 빈자리로 다른 특성 올리기」 한 자리 바꿈.
+ *  - 핵심 특성(core) = 조합 자료 특성(traitApi·traitLv) 중 (가) 이름이 조합 이름에 들어간 것, (나) 조합 자료 단계의 색(st)이 가장 높은 것. 여러 명 특성만.
+ *  - 넣을 유닛 = 앱 유닛 목록(unitInfo)의 챔피언. 해금 유닛·7코스트가 뽑히면, 같은 자리에서 그 바꿈이 올리는 특성 단계를 똑같이 맞추는
+ *    바로 쓸 수 있는 유닛 중 가장 좋은 것을 「먼저」 넣고 「해금되면 ○○」을 같이 보여 줌 (맞출 유닛이 없으면 해금 유닛 그대로).
+ *  - 상징 하나마다 한 자리. 「상징을 하나 더 살리거나(단계를 올리거나 단계를 지켜 줌) 상징 특성 단계를 올리는」 바꿈만 골라 차례로 적용(추천).
+ *    추천 1단계는 밸류업만, 그래도 상징이 남으면 2단계에서 코스트 ↓ 바꿈까지 허용(「시너지 바꿈 · 코스트 ↓」 추천 줄, 보드엔 안 넣음).
+ *  - 갈래: 같은 특성 · 코스트 ↑ / 상징 특성마다 「그 특성 다음 단계로」 / 「상징으로 단계 유지, 빈자리로 다른 특성 올리기」 한 자리 바꿈.
  *    상징 특성 갈래는 손해 없는 바꿈이 없으면 한 단계 손해까지 보여 줌(손해 표시).
+ *  - 줄 순서: 추천(밸류업) → 밸류업 갈래(같은 특성 먼저, 갈래마다 1등부터 돌아가며) → 시너지 바꿈 추천 → 시너지 바꿈 갈래.
  */
 final class ValueUp {
     /** 갈래마다 보여 줄 바꿈 수 (넣을 챔피언이 서로 다른 것), 카드에 처음 보이는 줄 수 */
     static final int PER = 3, SHOW = 3;
+
+    // ================= 점수 틀: 가중치 표 (「이건 아니다」 싶으면 여기만 고침) =================
+    static final class W {
+        /** 살린 상징 1개 — 상징 칸의 목적. 다른 항목보다 크게 둬서 상징을 더 살리는 바꿈이 먼저 */
+        static final float EMB = 10f;
+        /** 넣는 코스트 합 − 빼는 코스트 합, 1코스트당 — 밸류업의 중심(시너지용 1코 → 5코면 +6). 단계 하나 가치(약 2~5)와 맞먹게 */
+        static final float COST = 1.5f;
+        /** 뺀 유닛이 시너지용 저코스트(이 조합에서 역할 모름 · SYN_BOT_COST 이하) — 상징이 그 숫자를 채우니 빼기 가장 좋은 자리 */
+        static final float SYN_BOT = 2f;
+        /** 시너지용 저코스트로 보는 코스트 상한 — 사용자 설명 「주로 1~2코」 */
+        static final int SYN_BOT_COST = 2;
+        /** 빼는 유닛과 같은 여러 명 특성을 가진 유닛을 넣고 그 단계 유지 + 코스트 오름 — 가렌(4)→라칸(7) 같은 대표 밸류업이라 가장 크게 */
+        static final float SAME = 4f;
+        /** 탱커 자리를 빼는 것 자체 — 시너지 자리를 먼저 빼게 조금 감점 */
+        static final float TANK_OUT = -1f;
+        /** 탱커 자리를 딜러로 확인된 유닛으로 채움 — 앞줄이 빔 (아이템 3개 탱커는 아예 후보에서 뺌) */
+        static final float TANK_TO_DEAL = -4f;
+        /** 핵심 특성이 높은 단계(high)로 오름 — 덱이 노리는 큰 단계(펜타킬 5→7). 이때는 코스트가 내려가도 밸류업 */
+        static final float TOP = 6f;
+        /** 올라간 단계 가치(tv: 단계 + 색 0.5) 1당 — 중간 단계 상승(3→5 등)은 이 항목만 받음 (작은 +) */
+        static final float TIER = 2f;
+        /** 상징 특성 단계 손해 1당 (손해 갈래에서만 나옴) */
+        static final float LOSS = -5f;
+        /** 평균 등수 차 (넣는 − 빼는, 각각 4.5등 기준 ±1 로 자름) — 성적 */
+        static final float PERF = 1f;
+        /** 넣는 유닛이 이 조합 자료(unitStats)에 있음 — 실제 이 덱에서 쓰이는 유닛 */
+        static final float USED = 1f;
+        /** 그 쓰인 비율(0~1) 1당 */
+        static final float USED_P = 2f;
+        /** 넣는 유닛이 캐리와 특성을 공유 */
+        static final float SHARE = 0.5f;
+        /** 「시너지 바꿈 · 코스트 ↓」로 살린 상징·단계가 상징 덱 점수에 들어가는 비율 — 밸류업보다 덜 쳐 줌 */
+        static final float DOWN = 0.5f;
+    }
+
     /** 바꿈 한 줄: 빼는 유닛들 → 넣는 유닛들, 오르는 특성(「4 안무가」), 손해(「안무가 3→2」) */
     static final class Line {
-        String kind; // plan / 특성 api / other
+        String kind; // plan / same / 특성 번호 / other
         final List<String> outs = new ArrayList<>(), ins = new ArrayList<>(), ups = new ArrayList<>(), loss = new ArrayList<>();
         /** ins 와 같은 순서: 해금되면 바꿀 유닛 (없으면 null) */
         final List<String> later = new ArrayList<>();
+        /** 추천 근거 (바꿈마다 「1코→7코 · 안무가 유지」) */
+        final List<String> why = new ArrayList<>();
+        /** 시너지 바꿈 · 코스트 ↓ (밸류업 아님) */
+        boolean down;
     }
     static final class Res {
         Data.Comp c;
-        int used, total;          // 살린 상징 수 / 고른 상징 수
-        float gain;               // 올라간 단계 가치
-        final Set<String> carries = new LinkedHashSet<>(), added = new HashSet<>();
-        String[] board;           // 추천 안을 적용한 보드
+        int used, total;          // 살린 상징 수(밸류업까지) / 고른 상징 수
+        float gain;               // 올라간 단계 가치(밸류업까지)
+        int usedDown;             // 시너지 바꿈 · 코스트 ↓ 까지 하면 더 살릴 수 있는 상징 수
+        float gainDown;           // 그때 더 오르는 단계 가치
+        float score;              // 상징 덱 점수: W.EMB×살린 상징 + W.TIER×단계 가치 + W.DOWN×(코스트 ↓ 몫)
+        final Set<String> carries = new LinkedHashSet<>(), subs = new LinkedHashSet<>(), added = new HashSet<>();
+        String[] board;           // 추천 안(밸류업)을 적용한 보드
         final List<int[]> traits = new ArrayList<>(); // {특성 번호, 수, 단계, 올랐으면 1}
         final List<String> embUps = new ArrayList<>(); // 바꾸지 않고 상징만 달아도 오르는 특성
         final List<Line> lines = new ArrayList<>();
+    }
+
+    // ================= 역할 =================
+    static final int R_NONE = 0, R_CARRY = 1, R_SUB = 2, R_TANK = 3, R_DEAL = 4;
+    static final String[] R_NAME = {"모름", "캐리", "서브캐리", "탱커", "딜러"};
+    static final class Role { int r; boolean items3; String why = ""; }
+
+    private static final String[] TANK_ST = {"체력", "방어력", "마법 저항력", "내구력"};
+    private static final String[] DEAL_ST = {"공격력", "주문력", "공격 속도", "치명타", "피해 증폭", "흡혈"};
+    /** 전체 자료 역할을 믿는 최소 판 수 */
+    static final int GLOBAL_MIN = 100;
+
+    /** 아이템 능력치 줄로 분류: 1 탱커 아이템, 2 딜 아이템, 0 모름 */
+    static int itemClass(Data d, String api) {
+        Data.Item it = d.items.get(api);
+        if (it == null || it.emblem || it.stat == null || it.stat.isEmpty()) return 0;
+        int t = 0, g = 0;
+        for (String k : TANK_ST) if (it.stat.contains(k)) t++;
+        for (String k : DEAL_ST) if (it.stat.contains(k)) g++;
+        return t > g ? 1 : g > t ? 2 : 0;
+    }
+
+    /** 묶음 분류: 탱커 아이템이 딜 아이템보다 많으면 1, 반대면 2, 같으면 0 */
+    static int buildClass(Data d, String[] items) {
+        int t = 0, g = 0;
+        for (String i : items) { int k = itemClass(d, i); if (k == 1) t++; else if (k == 2) g++; }
+        return t > g ? 1 : g > t ? 2 : 0;
+    }
+
+    private static String itemNames(Data d, String[] items) {
+        List<String> l = new ArrayList<>();
+        for (String i : items) { Data.Item it = d.items.get(i); l.add(it == null || it.name == null ? i : it.name); }
+        return String.join("+", l);
+    }
+
+    private static Data gFor;
+    private static final Map<String, Role> gRole = new HashMap<>();
+
+    /** 전체 자료(unitInfo)에서 가장 많이 쓴 묶음으로 본 역할: 탱커 / 딜러 / 모름 (넣는 유닛 판정용) */
+    static Role globalRole(Data d, String u) {
+        if (gFor != d) { gFor = d; gRole.clear(); }
+        Role r = gRole.get(u);
+        if (r != null) return r;
+        r = new Role();
+        Data.UnitInfo ui = d.unitInfo.get(u);
+        Data.Build b = null;
+        if (ui != null && ui.builds != null) for (Data.Build x : ui.builds) if (x.items != null && (b == null || x.n > b.n)) b = x;
+        if (b == null || b.n < GLOBAL_MIN) r.why = "전체 자료 묶음 없음";
+        else {
+            int k = buildClass(d, b.items);
+            r.r = k == 1 ? R_TANK : k == 2 ? R_DEAL : R_NONE;
+            r.why = "전체 " + itemNames(d, b.items) + " " + b.n + "판";
+        }
+        gRole.put(u, r);
+        return r;
+    }
+
+    /** 조합 안 역할 (머리 주석 「역할」) */
+    static Role role(Data d, Data.Comp c, String u) {
+        Role r = new Role();
+        Data.Build[] bs = c.builds == null ? null : c.builds.get(u);
+        if (bs != null && bs.length > 0 && bs[0].n >= c.bn * 0.03f) {
+            int k = buildClass(d, bs[0].items);
+            r.why = "조합 " + itemNames(d, bs[0].items) + " " + Math.round(100f * bs[0].n / Math.max(1, c.bn)) + "%";
+            if (bs[0].items.length >= 3) { r.items3 = true; r.r = k == 1 ? R_TANK : R_CARRY; return r; }
+            if (k == 1) { r.r = R_TANK; return r; }
+            if (k == 2) { r.r = R_SUB; return r; }
+        }
+        Role g = globalRole(d, u);
+        if (g.r == R_TANK) { r.r = R_TANK; r.why = g.why; }
+        else r.why = (r.why.isEmpty() ? "이 조합 아이템 묶음 3% 미만" : r.why + " (분류 모름)") + " · " + g.why + (g.r == R_DEAL ? "(딜)" : "");
+        return r;
     }
 
     // ---- 특성 표 (데이터마다 한 번) ----
@@ -92,10 +223,26 @@ final class ValueUp {
 
     private static Integer idx(String t) { return t == null ? null : tIdx.get(t.toLowerCase(Locale.ROOT)); }
 
-    /** 셈에 넣는 단계 (1명 단계는 0) */
+    /** 셈에 넣는 단계 (1명 단계는 0 — 단독·고유 특성은 잃어도 손해 아님) */
     private static int lv(int t, int n) {
         int l = BuilderFeature.level(tBp[t], n);
         return l > 0 && tBp[t][l - 1] > 1 ? l : 0;
+    }
+
+    /** 여러 명 특성 (bp 최댓값 > 1) */
+    private static boolean multi(int t) { return maxBp(t) > 1; }
+    private static int maxBp(int t) { int m = 0; for (int b : tBp[t]) m = Math.max(m, b); return m; }
+
+    /**
+     * 높은 단계 (코스트 ↓ 예외에 쓰는 단계). 단계 경계(bp)·색(st) 자료로:
+     *  - 3번째 단계 이상 (L ≥ 3) — 첫·둘째 단계(2→3, 3→5 같은 중간 상승)는 아님
+     *  - 그리고 그 단계 수가 그 특성 bp 최댓값(최상위: 펜타킬 [3,5,7,7] 의 7, 하트스틸 7)이거나, 색 st ≥ 4(프리즘 — K/DA 15 등 최상위 바로 아래 큰 단계)
+     *  - 5코스트를 빼는 바꿈은 bp 최댓값(최상위)일 때만 (사용자: 5코 빼고 얻는 3→5 는 밸류업 단정 못 함)
+     */
+    static boolean high(int t, int L, boolean out5) {
+        if (L < 3 || L > tBp[t].length) return false;
+        if (tBp[t][L - 1] == maxBp(t)) return true;
+        return !out5 && st(t, L) >= 4;
     }
 
     /** 단계 가치: 단계 + 등급(색) 조금 */
@@ -107,9 +254,10 @@ final class ValueUp {
         int[] ce, emb, extra; // 조합 자체 상징 특성, 전체 상징 특성(조합 것 + 더한 것), 더한 상징 특성
         int[] base;           // 바꾸기 전, 조합 자체 상징만 단 단계
         Set<String> carries = new LinkedHashSet<>(), outs = new LinkedHashSet<>();
+        Map<String, Role> roles = new HashMap<>();
         Map<String, Data.Stat> st = new HashMap<>();
         List<String> pool = new ArrayList<>();
-        Set<Integer> carryTraits = new HashSet<>();
+        Set<Integer> carryTraits = new HashSet<>(), core = new LinkedHashSet<>();
 
         int w(String u, int t) { return tKda[t] ? (stars.contains(u) ? 3 : 2) : 1; }
         int[] count(List<String> b, int[] es) {
@@ -139,28 +287,57 @@ final class ValueUp {
             Data.UnitInfo i = d.unitInfo.get(u);
             return i == null ? 4.5f : i.avg;
         }
+        int cost(String u) { Data.Unit du = d.units.get(u); return du == null ? 1 : du.cost; }
+        Role role(String u) { Role r = roles.get(u); return r == null ? new Role() : r; }
         static float clamp(float x) { return Math.max(-1, Math.min(1, x)); }
-        float sv(String v) {
-            Data.Unit du = d.units.get(v);
-            Data.Stat s = st.get(v);
-            boolean share = false;
-            int[] ts = uT.get(v);
-            if (ts != null) for (int t : ts) if (carryTraits.contains(t)) share = true;
-            return 0.5f * du.cost + clamp(4.5f - avg(v)) + (s != null ? 1 + 2 * s.p : 0) + (share ? 0.5f : 0);
-        }
-        float su(String u) { Data.Unit du = d.units.get(u); return 0.5f * (du == null ? 1 : du.cost) + clamp(4.5f - avg(u)); }
     }
 
-    private static final class Cand { String u, v; List<String> nb; int[] n, L; int dr; float str, sc; }
+    private static final class Cand {
+        String u, v; List<String> nb; int[] n, L; int dr;
+        float val, sc;            // val = 점수 틀 중 바꿈 자체 몫 (상징·단계 가치·손해 빼고), sc = 줄 점수
+        boolean down, top, ban, same;
+        final List<String> why = new ArrayList<>();
+    }
 
     private static Cand top(List<Cand> l) { Cand b = null; for (Cand c : l) if (b == null || c.sc > b.sc) b = c; return b; }
+
+    /**
+     * 점수 틀: 한 자리 바꿈 u → v (LB = 바꾸기 전 단계, c.L = 바꾼 뒤 단계)의 바꿈 자체 몫(val)과 분류(down·top·ban)·근거(why).
+     * 상징 살림(W.EMB)·단계 가치(W.TIER)·손해(W.LOSS)는 줄 점수 sc 에서 더함 (추천은 누적, 갈래는 한 번).
+     */
+    private static void score(Ctx x, Cand c, int[] LB) {
+        int cu = x.cost(c.u), cv = x.cost(c.v);
+        Role ru = x.role(c.u);
+        float s = W.COST * (cv - cu);
+        c.why.add(cu + "코→" + cv + "코");
+        if (ru.r == R_NONE && cu <= W.SYN_BOT_COST) s += W.SYN_BOT;
+        int[] tu = uT.get(c.u), tw = uT.get(c.v);
+        if (cv > cu && tu != null && tw != null)
+            for (int t : tu) if (multi(t) && contains(tw, t) && c.L[t] >= LB[t] && c.L[t] > 0) { s += W.SAME; c.same = true; c.why.add(tName[t] + " 유지"); break; }
+        if (ru.r == R_TANK) {
+            s += W.TANK_OUT;
+            Role rv = globalRole(x.d, c.v);
+            if (rv.r == R_DEAL) { s += W.TANK_TO_DEAL; if (ru.items3) c.ban = true; c.why.add("탱커 자리에 딜러"); }
+            else if (rv.r == R_TANK) c.why.add("탱커→탱커");
+        }
+        for (int t : x.core)
+            if (c.L[t] > LB[t] && high(t, c.L[t], cu >= 5)) { s += W.TOP; c.top = true; c.why.add(tName[t] + " " + tBp[t][c.L[t] - 1] + " 높은 단계"); break; }
+        // 성적
+        Data.Stat sv = x.st.get(c.v);
+        s += W.PERF * (Ctx.clamp(4.5f - x.avg(c.v)) - Ctx.clamp(4.5f - x.avg(c.u)));
+        if (sv != null) s += W.USED + W.USED_P * sv.p;
+        if (tw != null) for (int t : tw) if (x.carryTraits.contains(t)) { s += W.SHARE; break; }
+        c.val = s;
+        // 코스트 ↓ = 넣는 합 < 빼는 합 (한 자리라 두 유닛 코스트), 핵심 특성 높은 단계는 예외
+        c.down = cv < cu && !c.top;
+    }
 
     /** 해금 유닛·7코스트 */
     static boolean hard(Data d, String u) { Data.Unit du = d.units.get(u); return d.locked.contains(u) || (du != null && du.cost > 5); }
 
     /**
      * best 가 해금·7코스트면: 같은 자리(같은 뺄 유닛)에서, best 가 올리는 특성 단계를 모두 똑같이 맞추는 바로 쓸 수 있는 유닛 중 점수 가장 높은 것.
-     * 없거나 best 가 바로 쓸 수 있으면 best
+     * 없거나 best 가 바로 쓸 수 있으면 best. ok 는 같은 분류(밸류업 / 시너지 바꿈)끼리만 넘김
      */
     private static Cand easyFor(Ctx x, List<Cand> ok, Cand best, int[] ref) {
         if (!hard(x.d, best.v)) return best;
@@ -174,7 +351,7 @@ final class ValueUp {
         return b == null ? best : b;
     }
 
-    /** 한 자리 바꿈 후보. 코스트 제한 없음, 단계가 하나도 안 오르면 코스트·성적 점수(str)가 나아질 때만 */
+    /** 한 자리 바꿈 후보 (점수 틀 몫 val·분류까지). 단계가 하나도 안 오르면 바꿈 자체 몫(코스트·성적 등)이 나아질 때만 */
     private static List<Cand> singles(Ctx x, List<String> B, Set<String> removed, int maxDrop) {
         List<Cand> r = new ArrayList<>();
         int[] n0 = x.count(B, x.emb);
@@ -191,10 +368,12 @@ final class ValueUp {
                 int dr = x.drop(L);
                 if (dr > maxDrop) continue;
                 Cand c = new Cand();
-                c.u = u; c.v = v; c.n = n; c.L = L; c.dr = dr; c.str = x.sv(v) - x.su(u);
+                c.u = u; c.v = v; c.n = n; c.L = L; c.dr = dr;
+                score(x, c, L0);
+                if (c.ban) continue;
                 boolean up = false;
                 for (int t = 0; t < L.length; t++) if (L[t] > L0[t]) up = true;
-                if (!up && c.str <= 0) continue; // 특성 유지뿐이면 실제로 나아질 때만
+                if (!up && c.val <= 0) continue; // 특성 유지뿐이면 실제로 나아질 때만
                 List<String> nb = new ArrayList<>(B);
                 nb.set(nb.indexOf(u), v);
                 c.nb = nb;
@@ -213,6 +392,14 @@ final class ValueUp {
             if (bs != null && bs.length > 0 && bs[0].n >= c.bn * 0.03f && bs[0].items.length >= 3) r.add(u);
         }
         return r;
+    }
+
+    /** 한 줄 코스트 ↓: 넣는 유닛 코스트 합 < 빼는 유닛 코스트 합 */
+    static boolean costDown(Data d, Line l) {
+        int a = 0, b = 0;
+        for (String u : l.ins) { Data.Unit du = d.units.get(u); a += du == null ? 1 : du.cost; }
+        for (String u : l.outs) { Data.Unit du = d.units.get(u); b += du == null ? 1 : du.cost; }
+        return a < b;
     }
 
     /**
@@ -243,27 +430,39 @@ final class ValueUp {
         for (String u : c.units) if (d.units.containsKey(u)) B0.add(u);
         int[] n0 = x.count(B0, x.ce);
         x.base = x.levels(n0);
-        // 특수 조건 특성: 계산 단계 ≠ 조합 자료 단계
+        // 특수 조건 특성: 계산 단계 ≠ 조합 자료 단계. 핵심 특성: 이름이 조합 이름에 든 것 + 조합 자료 단계 색이 가장 높은 것
         Set<Integer> special = new HashSet<>();
         Map<Integer, Integer> dataLv = new HashMap<>();
         for (int i = 0; c.traitApi != null && i < c.traitApi.length; i++) {
             Integer t = idx(c.traitApi[i]);
             if (t != null && c.traitLv != null && i < c.traitLv.length) dataLv.put(t, c.traitLv[i]);
         }
+        int topSt = 0;
         for (Map.Entry<Integer, Integer> e : dataLv.entrySet()) {
             int t = e.getKey();
             int raw = n0[t] == 0 ? 0 : BuilderFeature.level(tBp[t], n0[t]);
             if (e.getValue() > 0 && raw != e.getValue()) special.add(t);
+            if (multi(t) && e.getValue() > 0) topSt = Math.max(topSt, st(t, e.getValue()));
         }
-        // 캐리 = 아이템 3개 (조합 줄에 아이템이 보이는 기준과 같음: 가장 많이 쓴 묶음, 게임 3% 이상)
-        for (String u : carries(d, c)) {
-            x.carries.add(u);
-            int[] ts = uT.get(u);
-            if (ts != null) for (int t : ts) x.carryTraits.add(t);
+        for (Map.Entry<Integer, Integer> e : dataLv.entrySet()) {
+            int t = e.getKey();
+            if (!multi(t) || e.getValue() <= 0) continue;
+            if ((c.name != null && tName[t] != null && c.name.contains(tName[t])) || st(t, e.getValue()) == topSt) x.core.add(t);
+        }
+        // 역할: 캐리·서브캐리는 빼지 않음, 탱커는 점수 틀에서
+        for (String u : B0) x.roles.put(u, role(d, c, u));
+        for (String u : B0) {
+            Role ro = x.role(u);
+            if (ro.r == R_CARRY) {
+                x.carries.add(u);
+                int[] ts = uT.get(u);
+                if (ts != null) for (int t : ts) x.carryTraits.add(t);
+            } else if (ro.r == R_SUB) r.subs.add(u);
         }
         r.carries.addAll(x.carries);
         for (String u : B0) {
-            if (x.carries.contains(u)) continue;
+            int ro = x.role(u).r;
+            if (ro == R_CARRY || ro == R_SUB) continue;
             boolean sp = false;
             int[] ts = uT.get(u);
             if (ts != null) for (int t : ts) if (special.contains(t)) sp = true;
@@ -282,91 +481,122 @@ final class ValueUp {
         int[] LE = x.levels(nE);
         for (int t = 0; t < LE.length; t++) if (LE[t] > x.base[t]) r.embUps.add(nE[t] + " " + tName[t]);
 
-        // 추천 안: 상징 하나마다 한 자리, 상징을 더 살리거나 상징 특성을 올리는 바꿈만
+        // 추천 안: 상징 하나마다 한 자리, 상징을 더 살리거나 상징 특성을 올리는 바꿈만.
+        //  1단계 = 밸류업(코스트 ↓ 아닌 바꿈)만 → 보드·덱 점수 전부. 2단계 = 남은 상징으로 코스트 ↓ 바꿈까지 → 덱 점수 W.DOWN 배
         List<String> B = new ArrayList<>(B0);
         int[] nB = nE;
         int uf = x.useful(nB);
-        float g = x.gain(LE), str = 0;
+        float g = x.gain(LE), acc = 0;
         Set<String> removed = new HashSet<>();
-        Line plan = new Line();
-        plan.kind = "plan";
-        for (int k = 0; k < x.extra.length; k++) {
-            int[] LB = x.levels(nB);
-            List<Cand> ok = new ArrayList<>();
-            for (Cand cd : singles(x, B, removed, 0)) {
-                int u2 = x.useful(cd.n);
-                float g2 = x.gain(cd.L);
-                boolean raises = false;
-                for (int e : x.extra) if (cd.L[e] > LB[e]) raises = true;
-                if (!(u2 > uf || (u2 == uf && raises && g2 > g))) continue;
-                cd.sc = 10 * u2 + 2 * g2 + str + cd.str;
-                ok.add(cd);
+        Line[] plans = new Line[2];
+        int steps = 0;
+        for (int phase = 0; phase < 2; phase++) {
+            Line plan = new Line();
+            plan.kind = "plan";
+            int uf0 = uf; float g0 = g;
+            for (; steps < x.extra.length; steps++) {
+                int[] LB = x.levels(nB);
+                List<Cand> ok = new ArrayList<>();
+                for (Cand cd : singles(x, B, removed, 0)) {
+                    if (phase == 0 && cd.down) continue;
+                    int u2 = x.useful(cd.n);
+                    float g2 = x.gain(cd.L);
+                    boolean raises = false;
+                    for (int e : x.extra) if (cd.L[e] > LB[e]) raises = true;
+                    if (!(u2 > uf || (u2 == uf && raises && g2 > g))) continue;
+                    cd.sc = W.EMB * u2 + W.TIER * g2 + acc + cd.val;
+                    ok.add(cd);
+                }
+                Cand best = top(ok);
+                if (best == null) break;
+                Cand first = easyFor(x, ok, best, LB);
+                B = first.nb; nB = first.n; uf = x.useful(first.n); g = x.gain(first.L); acc += first.val;
+                removed.add(first.u);
+                plan.outs.add(first.u); plan.ins.add(first.v); plan.later.add(first == best ? null : best.v);
+                plan.why.add(String.join(" · ", first.why));
+                if (first.down) plan.down = true;
             }
-            Cand best = top(ok);
-            if (best == null) break;
-            Cand first = easyFor(x, ok, best, LB);
-            B = first.nb; nB = first.n; uf = x.useful(first.n); g = x.gain(first.L); str += first.str;
-            removed.add(first.u);
-            plan.outs.add(first.u); plan.ins.add(first.v); plan.later.add(first == best ? null : best.v);
+            if (phase == 0) {
+                r.used += uf;
+                r.gain = g;
+                r.board = B.toArray(new String[0]);
+                r.added.addAll(plan.ins);
+                int[] LF = x.levels(nB);
+                for (int t = 0; t < LF.length; t++) if (LF[t] > 0) r.traits.add(new int[]{t, nB[t], LF[t], LF[t] > x.base[t] ? 1 : 0});
+                Collections.sort(r.traits, (a, b) -> {
+                    int sa = st(a[0], a[2]), sb = st(b[0], b[2]);
+                    return sa != sb ? sb - sa : tBp[b[0]][b[2] - 1] - tBp[a[0]][a[2] - 1];
+                });
+            } else {
+                r.usedDown = uf - uf0;
+                r.gainDown = g - g0;
+            }
+            if (!plan.outs.isEmpty()) { fill(plan, nB, x.levels(nB), x, n0); plans[phase] = plan; }
         }
-        r.used += uf;
-        r.gain = g;
-        r.board = B.toArray(new String[0]);
-        r.added.addAll(plan.ins);
-        int[] LF = x.levels(nB);
-        for (int t = 0; t < LF.length; t++) if (LF[t] > 0) r.traits.add(new int[]{t, nB[t], LF[t], LF[t] > x.base[t] ? 1 : 0});
-        Collections.sort(r.traits, (a, b) -> {
-            int sa = st(a[0], a[2]), sb = st(b[0], b[2]);
-            return sa != sb ? sb - sa : tBp[b[0]][b[2] - 1] - tBp[a[0]][a[2] - 1];
-        });
-        if (!plan.outs.isEmpty()) { fill(plan, nB, LF, x, n0); r.lines.add(plan); }
+        r.score = W.EMB * r.used + W.TIER * r.gain + W.DOWN * (W.EMB * r.usedDown + W.TIER * r.gainDown);
+        if (plans[0] != null) r.lines.add(plans[0]);
 
-        // 갈래: 상징 특성마다 다음 단계 + 다른 특성
-        List<Integer> keys = new ArrayList<>(new LinkedHashSet<>(extra));
+        // 갈래: 같은 특성 · 코스트 ↑(-2) + 상징 특성마다 다음 단계 + 다른 특성(-1). 각 갈래를 밸류업 / 시너지 바꿈으로 나눔
+        List<Integer> keys = new ArrayList<>();
+        keys.add(-2);
+        keys.addAll(new LinkedHashSet<>(extra));
         keys.add(-1);
         int uf0 = x.useful(nE);
-        List<List<Line>> groups = new ArrayList<>();
+        List<List<Line>> groups = new ArrayList<>(), downs = new ArrayList<>();
+        List<Line> seen = new ArrayList<>(r.lines);
+        if (plans[1] != null) seen.add(plans[1]);
         for (int key : keys) {
-            List<Cand> ok = new ArrayList<>();
-            for (int maxDrop = 0; maxDrop <= (key >= 0 ? 1 : 0) && ok.isEmpty(); maxDrop++) {
+            List<Cand> okV = new ArrayList<>(), okD = new ArrayList<>();
+            for (int maxDrop = 0; maxDrop <= (key >= 0 ? 1 : 0) && okV.isEmpty() && okD.isEmpty(); maxDrop++) {
                 for (Cand cd : singles(x, B0, new HashSet<>(), maxDrop)) {
                     if (key >= 0) { if (cd.L[key] <= LE[key]) continue; }
+                    else if (key == -2) { if (cd.down || cd.dr > 0 || !cd.same) continue; }
                     else {
                         if (x.useful(cd.n) <= uf0) continue;
                         boolean other = false;
                         for (int t = 0; t < cd.L.length; t++) if (cd.L[t] > x.base[t] && !contains(x.extra, t)) other = true;
                         if (!other) continue;
                     }
-                    cd.sc = 10 * x.useful(cd.n) + 2 * x.gain(cd.L) + cd.str - 5 * cd.dr;
-                    ok.add(cd);
+                    cd.sc = W.EMB * x.useful(cd.n) + W.TIER * x.gain(cd.L) + cd.val + W.LOSS * cd.dr;
+                    (cd.down ? okD : okV).add(cd);
                 }
             }
-            // 점수 순으로 넣을 챔피언이 서로 다른 것 PER 개 (해금·7코스트는 바로 쓸 수 있는 유닛 먼저)
-            List<Cand> sorted = new ArrayList<>(ok);
-            Collections.sort(sorted, (p1, p2) -> Float.compare(p2.sc, p1.sc));
-            List<Line> gl = new ArrayList<>();
-            Set<String> shown = new HashSet<>();
-            for (Cand best : sorted) {
-                if (gl.size() >= PER) break;
-                if (shown.contains(best.v)) continue;
-                Cand first = easyFor(x, ok, best, LE);
-                if (shown.contains(first.v)) continue;
-                boolean dup = false;
-                for (Line l : r.lines) if (l.outs.size() == 1 && l.outs.get(0).equals(first.u) && l.ins.get(0).equals(first.v)) dup = true;
-                for (List<Line> og : groups) for (Line l : og) if (l.outs.get(0).equals(first.u) && l.ins.get(0).equals(first.v)) dup = true;
-                if (dup) continue;
-                shown.add(first.v); shown.add(best.v);
-                Line l = new Line();
-                l.kind = key >= 0 ? String.valueOf(key) : "other";
-                l.outs.add(first.u); l.ins.add(first.v); l.later.add(first == best ? null : best.v);
-                fill(l, first.n, first.L, x, n0);
-                gl.add(l);
-            }
-            groups.add(gl);
+            String kind = key >= 0 ? String.valueOf(key) : key == -2 ? "same" : "other";
+            groups.add(lines(x, okV, LE, kind, seen, n0));
+            downs.add(lines(x, okD, LE, kind, seen, n0));
         }
-        // 갈래마다 1등부터 돌아가며 (화면 기본 3줄에 여러 갈래가 먼저 보이게)
+        // 갈래마다 1등부터 돌아가며 (화면 기본 3줄에 여러 갈래가 먼저 보이게). 시너지 바꿈은 밸류업 뒤
         for (int i = 0; i < PER; i++) for (List<Line> gr : groups) if (i < gr.size()) r.lines.add(gr.get(i));
+        if (plans[1] != null) r.lines.add(plans[1]);
+        for (int i = 0; i < PER; i++) for (List<Line> gr : downs) if (i < gr.size()) r.lines.add(gr.get(i));
         return r;
+    }
+
+    /** 점수 순으로 넣을 챔피언이 서로 다른 것 PER 개 (해금·7코스트는 바로 쓸 수 있는 유닛 먼저). seen = 이미 나온 줄 (겹침 빼기, 여기서 더함) */
+    private static List<Line> lines(Ctx x, List<Cand> ok, int[] LE, String kind, List<Line> seen, int[] n0) {
+        List<Cand> sorted = new ArrayList<>(ok);
+        Collections.sort(sorted, (p1, p2) -> Float.compare(p2.sc, p1.sc));
+        List<Line> gl = new ArrayList<>();
+        Set<String> shown = new HashSet<>();
+        for (Cand best : sorted) {
+            if (gl.size() >= PER) break;
+            if (shown.contains(best.v)) continue;
+            Cand first = easyFor(x, ok, best, LE);
+            if (shown.contains(first.v)) continue;
+            boolean dup = false;
+            for (Line l : seen) if (l.outs.size() == 1 && l.outs.get(0).equals(first.u) && l.ins.get(0).equals(first.v)) dup = true;
+            if (dup) continue;
+            shown.add(first.v); shown.add(best.v);
+            Line l = new Line();
+            l.kind = kind;
+            l.outs.add(first.u); l.ins.add(first.v); l.later.add(first == best ? null : best.v);
+            l.why.add(String.join(" · ", first.why));
+            l.down = first.down;
+            fill(l, first.n, first.L, x, n0);
+            gl.add(l);
+            seen.add(l);
+        }
+        return gl;
     }
 
     private static int st(int t, int l) { return l - 1 < tSt[t].length ? tSt[t][l - 1] : 1; }
@@ -383,22 +613,37 @@ final class ValueUp {
 
     // ================= 화면 =================
 
-    /** 바꿈 한 줄 글: 「올라프 → 아리 · 4 안무가」 (+ 손해는 빨간 글씨) */
-    static CharSequence lineText(Panel p, Line l) {
+    /** 바꿈 한 줄 글: 「올라프 → 아리 · 1코→4코 · 4 안무가」 (+ 손해는 빨간 글씨). downMark = 앞에 「시너지 바꿈 · 코스트 ↓」 (이름표 칩이 없는 곳) */
+    static CharSequence lineText(Panel p, Line l, boolean downMark) {
         SpannableStringBuilder s = new SpannableStringBuilder();
         List<String> on = new ArrayList<>(), nn = new ArrayList<>();
         for (String u : l.outs) on.add(p.unitName(u));
         for (String u : l.ins) nn.add(p.unitName(u));
+        if (l.down && downMark) {
+            int b = s.length();
+            s.append(DOWN_LABEL).append(" · ");
+            s.setSpan(new ForegroundColorSpan(Ui.TX3), b, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         int a = s.length();
         s.append(String.join("·", on)).append(" → ").append(String.join("·", nn));
         s.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        // 추천 근거 (점수 틀 항목): 「1코→7코 · 안무가 유지」
+        boolean keep = false;
+        if (!l.why.isEmpty()) {
+            s.append(" · ");
+            int b = s.length();
+            String w = String.join(", ", l.why);
+            keep = w.contains(" 유지");
+            s.append(w);
+            s.setSpan(new ForegroundColorSpan(Ui.TX2), b, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         if (!l.ups.isEmpty()) {
             s.append(" · ");
             int b = s.length();
             s.append(String.join("·", l.ups));
             s.setSpan(new ForegroundColorSpan(Ui.AC), b, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             s.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), b, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        } else s.append(" · 특성 유지");
+        } else if (!keep) s.append(" · 특성 유지");
         for (int i = 0; i < l.ins.size(); i++) {
             String lt = i < l.later.size() ? l.later.get(i) : null;
             if (lt != null) s.append(" · ").append(p.unitName(l.ins.get(i))).append(" 먼저 → 해금되면 ").append(p.unitName(lt));
@@ -413,9 +658,13 @@ final class ValueUp {
         return s;
     }
 
-    /** 갈래 이름표 */
+    static final String DOWN_LABEL = "시너지 바꿈 · 코스트 ↓";
+
+    /** 갈래 이름표 (코스트 ↓ 바꿈은 갈래 대신 「시너지 바꿈 · 코스트 ↓」) */
     static String kindLabel(Line l) {
+        if (l.down) return DOWN_LABEL;
         if ("plan".equals(l.kind)) return "추천";
+        if ("same".equals(l.kind)) return "같은 특성";
         if ("other".equals(l.kind)) return "다른 특성";
         try { return tName[Integer.parseInt(l.kind)] + " 올림"; } catch (RuntimeException e) { return ""; }
     }
@@ -443,7 +692,9 @@ final class ValueUp {
         hd.addView(Ui.line(ctx, "상징 밸류업", 12, Ui.TX, true));
         List<String> cn = new ArrayList<>();
         for (String u : r.carries) cn.add(p.unitName(u));
-        String hint = (cn.isEmpty() ? "" : "  캐리 " + String.join("·", cn) + " 그대로") + (r.lines.isEmpty() ? "" : " · 파란 테두리 = 새로 넣음");
+        List<String> sn = new ArrayList<>();
+        for (String u : r.subs) sn.add(p.unitName(u));
+        String hint = (cn.isEmpty() ? "" : "  캐리 " + String.join("·", cn) + " 그대로") + (sn.isEmpty() ? "" : (cn.isEmpty() ? "  " : " · ") + "서브캐리 " + String.join("·", sn) + " 그대로") + (r.lines.isEmpty() ? "" : " · 파란 테두리 = 새로 넣음");
         TextView h = Ui.line(ctx, hint, 10.5f, Ui.TX3, false);
         hd.addView(h, Ui.lpw(0, -2, 1));
         box.addView(hd);
@@ -461,8 +712,8 @@ final class ValueUp {
         for (Line l : r.lines) {
             LinearLayout row = Ui.row(ctx);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.addView(Ui.tag(ctx, kindLabel(l), "plan".equals(l.kind) ? Ui.AC : Ui.TX2), Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
-            row.addView(Ui.text(ctx, lineText(p, l), 12, Ui.TX, false), Ui.lpw(0, -2, 1));
+            row.addView(Ui.tag(ctx, kindLabel(l), l.down ? Ui.TX3 : "plan".equals(l.kind) ? Ui.AC : Ui.TX2), Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+            row.addView(Ui.text(ctx, lineText(p, l, false), 12, Ui.TX, false), Ui.lpw(0, -2, 1));
             box.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 5, 0, 0));
             if (box.getChildCount() > 2 + SHOW) { row.setVisibility(View.GONE); extra.add(row); }
         }
@@ -496,7 +747,7 @@ final class ValueUp {
         LinearLayout hd = Ui.row(ctx);
         hd.setGravity(Gravity.CENTER_VERTICAL);
         hd.addView(Ui.line(ctx, "상징 있을 때 밸류업", 12, Ui.TX, true));
-        hd.addView(Ui.line(ctx, "  캐리(아이템 3개)는 그대로 · 특성 단계 유지", 10.5f, Ui.TX3, false));
+        hd.addView(Ui.line(ctx, "  캐리·서브캐리 그대로 · 탱커는 탱커로 · 특성 단계 유지", 10.5f, Ui.TX3, false));
         box.addView(hd);
         int shown = 0;
         for (int i = 0; i < list.size() && i < 4; i++) {
@@ -512,7 +763,7 @@ final class ValueUp {
             Widgets.IconRow ic = new Widgets.IconRow(ctx, 22, false);
             ic.es.add(Widgets.itemEntry(p.data, e.item, null));
             row.addView(ic);
-            row.addView(Ui.text(ctx, lineText(p, l), 12, Ui.TX, false), Ui.margins(Ui.lpw(0, -2, 1), 6, 0, 0, 0));
+            row.addView(Ui.text(ctx, lineText(p, l, true), 12, Ui.TX, false), Ui.margins(Ui.lpw(0, -2, 1), 6, 0, 0, 0));
             box.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
             shown++;
         }

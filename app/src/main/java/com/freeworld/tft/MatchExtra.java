@@ -631,6 +631,7 @@ final class MatchExtra {
             } else if (cd.lg != null) {
                 String tr = cd.lg.optString("tier");
                 String ts = LeaderboardFeature.tierShort(tr, cd.lg.optString("rank"));
+                if (!tr.isEmpty()) top.addView(LeaderboardFeature.emblemView(x, tr, cd.lg.optString("rank"), 28), Ui.margins(Ui.lp(Ui.dp(28), Ui.dp(28)), 0, 0, 8, 0));
                 sr.addView(Ui.line(x, (ts.isEmpty() ? tr : ts) + "  ", 11.5f, LeaderboardFeature.tierColor(tr), true));
                 if (cd.lg.has("leaguePoints")) sr.addView(Ui.line(x, String.format(Locale.ROOT, "%,d LP", cd.lg.optInt("leaguePoints")), 11.5f, Ui.TX2, false));
             } else sr.addView(Ui.line(x, "랭크 없음", 11.5f, Ui.TX3, false));

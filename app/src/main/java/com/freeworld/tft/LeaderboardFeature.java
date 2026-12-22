@@ -328,6 +328,8 @@ final class LeaderboardFeature {
         sb.append(plays).append("판 · 1등 ").append(wins).append(" · 순방 ").append(tops);
         if (plays > 0) sb.append(" (").append(Math.round(tops * 100f / plays)).append("%)");
         LinearLayout sr = Ui.row(p.ctx);
+        sr.setGravity(Gravity.CENTER_VERTICAL);
+        sr.addView(emblem(tier, o.optString("rank"), 18), Ui.margins(Ui.lp(Ui.dp(18), Ui.dp(18)), 0, 0, 4, 0));
         sr.addView(Ui.line(p.ctx, tierName(tier), 11, tierColor(tier), true));
         sr.addView(Ui.line(p.ctx, "  " + sb, 11, Ui.TX2, false));
         sr.setPadding(0, Ui.dp(2), 0, 0);
@@ -1220,12 +1222,11 @@ final class LeaderboardFeature {
         return s.isEmpty() ? tierLabel(t, rank).substring(0, 1) : s;
     }
 
-    /** 티어 엠블럼 자리: 티어 색 원 + 짧은 티어 글자 (앱에 엠블럼 그림이 없음) */
-    private View emblem(String t, String rank, float sizeDp) {
-        TextView e = Ui.line(p.ctx, emblemText(t, rank), sizeDp * 0.36f, 0xFF15161A, true);
-        e.setGravity(Gravity.CENTER);
-        e.setBackground(Ui.round(emblemColor(t), sizeDp / 2));
-        return e;
+    /** 티어 엠블럼 그림 (lolchess 와 같은 그림). 받기 전·실패 시 티어 색 원 + 짧은 티어 글자 */
+    private View emblem(String t, String rank, float sizeDp) { return emblemView(p.ctx, t, rank, sizeDp); }
+
+    static View emblemView(Context ctx, String t, String rank, float sizeDp) {
+        return TierEmblem.view(ctx, t, emblemText(t, rank), emblemColor(t), sizeDp);
     }
 
     /** 백분위 「상위 3.863%」 (1% 아래는 소수 셋째, 그 위는 둘째 자리까지) */
@@ -1290,7 +1291,7 @@ final class LeaderboardFeature {
         if (tier.isEmpty()) { rc.addView(p.note("이번 시즌 랭크 기록 없음")); return; }
         // 랭크 게임 카드
         LinearLayout top = Ui.row(p.ctx);
-        top.addView(emblem(tier, rank, 44), Ui.margins(Ui.lp(Ui.dp(44), Ui.dp(44)), 0, 0, 10, 0));
+        top.addView(emblem(tier, rank, 64), Ui.margins(Ui.lp(Ui.dp(64), Ui.dp(64)), 0, 0, 10, 0));
         LinearLayout tc = Ui.col(p.ctx);
         LinearLayout tl = Ui.row(p.ctx);
         tl.addView(Ui.line(p.ctx, tierLabel(tier, rank), 16, Ui.TX, true));
@@ -1384,7 +1385,7 @@ final class LeaderboardFeature {
             String t = best == null ? "" : best.optString("tier");
             if (t.isEmpty() || "UNRANKED".equals(t)) { r.addView(Ui.line(p.ctx, "기록 없음", 11.5f, Ui.TX3, false)); mc.addView(r); continue; }
             String rank = best.optString("rank");
-            r.addView(emblem(t, rank, 22), Ui.margins(Ui.lp(Ui.dp(22), Ui.dp(22)), 0, 0, 7, 0));
+            r.addView(emblem(t, rank, 28), Ui.margins(Ui.lp(Ui.dp(28), Ui.dp(28)), 0, 0, 7, 0));
             boolean turbo = q == 1130;
             int lp = best.optInt("leaguePoints", -1);
             r.addView(Ui.line(p.ctx, tierLabel(t, rank) + (lp >= 0 ? String.format(Locale.ROOT, " %,d", lp) + (turbo ? "점" : " LP") : ""), 12.5f, Ui.TX, true));
@@ -1575,6 +1576,7 @@ final class LeaderboardFeature {
                 sr.addView(Ui.line(p.ctx, w.loading ? "불러오는 중…" : w.notFound ? "lolchess 에 없는 이름" : w.err != null ? "불러오지 못함" : "-", 12, Ui.TX3, false));
             } else {
                 String[] s = summary(w);
+                if (!s[4].isEmpty()) r.addView(emblem(s[4], "", 30), Ui.margins(Ui.lp(Ui.dp(30), Ui.dp(30)), 0, 0, 8, 0));
                 sr.addView(Ui.line(p.ctx, s[0], 12, tierColor(s[4]), true));
                 if (!s[1].isEmpty()) sr.addView(Ui.line(p.ctx, "  " + s[1], 12, Ui.TX, true));
             }

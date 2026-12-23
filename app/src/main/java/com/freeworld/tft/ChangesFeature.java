@@ -44,9 +44,9 @@ final class ChangesFeature {
 
     private List<String[]> kinds(Data.Delta dl, Data.PatchNotes pn) {
         List<String[]> t = new ArrayList<>();
+        if (pn != null) t.add(new String[]{PATCH, "패치노트"}); // 맨 왼쪽 (12-23 사용자)
         if (dl != null) for (String[] k : new String[][]{{"c", "조합"}, {"u", "챔피언"}, {"i", "아이템"}, {"a", "증강"}})
             if (dl.of(k[0]).length > 0) t.add(k);
-        if (pn != null) t.add(new String[]{PATCH, "패치 변경"});
         return t;
     }
 

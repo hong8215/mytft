@@ -179,7 +179,7 @@ final class Panel {
     private String drawnKey;
 
     private String drawKey() {
-        return Prefs.rank + "|" + Prefs.rankSel + "|" + Prefs.period + "|" + Ui.density + "|" + Ui.scale + "|" + Prefs.theme + "|" + Prefs.opacity
+        return Prefs.rank + "|" + Prefs.rankSel + "|" + Prefs.period + "|" + Ui.density + "|" + Ui.scale + "|" + Prefs.theme + "/" + Prefs.accent + "|" + Prefs.opacity
                 + "|" + Updater.sp(ctx).getLong("appCode", 0) + "|" + Updater.sp(ctx).getString("noticeId", ""); // 닫혀 있는 동안 새 앱 판·공지가 들어오면 다시 그려 「새 버전」 띠가 보이게
     }
 
@@ -1969,7 +1969,7 @@ final class Panel {
     private Object augChipsFor;
 
     private View augChip(Data.AugTier a) {
-        Object key = java.util.Arrays.asList(data, Prefs.theme, Ui.scale, Ui.density);
+        Object key = java.util.Arrays.asList(data, Prefs.theme, Prefs.accent, Ui.scale, Ui.density);
         if (!key.equals(augChipsFor)) { augChips.clear(); augChipsFor = key; }
         View got = augChips.get(a.aug);
         if (got != null) return got;
@@ -2116,7 +2116,7 @@ final class Panel {
     private Object unitCellsFor;
 
     private View unitCell(String u) {
-        Object key = java.util.Arrays.asList(data, Prefs.theme, Ui.scale, Ui.density);
+        Object key = java.util.Arrays.asList(data, Prefs.theme, Prefs.accent, Ui.scale, Ui.density);
         if (!key.equals(unitCellsFor)) { unitCells.clear(); unitCellsFor = key; }
         View got = unitCells.get(u);
         if (got != null) return got;
@@ -3200,7 +3200,8 @@ final class Panel {
         hc.addView(hr);
 
         LinearLayout look = card(b, "화면", null);
-        look.addView(settingRow("테마", Ui.THEMES, Prefs.theme, i -> { Prefs.theme = i; Prefs.dark = i <= 4; Prefs.gray = i == 3; Ui.setTheme(i); }));
+        look.addView(settingRow("테마", Ui.THEMES, Prefs.theme, i -> { Prefs.theme = i; Prefs.dark = i <= 4; Prefs.gray = i == 3; Ui.setTheme(i); Ui.setAccent(Prefs.accent); }));
+        look.addView(settingRow("강조색", Ui.ACCENTS, Prefs.accent, i -> { Prefs.accent = i; Ui.setTheme(Prefs.theme); Ui.setAccent(i); }));
         look.addView(settingRow("글자·아이콘", new String[]{"보통", "크게", "아주 크게"}, Prefs.uiScale, i -> { Prefs.uiScale = i; Ui.setScale(i); relayout(); }));
         look.addView(settingRow("패널 크기", new String[]{"작게", "보통", "크게"}, Prefs.panelSize, i -> { Prefs.panelSize = i; relayout(); }));
         int[] ops = {80, 88, 94, 100};

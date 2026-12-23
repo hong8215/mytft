@@ -46,7 +46,7 @@ public class OverlayService extends Service {
         Ui.init(this);
         Icons.init(this);
         Prefs.load(this);
-        Ui.setTheme(Prefs.theme);
+        Ui.setTheme(Prefs.theme); Ui.setAccent(Prefs.accent);
         Ui.setScale(Prefs.uiScale);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         startAsForeground();

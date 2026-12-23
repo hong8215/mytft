@@ -16,6 +16,7 @@ final class Prefs {
     // 설정
     static boolean dark = true;
     static boolean gray = false;
+    static int accent = 0;                // 강조색 0 파랑(기본) ~ (Ui.ACCENTS) — 12-23
     static int theme = 0;                 // 테마 0 다크 ~ 3 회색 ~ 6 화이트 (Ui.THEMES). dark·gray 는 이 값에서 정함 (12-23)
     static boolean saver = false;         // 절전 모드: 새 판 확인은 패널 열 때만, 자동 설치는 충전 중에만 (12-22)          // 회색(중간) 테마: dark 가 true 일 때만 의미 (밝은 글자 + 회색 바탕) — 12-22
     static int opacity = 100;    // 패널 불투명도 %
@@ -72,6 +73,7 @@ final class Prefs {
         gray = sp.getBoolean("gray", false);
         theme = sp.getInt("theme", !dark ? 6 : gray ? 3 : 0); // 옛 설정(dark·gray)에서 이어받음
         dark = theme <= 4; gray = theme == 3;
+        accent = sp.getInt("accent", 0);
         saver = sp.getBoolean("saver", false);
         opacity = sp.getInt("opacity", 100);
         keepOpen = sp.getBoolean("keepOpen", false);
@@ -99,7 +101,7 @@ final class Prefs {
     static void save() {
         if (sp == null) return;
         sp.edit()
-                .putBoolean("dark", dark).putBoolean("gray", gray).putInt("theme", theme).putBoolean("saver", saver).putInt("opacity", opacity).putBoolean("keepOpen", keepOpen).putInt("panelSize", panelSize)
+                .putBoolean("dark", dark).putBoolean("gray", gray).putInt("theme", theme).putInt("accent", accent).putBoolean("saver", saver).putInt("opacity", opacity).putBoolean("keepOpen", keepOpen).putInt("panelSize", panelSize)
                 .putInt("bubbleSize2", bubbleSize).putBoolean("situ", situ).putInt("uiScale2", uiScale).putString("rank", rank)
                 .putString("rankSel", String.join(",", rankSel)).putInt("period", period)
                 .putInt("bfx", bubbleX).putInt("bfy", bubbleY)

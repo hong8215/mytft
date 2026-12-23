@@ -669,7 +669,7 @@ final class BuilderFeature {
                 c.drawPath(hex[y], fill);
                 boolean target = cell == dropCell && dragSrc >= 0;
                 if (si < 0) {
-                    stroke.setColor(target ? Ui.AC : Ui.LN);
+                    stroke.setColor(target ? Ui.AC0 : Ui.LN); // 판은 강조색 설정과 상관없이 테마 기본색
                     stroke.setStrokeWidth(Ui.dp(target ? 2.4f : 1));
                     c.drawPath(hex[y], stroke);
                     continue;
@@ -721,7 +721,7 @@ final class BuilderFeature {
                 }
                 bmp.setAlpha(255);
                 boolean sel = si == editIdx;
-                stroke.setColor(target || sel ? Ui.AC : du == null ? Ui.LN : Ui.costColor(du.cost));
+                stroke.setColor(target || sel ? Ui.AC0 : du == null ? Ui.LN : Ui.costColor(du.cost));
                 stroke.setStrokeWidth(Ui.dp(target || sel ? 2.6f : 1.6f));
                 c.drawPath(hex[y], stroke);
                 // 해금 유닛: 초상화 왼쪽 위 자물쇠 (칸 폭의 0.36배, 가운데는 왼쪽 위에서 0.2배 안쪽 — IconRow 와 같은 비율)

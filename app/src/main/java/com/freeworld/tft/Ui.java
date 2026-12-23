@@ -70,6 +70,24 @@ final class Ui {
         TX2 = mix(TX2, TX, 0.45f); TX3 = mix(TX3, TX2, 0.7f);
     }
 
+    /** 강조색 (눌린 탭·버튼·고른 칩 등 AC 를 쓰는 곳). 0 파랑은 테마 기본색 그대로 (12-23 사용자) */
+    static final String[] ACCENTS = {"파랑", "보라", "초록", "주황", "분홍", "청록"};
+    private static final int[][] ACCENT_C = { // {밝은 글자 테마용, 어두운 글자 테마용}
+            null, {0xFFA58BFF, 0xFF6E4BD8}, {0xFF4FCB8B, 0xFF16935A}, {0xFFFF9A4D, 0xFFD06410}, {0xFFFF7AB0, 0xFFD13A7C}, {0xFF3FC6D3, 0xFF0E8A98}};
+
+    /** 테마를 정한 뒤에 부름 */
+    /** 강조색을 바꾸기 전 테마 기본 강조색 (빌더 판은 늘 이 색 — 12-23 사용자) */
+    static int AC0 = 0xFF5B9BFF;
+
+    static void setAccent(int a) {
+        AC0 = AC;
+        if (a <= 0 || a >= ACCENT_C.length) return;
+        AC = ACCENT_C[a][dark ? 0 : 1];
+        AC_SOFT = (AC & 0x00FFFFFF) | (dark ? 0x38000000 : 0x24000000);
+        int r = (AC >> 16) & 0xFF, g = (AC >> 8) & 0xFF, b = AC & 0xFF;
+        ON_AC = (0.299f * r + 0.587f * g + 0.114f * b) > 170 ? 0xFF14161B : 0xFFFFFFFF; // 밝은 강조색 위 글자는 어둡게
+    }
+
     /** 두 색 섞기 (f=0 → a, 1 → b), 투명도 포함 */
     static int mix(int a, int b, float f) {
         int r = 0;

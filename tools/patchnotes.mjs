@@ -76,19 +76,35 @@ const MORE_MANA = /(시작 마나|마나 (재생|회복|획득)|마나를 (얻|�
 const LOWER_BETTER = /(마나|재사용 대기|대기 ?시간|쿨타임|비용|요구|필요한|페널티|패널티|불이익|소요 시간)/;
 const nums = (s) => (s.replace(/(\d),(\d{3})/g, "$1$2").match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
 const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
-/** 「라벨: 옛 값 → 새 값」 한 줄의 방향: 1 상향, -1 하향, 0 모름 */
+/**
+ * 「라벨: 옛 값 → 새 값」 한 줄의 방향: 1 상향, -1 하향, 2 조정 (오른 값·내린 값이 섞임, 또는 숫자 없이 바뀜 — 12-23 사용자), 0 모름
+ */
 export function direction(line) {
   const parts = line.split("→");
   if (parts.length !== 2) return 0;
   const left = parts[0], ci = left.lastIndexOf(":");
   const label = ci >= 0 ? left.slice(0, ci) : "", oldPart = ci >= 0 ? left.slice(ci + 1) : left;
   const a = nums(oldPart), b = nums(parts[1]);
-  if (!a.length || !b.length) return 0;
-  const d = mean(b) - mean(a);
-  if (Math.abs(d) < 1e-9) return 0;
-  const up = d > 0 ? 1 : -1;
+  if (!a.length || !b.length) return parts[0].trim() && parts[1].trim() ? 2 : 0;
   const lb = label || left;
-  return LOWER_BETTER.test(lb) && !MORE_MANA.test(lb) ? -up : up;
+  const flip = LOWER_BETTER.test(lb) && !MORE_MANA.test(lb) ? -1 : 1;
+  // 별 단계별 값처럼 개수가 같으면 하나씩 비교: 오른 것과 내린 것이 섞이면 조정
+  if (a.length === b.length && a.length > 1) {
+    let up = 0, dn = 0;
+    for (let i = 0; i < a.length; i++) { if (b[i] > a[i] + 1e-9) up++; else if (b[i] < a[i] - 1e-9) dn++; }
+    if (up && dn) return 2;
+  }
+  const d = mean(b) - mean(a);
+  if (Math.abs(d) < 1e-9) return a.length === b.length ? 0 : 2;
+  return (d > 0 ? 1 : -1) * flip;
+}
+
+/** 지난 패치 파일도 지금 규칙으로 방향을 다시 매김 (파일에 [줄, 방향] 짝이 있음) */
+function redirect(o) {
+  if (Array.isArray(o)) {
+    if (o.length === 2 && typeof o[0] === "string" && typeof o[1] === "number") { o[1] = direction(o[0]); return; }
+    for (const x of o) redirect(x);
+  } else if (o && typeof o === "object") for (const k in o) redirect(o[k]);
 }
 
 // ---------- 이름 → 게임 자료 (아이콘·상세로 가기) ----------
@@ -420,7 +436,7 @@ export async function lolchessHistory({ setNo, idx, prevHist = [], log = console
     const p = x.patchVersion, d = kstDate(new Date(x.registeredAt).toISOString());
     let one = null;
     // 최신 패치(목록 1번)는 목록 페이지에 같이 온 본문을 늘 새로 씀 (패치 중 고쳐질 수 있음). 지난 패치는 data 가지 파일 먼저
-    if (i > 0 && had.has(p)) { one = await loadHistFile(p); if (one?.secs) reused++; else one = null; }
+    if (i > 0 && had.has(p)) { one = await loadHistFile(p); if (one?.secs) { redirect(one.secs); reused++; } else one = null; }
     if (!one) {
       let note = first.note?.id === x.id ? first.note : null;
       if (!note) { await new Promise((r) => setTimeout(r, 400)); note = (await lcNext(`/guide/patch-notes/${x.id}`).catch((e) => (log("  패치 기록: " + p + " 받기 실패 – " + e.message), null)))?.note; fetched++; }
@@ -430,7 +446,7 @@ export async function lolchessHistory({ setNo, idx, prevHist = [], log = console
     if (!one.secs.length) continue;
     fs.writeFileSync(path.join(HIST_DIR, p + ".json"), JSON.stringify(one));
     byP[p] = one;
-    list.push({ p, d, n: lineCount(one.secs), f: histName(p) });
+    list.push({ p, d, n: lineCount(one.secs), f: histName(p) + "?d=2" }); // ?d=2: 방향 규칙(조정) 바뀜 → 폰에 받아 둔 옛 파일 대신 새로 받게 (12-23)
   }
   log(`  패치 기록(lolchess): 세트 ${setNo} 패치 ${list.length}개 (${list.map((h) => h.p).join("·")}) · 새로 받음 ${fetched + 1}번(목록 포함) · data 가지에서 이어 씀 ${reused}개`);
   return { list, byP };

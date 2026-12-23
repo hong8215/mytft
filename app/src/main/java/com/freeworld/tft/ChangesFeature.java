@@ -288,7 +288,7 @@ final class ChangesFeature {
             groupCard(body, sec.title, sec.en ? "한국어판에 아직 없어 영문을 기계 번역" : null, sec.groups);
         if (current && pn.stat.length > 0)
             groupCard(body, "수치로 본 변경" + (pn.statFrom.isEmpty() ? "" : " (" + pn.statFrom + " → " + pn.patch + ")"), "게임 자료 비교 · 이름은 설명 글에서 따옴", pn.stat);
-        body.addView(p.note("▲ 상향 · ▼ 하향은 숫자로 짐작한 표시라 틀릴 수 있습니다. 챔피언·아이템·증강을 누르면 상세로 갑니다."));
+        body.addView(p.note("▲ 상향 · ▼ 하향 · ◆ 조정(오른 값·내린 값이 섞이거나 효과가 바뀜)은 숫자로 짐작한 표시라 틀릴 수 있습니다. 챔피언·아이템·증강을 누르면 상세로 갑니다."));
     }
 
     private void groupCard(LinearLayout body, String title, String hint, Data.PatchGroup[] gs) {
@@ -344,8 +344,9 @@ final class ChangesFeature {
             LinearLayout r = Ui.row(p.ctx);
             r.setGravity(Gravity.TOP);
             r.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
-            int col = l.dir > 0 ? Ui.GOOD : l.dir < 0 ? Ui.BAD : Ui.TX3;
-            TextView m = Ui.line(p.ctx, l.dir > 0 ? "▲" : l.dir < 0 ? "▼" : "·", 11, col, true);
+            // 1 상향 ▲ · -1 하향 ▼ · 2 조정 ◆ (오른 값·내린 값이 섞이거나 숫자 없이 바뀜) · 0 모름
+            int col = l.dir == 2 ? Ui.MID : l.dir > 0 ? Ui.GOOD : l.dir < 0 ? Ui.BAD : Ui.TX3;
+            TextView m = Ui.line(p.ctx, l.dir == 2 ? "◆" : l.dir > 0 ? "▲" : l.dir < 0 ? "▼" : "·", 11, col, true);
             m.setGravity(Gravity.CENTER);
             r.addView(m, Ui.lp(Ui.dp(16), -2));
             TextView t = Ui.text(p.ctx, l.text, 12, Ui.TX2, false);

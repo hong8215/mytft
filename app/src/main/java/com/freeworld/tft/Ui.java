@@ -29,6 +29,47 @@ final class Ui {
     /** 배율 없이 실제 dp (버블 등) */
     static int rawDp(float v) { return Math.round(v * density); }
 
+    /** 테마 이름 (설정 화면 순서 = Prefs.theme 번호) */
+    static final String[] THEMES = {"다크", "먹색", "진회색", "회색", "은회색", "연회색", "화이트"};
+
+    /**
+     * 테마 0~6: 0 다크 · 3 회색 · 6 화이트, 사이 단계는 양 끝 색을 섞음 (12-23 사용자 「다크·회색 사이 두 개, 회색·화이트 사이 두 개」).
+     * 0~3 은 밝은 글자(dark=true), 4·5 는 바탕만 회색 쪽으로 어둡게 한 화이트(어두운 글자) — 흐린 글자(TX3)·선은 바탕에 맞춰 조금 진하게
+     */
+    static void setTheme(int t) {
+        t = Math.max(0, Math.min(6, t));
+        if (t == 0 || t == 3 || t == 6) { setTheme(t != 6, t == 3); return; }
+        if (t < 3) {
+            setTheme(true, false);
+            int[] a = {BG, CARD, BG2, BG3, TX, TX2, TX3, LN, AC, AC_SOFT, POP, GOOD, OKAY, MID, BAD};
+            setTheme(true, true);
+            int[] b = {BG, CARD, BG2, BG3, TX, TX2, TX3, LN, AC, AC_SOFT, POP, GOOD, OKAY, MID, BAD};
+            float f = t / 3f;
+            int[] m = new int[a.length];
+            for (int i = 0; i < a.length; i++) m[i] = mix(a[i], b[i], f);
+            BG = m[0]; CARD = m[1]; BG2 = m[2]; BG3 = m[3]; TX = m[4]; TX2 = m[5]; TX3 = m[6]; LN = m[7]; AC = m[8]; AC_SOFT = m[9]; POP = m[10];
+            GOOD = m[11]; OKAY = m[12]; MID = m[13]; BAD = m[14];
+            ON_AC = t == 2 ? 0xFF0E1A2E : 0xFFFFFFFF; // 진회색은 강조색이 밝아 글자를 어둡게 (회색 테마와 같게)
+            return;
+        }
+        setTheme(false);
+        float f = t == 4 ? 0.42f : 0.2f; // 회색 쪽으로 섞는 정도 (은회색이 더 어두움)
+        int g = 0xFF8C929C;
+        BG = mix(BG, g, f); CARD = mix(CARD, g, f * 0.8f); BG2 = mix(BG2, g, f * 1.05f); BG3 = mix(BG3, g, f * 1.1f);
+        LN = mix(LN, g, f * 1.1f); POP = mix(POP, g, f * 0.8f);
+        TX2 = mix(TX2, TX, f); TX3 = mix(TX3, TX2, f * 1.3f);
+    }
+
+    /** 두 색 섞기 (f=0 → a, 1 → b), 투명도 포함 */
+    static int mix(int a, int b, float f) {
+        int r = 0;
+        for (int s = 0; s <= 24; s += 8) {
+            int x = (a >>> s) & 0xFF, y = (b >>> s) & 0xFF;
+            r |= (Math.round(x + (y - x) * f) & 0xFF) << s;
+        }
+        return r;
+    }
+
     /** 테마: 다크 · 회색(중간, 밝은 글자) · 화이트. 회색도 글자가 밝아 dark=true 로 둠 */
     static void setTheme(boolean d, boolean gray) {
         setTheme(d);

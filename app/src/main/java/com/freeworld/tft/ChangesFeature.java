@@ -311,15 +311,18 @@ final class ChangesFeature {
         }
     }
 
+    /** 한 묶음 = 한 줄: 왼쪽 [아이콘 이름], 오른쪽 바뀐 내용 (여러 줄이면 오른쪽에 쌓임) — 12-23 사용자 「캐릭터 이름 패치 내용 한 줄로」 */
     private View groupView(Data.PatchGroup g) {
-        LinearLayout box = Ui.col(p.ctx);
+        boolean wide = p.roomy(); // 넓은 패널(가로)만 한 줄, 좁으면 이름 밑에 내용 (줄바꿈이 너무 많아지지 않게)
+        LinearLayout box = wide ? Ui.row(p.ctx) : Ui.col(p.ctx);
+        if (wide) box.setGravity(Gravity.TOP);
         box.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
         boolean k = known(g);
         if (!g.name.isEmpty()) {
             LinearLayout head = Ui.row(p.ctx);
             head.setGravity(Gravity.CENTER_VERTICAL);
-            if (k) {
-                Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 24, false);
+            if (k && !"a".equals(g.kind)) { // 증강은 아이콘 없이 이름만 (12-23 사용자)
+                Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 20, false);
                 switch (g.kind) {
                     case "u": ic.es.add(Widgets.unitEntry(p.data, g.api, null, null, null)); break;
                     case "i": ic.es.add(Widgets.itemEntry(p.data, g.api, null)); break;
@@ -335,24 +338,28 @@ final class ChangesFeature {
                         ic.es.add(e);
                     }
                 }
-                head.addView(ic, Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
+                head.addView(ic, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
             }
-            head.addView(Ui.line(p.ctx, g.name, 13, Ui.TX, true), Ui.lpw(0, -2, 1));
-            box.addView(head, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 3));
+            TextView nm = Ui.text(p.ctx, g.name, 12.5f, Ui.TX, true);
+            nm.setMaxLines(2);
+            head.addView(nm, Ui.lpw(0, -2, 1));
+            box.addView(head, wide ? Ui.margins(Ui.lp(Ui.dp(120), -2), 0, 0, 8, 0) : Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 3));
         }
+        LinearLayout ls = Ui.col(p.ctx);
         for (Data.PatchLine l : g.lines) {
             LinearLayout r = Ui.row(p.ctx);
             r.setGravity(Gravity.TOP);
-            r.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
+            r.setPadding(0, Ui.dp(1), 0, Ui.dp(1));
             int col = l.dir > 0 ? Ui.GOOD : l.dir < 0 ? Ui.BAD : Ui.TX3;
             TextView m = Ui.line(p.ctx, l.dir > 0 ? "▲" : l.dir < 0 ? "▼" : "·", 11, col, true);
             m.setGravity(Gravity.CENTER);
-            r.addView(m, Ui.lp(Ui.dp(16), -2));
+            r.addView(m, Ui.lp(Ui.dp(14), -2));
             TextView t = Ui.text(p.ctx, l.text, 12, Ui.TX2, false);
             t.setLineSpacing(0, 1.15f);
             r.addView(t, Ui.lpw(0, -2, 1));
-            box.addView(r);
+            ls.addView(r);
         }
+        box.addView(ls, wide ? Ui.lpw(0, -2, 1) : Ui.lp(-1, -2));
         if (k && !"t".equals(g.kind)) box.setOnClickListener(x -> {
             switch (g.kind) {
                 case "u": p.openUnit(g.api); break;

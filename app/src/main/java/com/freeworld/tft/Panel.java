@@ -590,7 +590,7 @@ final class Panel {
     }
 
     /** 넓은 화면: 탭 전환을 머리줄에 넣음 */
-    private boolean roomy() { return widthDp >= 560 || (shortH() && widthDp >= 470); }
+    boolean roomy() { return widthDp >= 560 || (shortH() && widthDp >= 470); }
 
     /** 목록 탭 전환 */
     private View modeSwitch() {

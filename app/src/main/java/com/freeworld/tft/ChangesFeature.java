@@ -13,7 +13,9 @@ import java.util.Locale;
 /**
  * 「변화」 탭: 어제(직전 수집) 대비 평균 등수가 오른 것·떨어진 것 상위 5개씩 — 조합·챔피언·아이템·증강.
  * 자료는 수집기(tools/delta.mjs)가 data.json 의 delta 칸에 넣음.
- * + 「패치 변경」 칩: 이번 패치에서 바뀐 것 (공식 패치 노트 줄 + 게임 자료 수치 비교). 수집기 tools/patchnotes.mjs 의 patchNotes 칸.
+ * + 「패치 변경」 칩: 이번 패치에서 바뀐 것 (패치 노트 줄 + 게임 자료 수치 비교). 수집기 tools/patchnotes.mjs 의 patchNotes 칸.
+ *   그 아래 패치 칩 줄(최신이 왼쪽)로 이번 세트의 지난 패치도 봄: 이번 패치는 data.json 것, 지난 패치는 data 가지의
+ *   patchnotes/<패치>.json 을 고를 때 받아 앱 폴더에 둠 (바뀌지 않는 파일이라 한 번만 받음). 받는 중·실패 모양은 순위표와 같음
  * delta·patchNotes 둘 다 없는 옛 데이터·첫날은 탭이 안 보임. 하나만 있으면 그 칩만.
  * 숫자는 수집 기준(기본 랭크·기본 기간) 그대로라 앱에서 고른 랭크·기간과 무관합니다.
  * 모양은 기존 것 재사용: 위 고르기 = chipRow, 묶음 = card(제목 막대), 평균 등수 색 = Ui.avgColor, 오름/내림 = Ui.GOOD/BAD.
@@ -31,6 +33,12 @@ final class ChangesFeature {
 
     /** 「패치 변경」 칩 */
     private static final String PATCH = "p";
+    /** 고른 패치 (앱을 다시 켜면 이번 패치) */
+    private static String patchPick = "";
+    /** 받아 둔 지난 패치 · 받는 중 · 실패 문구 (패치 번호별) */
+    private static final java.util.Map<String, Data.PatchNotes> LOADED = new java.util.HashMap<>();
+    private static final java.util.Set<String> LOADING = new java.util.HashSet<>();
+    private static final java.util.Map<String, String> ERRS = new java.util.HashMap<>();
 
     static boolean available(Data d) { return d != null && ((d.delta != null && !d.delta.rows.isEmpty()) || d.patchNotes != null); }
 
@@ -48,13 +56,20 @@ final class ChangesFeature {
         List<String[]> ks = kinds(dl, pn);
         String cur = ks.get(0)[0];
         for (String[] k : ks) if (k[0].equals(kind)) cur = k[0];
+        kind = cur; // 다 받은 뒤 다시 그릴지 볼 때 씀
         final String[][] opts = ks.toArray(new String[0][]);
 
         LinearLayout top = Ui.col(p.ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
         top.addView(p.hscroll(p.chipRow(opts, cur, i -> kind = opts[i][0])));
         boolean patch = PATCH.equals(cur);
-        TextView hint = Ui.line(p.ctx, patch ? patchBasis(pn) : basis(dl), 11, Ui.TX3, false);
+        Data.PatchRef ref = patch ? pickedRef(pn) : null;
+        if (patch && pn.hist.length > 1) {
+            final String[][] po = new String[pn.hist.length][];
+            for (int i = 0; i < pn.hist.length; i++) po[i] = new String[]{pn.hist[i].p, chipLabel(pn.hist[i])};
+            top.addView(p.hscroll(p.chipRow(po, ref.p, i -> patchPick = po[i][0])), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        }
+        TextView hint = Ui.line(p.ctx, patch ? patchBasis(pn, ref) : basis(dl), 11, Ui.TX3, false);
         hint.setPadding(Ui.dp(2), Ui.dp(6), 0, 0);
         top.addView(hint);
         v.addView(top);
@@ -65,7 +80,7 @@ final class ChangesFeature {
         body.setPadding(Ui.dp(8), Ui.dp(2), Ui.dp(8), Ui.dp(8));
         sv.addView(body);
         if (patch) {
-            renderPatch(body, pn);
+            renderPatch(body, pn, ref);
             v.addView(sv, Ui.lpw(-1, 0, 1));
             p.setContent(v);
             return;
@@ -180,15 +195,79 @@ final class ChangesFeature {
 
     // ---------- 패치 변경 ----------
 
-    /** 안내: 19.2b 패치 · 공식 패치 노트(12-16 게시) */
-    private static String patchBasis(Data.PatchNotes pn) {
-        String s = pn.patch.isEmpty() ? "이번 패치" : pn.patch + " 패치";
-        if (pn.secs.length > 0) s += " · 공식 패치 노트" + (pn.date.length() >= 10 ? "(" + pn.date.substring(5) + " 게시)" : "");
-        if (pn.stat.length > 0) s += " · 수치 비교";
+    /** 고른 패치: 고른 것이 목록에 없으면 이번 패치(없으면 맨 앞). 목록이 없는 옛 데이터면 null (이번 패치만) */
+    private static Data.PatchRef pickedRef(Data.PatchNotes pn) {
+        if (pn.hist.length == 0) return null;
+        Data.PatchRef now = null;
+        for (Data.PatchRef r : pn.hist) { if (r.p.equals(patchPick)) return r; if (r.p.equals(pn.patch) && now == null) now = r; }
+        return now != null ? now : pn.hist[0];
+    }
+
+    private static boolean isCurrent(Data.PatchNotes pn, Data.PatchRef r) { return r == null || r.p.equals(pn.patch) || r.f.isEmpty(); }
+
+    /** 패치 칩 글자: 「19.2b · 12/19」 */
+    private static String chipLabel(Data.PatchRef r) {
+        return r.d.length() >= 10 ? r.p + " · " + Integer.parseInt(r.d.substring(5, 7)) + "/" + r.d.substring(8, 10) : r.p;
+    }
+
+    /** 안내: 19.2b 패치(12-19) · lolchess.gg 정리 · 수치 비교 */
+    private static String patchBasis(Data.PatchNotes pn, Data.PatchRef r) {
+        boolean now = isCurrent(pn, r);
+        String p0 = now ? pn.patch : r.p, d = now ? pn.date : r.d;
+        String s = (p0.isEmpty() ? "이번 패치" : p0 + " 패치") + (d.length() >= 10 ? "(" + d.substring(5) + ")" : "");
+        if (now) {
+            if (pn.secs.length > 0) s += "lolchess".equals(pn.src) ? " · lolchess.gg 정리" : " · 공식 패치 노트";
+            if (pn.stat.length > 0) s += " · 수치 비교";
+        } else s += " · lolchess.gg 정리 · " + r.n + "줄";
         return s;
     }
 
-    private void renderPatch(LinearLayout body, Data.PatchNotes pn) {
+    /** 고른 패치 보여 주기: 이번 패치는 바로, 지난 패치는 받아 둔 것 / 받는 중 / 실패 상자 */
+    private void renderPatch(LinearLayout body, Data.PatchNotes pn, Data.PatchRef ref) {
+        if (isCurrent(pn, ref)) { showPatch(body, pn, true); return; }
+        final String key = ref.p;
+        Data.PatchNotes got = LOADED.get(key);
+        if (got != null) { showPatch(body, got, false); return; }
+        String err = ERRS.get(key);
+        if (err != null) { errorBox(body, err, () -> { ERRS.remove(key); p.render(); }); return; }
+        loadingBox(body, "불러오는 중…");
+        if (!LOADING.add(key)) return;
+        Updater.fetchKept(p.ctx, ref.f, (b, e) -> {
+            LOADING.remove(key);
+            Data.PatchNotes x = b == null ? null : Data.readPatchFile(b);
+            if (x != null) LOADED.put(key, x); else ERRS.put(key, e != null ? e : "패치 변경을 읽지 못했습니다.");
+            // 아직 이 화면(변화 › 패치 변경 › 그 패치)을 보고 있을 때만 다시 그림
+            Data.PatchRef now = p.data == null || p.data.patchNotes == null ? null : pickedRef(p.data.patchNotes);
+            if (ID.equals(Prefs.mode) && PATCH.equals(kind) && now != null && key.equals(now.p)) p.render();
+        });
+    }
+
+    /** 받는 중 (순위표 LeaderboardFeature.loadingBox 와 같은 모양) */
+    private void loadingBox(LinearLayout parent, String s) {
+        LinearLayout row = Ui.row(p.ctx);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(4), Ui.dp(10), Ui.dp(4), Ui.dp(10));
+        android.widget.ProgressBar pb = new android.widget.ProgressBar(p.ctx);
+        pb.setIndeterminate(true);
+        row.addView(pb, Ui.margins(Ui.lp(Ui.dp(20), Ui.dp(20)), 0, 0, 8, 0));
+        row.addView(Ui.line(p.ctx, s, 12.5f, Ui.TX2, false));
+        parent.addView(row);
+    }
+
+    /** 실패 상자 (순위표 LeaderboardFeature.errorBox 와 같은 모양) */
+    private void errorBox(LinearLayout parent, String msg, Runnable retry) {
+        LinearLayout c = Ui.col(p.ctx);
+        c.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10));
+        c.setBackground(Ui.round((Ui.BAD & 0x00FFFFFF) | 0x1C000000, 8));
+        c.addView(Ui.text(p.ctx, msg == null ? "불러오지 못했습니다." : msg, 12.5f, Ui.TX, false));
+        TextView again = Ui.primary(p.ctx, "다시 시도");
+        again.setOnClickListener(x -> retry.run());
+        c.addView(again, Ui.margins(Ui.lp(-2, -2), 0, 8, 0, 0));
+        parent.addView(c, Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 4));
+    }
+
+    /** 패치 하나 그리기. current = 이번 패치 (수치 비교 카드는 이번 패치에만) */
+    private void showPatch(LinearLayout body, Data.PatchNotes pn, boolean current) {
         // 원문 링크 (공지 띠와 같은 모양의 한 줄 카드)
         if (!pn.url.isEmpty()) {
             LinearLayout c = p.card(body, null, null);
@@ -197,7 +276,7 @@ final class ChangesFeature {
             r.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
             LinearLayout tc = Ui.col(p.ctx);
             tc.addView(Ui.line(p.ctx, "패치 노트 원문 열기", 13, Ui.AC, true));
-            TextView st = Ui.line(p.ctx, pn.title.isEmpty() ? "공식 사이트" : pn.title, 11, Ui.TX3, false);
+            TextView st = Ui.line(p.ctx, pn.title.isEmpty() ? "공식 사이트 · " + pn.patch + " 패치" : pn.title, 11, Ui.TX3, false);
             st.setPadding(0, Ui.dp(2), 0, 0);
             tc.addView(st);
             r.addView(tc, Ui.lpw(0, -2, 1));
@@ -207,7 +286,7 @@ final class ChangesFeature {
         }
         for (Data.PatchSec sec : pn.secs)
             groupCard(body, sec.title, sec.en ? "한국어판에 아직 없어 영문을 기계 번역" : null, sec.groups);
-        if (pn.stat.length > 0)
+        if (current && pn.stat.length > 0)
             groupCard(body, "수치로 본 변경" + (pn.statFrom.isEmpty() ? "" : " (" + pn.statFrom + " → " + pn.patch + ")"), "게임 자료 비교 · 이름은 설명 글에서 따옴", pn.stat);
         body.addView(p.note("▲ 상향 · ▼ 하향은 숫자로 짐작한 표시라 틀릴 수 있습니다. 챔피언·아이템·증강을 누르면 상세로 갑니다."));
     }

@@ -9,7 +9,9 @@
 //     - 저장 파일: tools/raw/patch_snap.json → publish.mjs 가 out/ 에 실어 data 가지에 올림 → 다음 실행이 받아 씀
 //       { set, patch, s: 지금 수치, base: { patch, s: 직전 패치의 마지막 수치 } }
 //     - 패치가 바뀐 첫 실행에서 base = 지난 파일의 s. 같은 패치면 base 를 이어 써서, 게임 자료가 패치보다 늦게 바뀌어도 잡힘
-//  모의 실행: node tools/patchnotes.mjs <패치(예 19.2b)> [lookup.json]   (공식 글을 받아 앞부분을 찍음, 파일은 안 바꿈)
+//  ③ lolchess.gg 패치노트(주 출처, 아래 「③」 설명): 이번 세트 패치마다(19.1·19.1b·19.1c·19.2·19.2b …) 한국어로 따로 정리돼 있어
+//     이번 패치 변경은 여기서, 이전 패치 보기(hist)도 여기서. lolchess 에 이번 패치가 아직 없거나 실패하면 ①(공식 사이트)로
+//  모의 실행: node tools/patchnotes.mjs [패치(예 19.2b)] [lookup.json]   (lolchess 목록·패치들을 받아 앞부분을 찍음)
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -337,6 +339,103 @@ export function compareSnap(base, now, lookup) {
   return out;
 }
 
+// ---------- ③ lolchess.gg 패치노트 (주 출처) ----------
+//  목록 페이지 /guide/patch-notes 의 __NEXT_DATA__ (dehydratedState.queries)
+//   - ["patchNoteListRefs","ko"] → patchNotes: [{ id, patchVersion: "19.2b", registeredAt(ms), season: "set19" }] (최신이 앞, 지난 시즌까지)
+//   - ["patchNoteDataRefs", id] → patchNote.content: { "대규모 변경 사항 - 챔피언: 1단계": { descs: ["릴리아", "- 체력 회복량: … → …", …] } }
+//     목록 페이지에는 최신 패치 본문이 같이 들어 있음 → 최신 패치는 요청 1번(목록)으로 끝
+//   - 다른 패치 본문은 /guide/patch-notes/<id> (같은 모양). 패치마다 b·c 추가 패치가 따로 있고 모두 한국어
+//  지난 패치는 바뀌지 않으므로 한 번 받은 것을 data 가지의 patchnotes/<패치>.json 에 두고 다음부터 거기서 받음 (lolchess 에 다시 요청 안 함)
+const LC = "https://lolchess.gg";
+// 뺄 구역 (설명·버그 수정·장식 요소·더블 업·공지성 구역)
+const LC_DROP = /버그|장식|더블 업|알려진|KNOWN|감사 임무|모바일|개발 인사이드|신호|투어 컬렉션|성능 개선|훈련 봇|하이라이트/i;
+export const HIST_DIR = path.join(ROOT, "tools", "raw", "patchnotes");
+const histName = (p) => `patchnotes/${p}.json`;
+
+async function lcNext(pth) {
+  const r = await fetch(LC + pth, { headers: { "User-Agent": UA, "Accept-Language": "ko" } });
+  if (!r.ok) throw new Error(`lolchess ${pth} HTTP ${r.status}`);
+  const html = await r.text();
+  const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) throw new Error(`lolchess ${pth}: 페이지 자료 없음`);
+  const qs = JSON.parse(m[1]).props?.pageProps?.dehydratedState?.queries || [];
+  const q = (k) => qs.find((x) => Array.isArray(x.queryKey) && x.queryKey[0] === k)?.state?.data;
+  return { list: q("patchNoteListRefs")?.patchNotes || [], note: q("patchNoteDataRefs")?.patchNote || null };
+}
+
+/** lolchess 본문(content) → 구역 [{ t, g }] */
+export function lcSecs(content, idx) {
+  const secs = [];
+  for (const [key, v] of Object.entries(content || {})) {
+    const t = clean(key).replace(/\s+-\s+/g, " · ");
+    if (LC_DROP.test(t) || /추가 패치 노트$/.test(t)) continue; // 「12월 19일 추가 패치 노트」 = 머리말 글뿐
+    const lines = (v?.descs || []).map((x) => clean(String(x))).filter(Boolean);
+    // 「제목 줄」 + 「- 줄」 → listTree 와 같은 나무 모양으로 바꿔 groupsOf 를 그대로 씀
+    const trees = [];
+    let cur = null;
+    for (let i = 0; i < lines.length; i++) {
+      const L = lines[i], m = L.match(/^-+\s*(.*)$/);
+      if (m) { const n = { text: m[1], kids: [] }; if (m[1]) (cur ? cur.kids : trees).push(n); continue; }
+      const next = lines[i + 1] || "";
+      if (/^-/.test(next)) { cur = { text: L, kids: [] }; trees.push(cur); continue; }
+      cur = null;
+      // 분류 제목(예 「신규 증강」 다음 줄이 증강 이름, 그 다음이 「- 줄」)은 뺌. 긴 글(버그 설명 같은 문장)은 한 줄로
+      if (L.length <= 20 && !/다\.?$/.test(L) && /^-/.test(lines[i + 2] || "")) continue;
+      trees.push({ text: L, kids: [] });
+    }
+    const g = groupsOf(trees, idx);
+    if (g.length) secs.push({ t, g });
+  }
+  return secs;
+}
+
+const lineCount = (secs) => (secs || []).reduce((a, s) => a + s.g.reduce((b, g) => b + g.l.length, 0), 0);
+const officialUrl = (p) => { const s = slugOf(p); return s ? `${SITE}/ko-kr/news/game-updates/${s}/` : ""; };
+
+/** data 가지의 지난 패치 파일 받기 (모의 실행: PATCH_HIST_DIR 폴더에서 읽음). 없으면 null */
+async function loadHistFile(p) {
+  if (process.env.PATCH_HIST_DIR) { try { return JSON.parse(fs.readFileSync(path.join(process.env.PATCH_HIST_DIR, p + ".json"), "utf8")); } catch { return null; } }
+  const repo = process.env.GITHUB_REPOSITORY || "hong8215/mytft";
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/data/${histName(p)}?t=${Date.now()}`, { headers: { "Cache-Control": "no-cache" } });
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+
+/**
+ * 이번 세트 패치 목록과 패치별 변경 (lolchess) → { list: [{ p, d, n, f }], byP: { 패치: { p, d, url, secs } } }
+ * prevHist = 지난 판 patchNotes.hist (거기 있던 패치는 data 가지 파일에서 받음). 파일은 HIST_DIR 에 씀 (publish.mjs 가 out/patchnotes/ 로)
+ */
+export async function lolchessHistory({ setNo, idx, prevHist = [], log = console.log }) {
+  const first = await lcNext("/guide/patch-notes");
+  const season = "set" + setNo;
+  const rows = first.list.filter((x) => x.season === season && x.patchVersion && x.id).sort((a, b) => b.registeredAt - a.registeredAt);
+  if (!rows.length) throw new Error(`lolchess 목록에 세트 ${setNo} 패치가 없음`);
+  const had = new Set((prevHist || []).map((h) => h.p));
+  fs.rmSync(HIST_DIR, { recursive: true, force: true });
+  fs.mkdirSync(HIST_DIR, { recursive: true });
+  const list = [], byP = {};
+  let fetched = 0, reused = 0;
+  for (const [i, x] of rows.entries()) {
+    const p = x.patchVersion, d = kstDate(new Date(x.registeredAt).toISOString());
+    let one = null;
+    // 최신 패치(목록 1번)는 목록 페이지에 같이 온 본문을 늘 새로 씀 (패치 중 고쳐질 수 있음). 지난 패치는 data 가지 파일 먼저
+    if (i > 0 && had.has(p)) { one = await loadHistFile(p); if (one?.secs) reused++; else one = null; }
+    if (!one) {
+      let note = first.note?.id === x.id ? first.note : null;
+      if (!note) { await new Promise((r) => setTimeout(r, 400)); note = (await lcNext(`/guide/patch-notes/${x.id}`).catch((e) => (log("  패치 기록: " + p + " 받기 실패 – " + e.message), null)))?.note; fetched++; }
+      if (!note?.content) continue;
+      one = { p, d, url: officialUrl(p), secs: lcSecs(note.content, idx) };
+    }
+    if (!one.secs.length) continue;
+    fs.writeFileSync(path.join(HIST_DIR, p + ".json"), JSON.stringify(one));
+    byP[p] = one;
+    list.push({ p, d, n: lineCount(one.secs), f: histName(p) });
+  }
+  log(`  패치 기록(lolchess): 세트 ${setNo} 패치 ${list.length}개 (${list.map((h) => h.p).join("·")}) · 새로 받음 ${fetched + 1}번(목록 포함) · data 가지에서 이어 씀 ${reused}개`);
+  return { list, byP };
+}
+
 /** 지난 수치 파일: PATCH_SNAP_PREV(파일 경로, 모의 실행) → 없으면 data 가지의 patch_snap.json. 못 받으면 null */
 async function loadPrevSnap(log) {
   if (process.env.PATCH_SNAP_PREV) { try { return JSON.parse(fs.readFileSync(process.env.PATCH_SNAP_PREV, "utf8")); } catch { return null; } }
@@ -350,20 +449,48 @@ async function loadPrevSnap(log) {
 }
 
 /**
- * collect.mjs 가 부름 → data.json 의 patchNotes 칸 (못 만들면 null). 수치 파일(SNAP_FILE)도 씀
- * prev = 지난 판 data.json 의 patchNotes (같은 패치면 공식 글을 다시 받지 않고 이어 씀)
+ * collect.mjs 가 부름 → data.json 의 patchNotes 칸 (못 만들면 null). 수치 파일(SNAP_FILE)·지난 패치 파일(HIST_DIR)도 씀
+ *  { patch, url, title, date, secs: 이번 패치 변경, stat?: 수치 비교, hist?: [{ p, d, n, f }] (이번 세트 패치들, 최신이 앞), src: "lolchess"|"official" }
+ *  - 이번 패치(secs): lolchess 에 이번 패치 번호가 있으면 그것 (b 패치면 b 변경만). 없으면 공식 사이트 글 (예전 방식)
+ *  - 앱은 hist 에서 패치를 고르고, 이번 패치가 아니면 data 가지의 f 파일을 받아 보여 줌
+ * prev = 지난 판 data.json 의 patchNotes
  * mark(k, api) = 이 칸에 쓰는 유닛·아이템·특성·증강을 사전·아이콘에 넣게 알림
  */
 export async function buildPatchNotes({ patch, set, lookup, prev, ko, koName, log = console.log, mark = () => {} }) {
   if (!patch) { log("  패치 변경: 패치 번호가 없어 뺌"); return null; }
-  let notes = null;
-  const complete = (p) => p && p.patch === patch && p.secs?.length && !p.en && (!/[a-z]$/i.test(patch) || p.mid > 0);
-  if (complete(prev)) { notes = { url: prev.url, title: prev.title, date: prev.date, secs: prev.secs, en: 0, mid: prev.mid, at: prev.at }; log(`  패치 변경: ${patch} 공식 노트는 지난 판(${prev.at || "?"})에서 이어 씀`); }
+  const idx = nameIndex(lookup, koName);
+  const setNo = +(String(set).match(/\d+/) || [])[0] || +(String(patch).match(/^\d+/) || [])[0];
+  let notes = null, hist = null;
+  try { hist = await lolchessHistory({ setNo, idx, prevHist: prev?.hist, log }); }
+  catch (e) {
+    log("  패치 기록(lolchess) 실패 – 이번 패치는 공식 사이트로: " + e.message);
+    // 지난 패치 목록은 data 가지에 있던 파일을 그대로 이어 실음 (안 그러면 이번 판에서 빠져 다음에 다시 받아야 함)
+    if (prev?.hist?.length) {
+      fs.rmSync(HIST_DIR, { recursive: true, force: true });
+      fs.mkdirSync(HIST_DIR, { recursive: true });
+      const list = [], byP = {};
+      for (const h of prev.hist) {
+        if (!h.f) continue;
+        const one = await loadHistFile(h.p);
+        if (!one?.secs?.length) continue;
+        fs.writeFileSync(path.join(HIST_DIR, h.p + ".json"), JSON.stringify(one));
+        list.push(h); byP[h.p] = one;
+      }
+      if (list.length) { hist = { list, byP }; log(`  패치 기록: data 가지의 지난 파일 ${list.length}개 이어 씀`); }
+    }
+  }
+  const lc = hist?.byP[patch];
+  if (lc) notes = { url: lc.url, title: `전략적 팀 전투 ${patch} 패치`, date: lc.date || lc.d, secs: lc.secs, src: "lolchess" };
   else {
-    try { notes = { ...(await officialNotes(patch, lookup, { ko, koName, log })), at: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10) }; }
-    catch (e) {
-      log("  패치 변경: 공식 패치 노트 받기 실패 – " + e.message);
-      if (prev?.patch === patch && prev.secs?.length) notes = { url: prev.url, title: prev.title, date: prev.date, secs: prev.secs, en: prev.en || 0, mid: prev.mid || 0, at: prev.at };
+    // 예전 방식: 공식 사이트 글 (패치 번호가 같고 지난 결과가 온전하면 이어 씀)
+    const complete = (p) => p && p.patch === patch && p.src !== "lolchess" && p.secs?.length && !p.en && (!/[a-z]$/i.test(patch) || p.mid > 0);
+    if (complete(prev)) { notes = { url: prev.url, title: prev.title, date: prev.date, secs: prev.secs, en: 0, mid: prev.mid, at: prev.at, src: "official" }; log(`  패치 변경: ${patch} 공식 노트는 지난 판(${prev.at || "?"})에서 이어 씀`); }
+    else {
+      try { notes = { ...(await officialNotes(patch, lookup, { ko, koName, log })), at: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10), src: "official" }; }
+      catch (e) {
+        log("  패치 변경: 공식 패치 노트 받기 실패 – " + e.message);
+        if (prev?.patch === patch && prev.secs?.length) notes = { url: prev.url, title: prev.title, date: prev.date, secs: prev.secs, en: prev.en || 0, mid: prev.mid || 0, at: prev.at, src: prev.src || "official" };
+      }
     }
   }
   // ② 수치 비교
@@ -382,25 +509,26 @@ export async function buildPatchNotes({ patch, set, lookup, prev, ko, koName, lo
     log(`  패치 수치: ${base ? `${base.patch} → ${patch} 비교 ${stat ? stat.g.length + "개 바뀜" : "바뀐 것 없음"}` : "비교할 지난 패치 수치 없음 (이번 것을 저장, 다음 패치부터 비교)"}`);
   } catch (e) { log("  패치 수치 실패 – 빼고 계속: " + e.message); }
 
-  if (!notes && !stat) return null;
-  for (const sec of notes?.secs || []) for (const g of sec.g) if (g.a) mark(g.k, g.a);
+  const histList = hist?.list?.length ? hist.list : null;
+  if (!notes && !stat && !histList) return null;
+  for (const one of [notes, ...Object.values(hist?.byP || {})]) for (const sec of one?.secs || []) for (const g of sec.g) if (g.a) mark(g.k, g.a);
   for (const g of stat?.g || []) mark(g.k, g.a);
-  const out = { patch, ...(notes ? notes : {}), ...(stat ? { stat } : {}) };
+  // 이번 패치가 목록에 없으면(lolchess 가 늦음) 앞에 끼워 앱이 고를 수 있게 (내용은 data.json 의 secs)
+  if (histList && notes && !histList.some((h) => h.p === patch)) histList.unshift({ p: patch, d: notes.date || "", n: lineCount(notes.secs) });
+  const out = { patch, ...(notes ? notes : { secs: [] }), ...(stat ? { stat } : {}), ...(histList ? { hist: histList } : {}) };
   if (!out.en) delete out.en;
-  const n = (notes?.secs || []).reduce((a, s) => a + s.g.reduce((b, g) => b + g.l.length, 0), 0);
-  log(`  패치 변경: ${patch} · 공식 노트 ${notes ? `${notes.secs.length}구역 ${n}줄${notes.en ? ` (영문 번역 ${notes.en}구역)` : ""}` : "없음"} · 수치 비교 ${stat ? stat.g.length + "개" : "없음"}`);
+  log(`  패치 변경: ${patch} · ${notes ? `${notes.src === "lolchess" ? "lolchess" : "공식 노트"} ${notes.secs.length}구역 ${lineCount(notes.secs)}줄${notes.en ? ` (영문 번역 ${notes.en}구역)` : ""}` : "이번 패치 노트 없음"} · 수치 비교 ${stat ? stat.g.length + "개" : "없음"} · 지난 패치 ${histList ? histList.length : 0}개`);
   return out;
 }
 
-// 모의 실행
+// 모의 실행: node tools/patchnotes.mjs [패치] [lookup.json]   — lolchess 목록·지난 패치를 받아 앞부분을 찍음 (tools/raw/patchnotes 에 씀)
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [patch = "19.2b", lk = path.join(ROOT, "tools", "raw", "lookup.json")] = process.argv.slice(2);
   const lookup = JSON.parse(fs.readFileSync(lk, "utf8"));
-  const r = await officialNotes(patch, lookup);
-  console.log(`${r.title} (${r.date}) ${r.url} · 구역 ${r.secs.length}${r.en ? ` · 영문 ${r.en}` : ""}`);
-  for (const s of r.secs) {
-    console.log(`\n[${s.t}]${s.en ? " (영문)" : ""}`);
-    for (const g of s.g.slice(0, 4)) for (const [line, d] of g.l.slice(0, 3)) console.log(`  ${d > 0 ? "▲" : d < 0 ? "▼" : "·"} ${g.n ? g.n + (g.k ? `(${g.k})` : "") + " | " : ""}${line}`);
+  const h = await lolchessHistory({ setNo: +patch.split(".")[0], idx: nameIndex(lookup) });
+  for (const x of h.list) console.log(`${x.p} · ${x.d} · ${x.n}줄 · ${h.byP[x.p].secs.length}구역`);
+  for (const p of h.list.slice(0, 4).map((x) => x.p)) {
+    console.log(`\n== ${p}`);
+    for (const s of h.byP[p].secs.slice(0, 3)) for (const g of s.g.slice(0, 2)) for (const [line, d] of g.l.slice(0, 2)) console.log(`  [${s.t}] ${d > 0 ? "▲" : d < 0 ? "▼" : "·"} ${g.n ? g.n + (g.k ? `(${g.k})` : "") + " | " : ""}${line}`);
   }
-  console.log(`\n수치 항목: 유닛 ${Object.keys(snapshot(lookup).u).length} · JSON ${(JSON.stringify(snapshot(lookup)).length / 1024).toFixed(0)} KB`);
 }

@@ -551,6 +551,41 @@ final class Updater {
         } catch (Exception e) { return false; }
     }
 
+    /** 「패치 변경」 지난 패치 파일 받기가 끝났을 때 (메인 스레드): 글(실패면 null), 실패 문구 */
+    interface TextDone { void run(String body, String err); }
+
+    /**
+     * data 가지의 작은 파일 하나(예 patchnotes/19.1.json)를 받아 줌. 지난 패치 파일은 바뀌지 않아
+     * 한 번 받으면 앱 폴더(pn_<이름>)에 두고 다음부터는 받지 않음. 백그라운드에서 받고 done 은 메인 스레드에서
+     */
+    static void fetchKept(Context c, String name, TextDone done) {
+        Context app = c.getApplicationContext();
+        Handler main = new Handler(Looper.getMainLooper());
+        File f = new File(app.getFilesDir(), "pn_" + name.replaceAll("[^A-Za-z0-9._-]", "_"));
+        new Thread(() -> {
+            String body = null, err = null;
+            try {
+                if (f.exists() && f.length() > 0) {
+                    try (InputStream in = new java.io.FileInputStream(f)) {
+                        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                        byte[] buf = new byte[1 << 14]; int n;
+                        while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                        body = new String(bo.toByteArray(), StandardCharsets.UTF_8);
+                    }
+                } else {
+                    byte[] b = get(BASE + name);
+                    body = new String(b, StandardCharsets.UTF_8);
+                    write(f, b);
+                }
+            } catch (Exception e) {
+                log("fetchKept fail " + name + " " + e);
+                err = "패치 변경을 받지 못했습니다. 인터넷 연결을 확인해 주세요.";
+            }
+            final String bd = body, er = err;
+            main.post(() -> done.run(bd, er));
+        }, "fw-patchnote").start();
+    }
+
     private static byte[] get(String url) throws Exception {
         HttpURLConnection h = (HttpURLConnection) new URL(url + "?t=" + System.currentTimeMillis()).openConnection(); // 매번 새 주소로 물어 중간 서버(CDN)의 예전 응답을 피함
         h.setConnectTimeout(8000);

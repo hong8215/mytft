@@ -330,13 +330,19 @@ final class Data {
     static final class PatchGroup { String name = "", kind = "", api = ""; PatchLine[] lines; }
     /** 구역: 제목(예 「대규모 변경 사항 · 특성」), 영문을 번역한 구역인지 */
     static final class PatchSec { String title = ""; boolean en; PatchGroup[] groups; }
+    /** 이번 세트 패치 목록 한 칸: 패치 번호, 날짜(yyyy-MM-dd), 줄 수, data 가지 파일 이름(이번 패치는 없을 수 있음 — data.json 의 secs 를 씀) */
+    static final class PatchRef { String p = "", d = "", f = ""; int n; }
     static final class PatchNotes {
         String patch = "", url = "", title = "", date = "", statFrom = "";
+        /** 출처: lolchess · official (옛 데이터는 "") */
+        String src = "";
+        /** 이번 세트 패치들 (최신이 앞). 옛 데이터는 빈 배열 */
+        PatchRef[] hist = new PatchRef[0];
         /** 공식 패치 노트 구역들 (없으면 빈 배열) */
         PatchSec[] secs = new PatchSec[0];
         /** 게임 자료 수치 비교 (직전 패치 대비, 없으면 빈 배열) */
         PatchGroup[] stat = new PatchGroup[0];
-        boolean empty() { return secs.length == 0 && stat.length == 0; }
+        boolean empty() { return secs.length == 0 && stat.length == 0 && hist.length == 0; }
     }
 
     private static PatchGroup[] readPatchGroups(JSONArray arr) {
@@ -362,7 +368,7 @@ final class Data {
     private static PatchNotes readPatchNotes(JSONObject o) {
         if (o == null) return null;
         PatchNotes x = new PatchNotes();
-        x.patch = o.optString("patch"); x.url = o.optString("url"); x.title = o.optString("title"); x.date = o.optString("date");
+        x.patch = o.optString("patch"); x.url = o.optString("url"); x.title = o.optString("title"); x.date = o.optString("date"); x.src = o.optString("src");
         JSONArray ss = o.optJSONArray("secs");
         List<PatchSec> sl = new ArrayList<>();
         for (int i = 0; ss != null && i < ss.length(); i++) {
@@ -374,7 +380,27 @@ final class Data {
         x.secs = sl.toArray(new PatchSec[0]);
         JSONObject st = o.optJSONObject("stat");
         if (st != null) { x.statFrom = st.optString("from"); x.stat = readPatchGroups(st.optJSONArray("g")); }
+        JSONArray hs = o.optJSONArray("hist");
+        List<PatchRef> hl = new ArrayList<>();
+        for (int i = 0; hs != null && i < hs.length(); i++) {
+            JSONObject h = hs.optJSONObject(i); if (h == null || h.optString("p").isEmpty()) continue;
+            PatchRef r = new PatchRef(); r.p = h.optString("p"); r.d = h.optString("d"); r.f = h.optString("f"); r.n = h.optInt("n");
+            hl.add(r);
+        }
+        x.hist = hl.toArray(new PatchRef[0]);
         return x.empty() ? null : x;
+    }
+
+    /** data 가지의 지난 패치 파일(patchnotes/<패치>.json: { p, d, url, secs }) → PatchNotes (구역만). 못 읽으면 null */
+    static PatchNotes readPatchFile(String json) {
+        try {
+            JSONObject o = new JSONObject(json);
+            JSONObject w = new JSONObject();
+            w.put("patch", o.optString("p")); w.put("date", o.optString("d")); w.put("url", o.optString("url"));
+            w.put("secs", o.optJSONArray("secs")); w.put("src", "lolchess");
+            PatchNotes x = readPatchNotes(w);
+            return x != null && x.secs.length > 0 ? x : null;
+        } catch (Exception e) { return null; }
     }
 
     // volatile: peek·loaded 는 잠그지 않고 읽음. get 이 큰 파일을 읽는 동안(수 초) 같은 잠금을 기다리면 패널(메인 스레드)이 멈췄음

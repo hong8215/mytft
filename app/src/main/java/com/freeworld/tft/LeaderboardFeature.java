@@ -257,6 +257,8 @@ final class LeaderboardFeature {
         box.setPadding(Ui.dp(8), Ui.dp(2), Ui.dp(8), Ui.dp(8));
         sv.addView(box);
         p.tierScroller = sv; // 지역을 바꾸면 예전처럼 맨 위로
+        listSv = sv;
+        if (backY > 0) { int y = backY; backY = 0; sv.post(() -> sv.scrollTo(0, y)); } // 상세에서 돌아오면 보던 자리로 (12-23 사용자)
         v.addView(sv, Ui.lpw(-1, 0, 1));
         p.setContent(v);
         draw();
@@ -996,7 +998,11 @@ final class LeaderboardFeature {
 
     // ================= 상세 (최근 10판) =================
 
+    /** 순위 목록 스크롤 (상세로 갈 때 위치를 적어 두고, 돌아와 목록을 그릴 때 한 번 되돌림) */
+    private ScrollView listSv; private static int backY;
+
     void open(Who w) {
+        if (listSv != null && listSv.isAttachedToWindow()) backY = listSv.getScrollY();
         pendingPrev = new Object[]{pick, pickMatch}; // 화면 쌓기에 떠나기 전 상태를 넣음 (snapshot)
         pick = w; pickMatch = null; statAll = false;
         p.hideKeyboard();
@@ -1037,6 +1043,8 @@ final class LeaderboardFeature {
         sub.setPadding(0, Ui.dp(3), 0, 0);
         nc.addView(sub);
         h.addView(nc, Ui.lpw(0, -2, 1));
+        // 새로고침: 방금 끝난 판까지 보이게 이 사람 자료(전적·티어·통계·LP 기록·조합 성향)를 지금 다시 받음 (12-23 사용자)
+        h.addView(p.circleBtn("↻", x -> reload(w)), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 6, 0));
         h.addView(p.circleBtn("✕", x -> p.svc.closePanel()));
         v.addView(h);
 
@@ -1047,6 +1055,14 @@ final class LeaderboardFeature {
         sv.addView(dbox);
         v.addView(sv, Ui.lpw(-1, 0, 1));
         p.setContent(v);
+        drawDetail();
+    }
+
+    private void reload(Who w) {
+        if (w.loading || w.gamesLoading || w.ovLoading || w.logsLoading) { p.toast("불러오는 중입니다"); return; }
+        w.at = 0; w.err = null; w.gamesAt = 0; w.gamesPage = Math.min(w.gamesPage, 1); w.gamesErr = null; w.ovAt = 0; w.ovErr = null; w.logsAt = 0; w.logsErr = null;
+        RankerMine.dropTend(Who.key(w.region, w.name, w.tag));
+        p.toast("새로 불러옵니다");
         drawDetail();
     }
 

@@ -3422,7 +3422,7 @@ final class Panel {
         return r;
     }
 
-    private void openUrl(String url) {
+    void openUrl(String url) {
         // 구글 플레이 앱 주소면 플레이 스토어 앱으로 바로 (없으면 아래에서 브라우저로)
         android.net.Uri u = android.net.Uri.parse(url);
         if ("play.google.com".equals(u.getHost()) && u.getQueryParameter("id") != null) {

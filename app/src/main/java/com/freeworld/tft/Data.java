@@ -321,6 +321,62 @@ final class Data {
         return any ? x : null;
     }
 
+    /** 패치 변경 (수집기 tools/patchnotes.mjs 의 patchNotes 칸). 옛 데이터·못 받은 날은 null */
+    PatchNotes patchNotes;
+
+    /** 패치 변경 한 줄: 글, 방향(1 상향 · -1 하향 · 0 모름 — 숫자로 짐작) */
+    static final class PatchLine { String text = ""; int dir; }
+    /** 묶음: 이름(챔피언·특성·아이템·증강 등, 없으면 ""), 종류(u·t·i·a, 모르면 ""), 자료 이름(api), 줄들 */
+    static final class PatchGroup { String name = "", kind = "", api = ""; PatchLine[] lines; }
+    /** 구역: 제목(예 「대규모 변경 사항 · 특성」), 영문을 번역한 구역인지 */
+    static final class PatchSec { String title = ""; boolean en; PatchGroup[] groups; }
+    static final class PatchNotes {
+        String patch = "", url = "", title = "", date = "", statFrom = "";
+        /** 공식 패치 노트 구역들 (없으면 빈 배열) */
+        PatchSec[] secs = new PatchSec[0];
+        /** 게임 자료 수치 비교 (직전 패치 대비, 없으면 빈 배열) */
+        PatchGroup[] stat = new PatchGroup[0];
+        boolean empty() { return secs.length == 0 && stat.length == 0; }
+    }
+
+    private static PatchGroup[] readPatchGroups(JSONArray arr) {
+        List<PatchGroup> gl = new ArrayList<>();
+        for (int i = 0; arr != null && i < arr.length(); i++) {
+            JSONObject g = arr.optJSONObject(i); if (g == null) continue;
+            JSONArray ls = g.optJSONArray("l"); if (ls == null || ls.length() == 0) continue;
+            PatchGroup pg = new PatchGroup();
+            pg.name = g.optString("n"); pg.kind = g.optString("k"); pg.api = g.optString("a");
+            List<PatchLine> ll = new ArrayList<>();
+            for (int j = 0; j < ls.length(); j++) {
+                JSONArray l = ls.optJSONArray(j); if (l == null || l.length() == 0) continue;
+                PatchLine pl = new PatchLine(); pl.text = l.optString(0); pl.dir = l.optInt(1);
+                if (!pl.text.isEmpty()) ll.add(pl);
+            }
+            if (ll.isEmpty()) continue;
+            pg.lines = ll.toArray(new PatchLine[0]);
+            gl.add(pg);
+        }
+        return gl.toArray(new PatchGroup[0]);
+    }
+
+    private static PatchNotes readPatchNotes(JSONObject o) {
+        if (o == null) return null;
+        PatchNotes x = new PatchNotes();
+        x.patch = o.optString("patch"); x.url = o.optString("url"); x.title = o.optString("title"); x.date = o.optString("date");
+        JSONArray ss = o.optJSONArray("secs");
+        List<PatchSec> sl = new ArrayList<>();
+        for (int i = 0; ss != null && i < ss.length(); i++) {
+            JSONObject s = ss.optJSONObject(i); if (s == null) continue;
+            PatchSec ps = new PatchSec(); ps.title = s.optString("t"); ps.en = s.optInt("en") == 1;
+            ps.groups = readPatchGroups(s.optJSONArray("g"));
+            if (ps.groups.length > 0) sl.add(ps);
+        }
+        x.secs = sl.toArray(new PatchSec[0]);
+        JSONObject st = o.optJSONObject("stat");
+        if (st != null) { x.statFrom = st.optString("from"); x.stat = readPatchGroups(st.optJSONArray("g")); }
+        return x.empty() ? null : x;
+    }
+
     // volatile: peek·loaded 는 잠그지 않고 읽음. get 이 큰 파일을 읽는 동안(수 초) 같은 잠금을 기다리면 패널(메인 스레드)이 멈췄음
     private static volatile Data instance;
 
@@ -683,6 +739,7 @@ final class Data {
             }
         }
         try { d.delta = readDelta(root.optJSONObject("delta")); } catch (Exception e) { d.delta = null; } // 옛 데이터는 칸 없음
+        try { d.patchNotes = readPatchNotes(root.optJSONObject("patchNotes")); } catch (Exception e) { d.patchNotes = null; } // 옛 데이터는 칸 없음
         root = null;
         d.loadRanks(c);
         return d;

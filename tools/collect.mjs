@@ -13,6 +13,7 @@ import { collectInfo } from "./info.mjs";
 import { descText, statText } from "./desc.mjs";
 import * as delta from "./delta.mjs";
 import { split as splitData, DETAIL_FILE } from "./split.mjs";
+import { buildPatchNotes } from "./patchnotes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ASSETS = path.join(ROOT, "app", "src", "main", "assets");
@@ -776,6 +777,21 @@ async function main(DAYS, overlay = false) {
     .catch((e) => { console.warn("  정보 탭 실패 – 빼고 계속:", hide(e.message)); return null; });
   if (infoOut) console.log("  정보 탭: " + Object.entries(infoOut.src).map(([k, v]) => k + "(" + v + ")").join(", "));
 
+  const patchName = (() => {
+    if (!patch) return "";
+    const p = Array.isArray(patch) ? patch[0] : patch;
+    if (p?.patch) return p.patch + (p.b_patch_version || "");
+    return p?.name || p?.current || (typeof p === "string" ? p : "");
+  })();
+  // ---------- 패치 변경 (tools/patchnotes.mjs): 공식 패치 노트 + 게임 자료 수치 비교. 기본 기간만, 실패하면 칸 없이 계속 ----------
+  let patchNotesOut = null;
+  if (!overlay) {
+    const prevPN = (await prevData())[0]?.patchNotes;
+    const mark = (k, a) => { if (k === "u") U(a); else if (k === "i") I(a); else if (k === "t") { if (traitBy[a]) usedTraits.add(canonT(a)); } else if (k === "a" && augBy[a]) usedAugs.add(a); };
+    patchNotesOut = await buildPatchNotes({ patch: String(patchName || ""), set, lookup, prev: prevPN, ko, koName, log: (m) => console.log(hide(m)), mark })
+      .catch((e) => { console.warn("  패치 변경 실패 – 빼고 계속:", hide(e.message)); return null; });
+  }
+
   // ---------- 사전 출력 ----------
   console.log("\n[3/5] 사전 정리 중");
   const unitsOut = {};
@@ -827,12 +843,6 @@ async function main(DAYS, overlay = false) {
   }
 
   const date = RUN_DATE;
-  const patchName = (() => {
-    if (!patch) return "";
-    const p = Array.isArray(patch) ? patch[0] : patch;
-    if (p?.patch) return p.patch + (p.b_patch_version || "");
-    return p?.name || p?.current || (typeof p === "string" ? p : "");
-  })();
   const out = {
     meta: { date, time: RUN_TIME, set, patch: String(patchName || ""), games: totalGames, days: +DAYS, rank: RANK_LABEL, ranks: Object.fromEntries([[RANK_LABEL, totalGames], ...Object.entries(rankStats).map(([r, v]) => [r, v.tg])]), updated: compsData.updated },
     // 새 세트(세트 파일 없이 이어 씀)일 때만: from = 이어 쓴 세트 파일 번호, hidden = 숨긴 기능 이름, sys = 지난 세트에 없던 것 개수
@@ -843,6 +853,7 @@ async function main(DAYS, overlay = false) {
     ...(augStatOut ? { augStat: augStatOut } : {}),
     ...(unitDistOut ? { unitDist: { rank: RANK_LABEL, days: +DAYS } } : {}),
     ...(earlyOut ? { earlyComps: earlyOut } : {}),
+    ...(patchNotesOut ? { patchNotes: patchNotesOut } : {}),
   };
   fs.writeFileSync(TR_FILE, JSON.stringify(trCache, null, 1));
   const DATA_FILE = overlay ? path.join(PERIOD_DIR, `data-${DAYS}d.json`) : path.join(ASSETS, "data.json");

@@ -5,6 +5,7 @@
 // out/ranks.json   : 랭크별 통계 (앱이 고른 랭크끼리 더함, 없어도 앱은 동작)
 // out/data-<N>d.json · ranks-<N>d.json : 기간별 통계 (1일·7일 등, 앱이 고른 기간만 받아 data.json 위에 덧씌움)
 //                    data.json 과 같은 날짜·시각이고 둘 다 있을 때만 올리고, version.json 의 periods 에 적음
+// out/patch_snap.json : 패치별 게임 자료 수치 (다음 수집이 직전 패치와 비교하려고 받음, 앱은 안 받음)
 // out/icons/...    : 이번 데이터에 쓰이는 아이콘만
 import fs from "node:fs";
 import path from "node:path";
@@ -55,6 +56,10 @@ for (const d of [1, 3, 7, 14]) {
   } catch (e) { console.warn(`기간 ${d}일 읽기 실패:`, e.message); }
 }
 periods.sort((a, b) => a - b);
+
+// 패치 수치 저장 파일 (tools/patchnotes.mjs): data 가지에 올려 두면 다음 수집이 받아 직전 패치와 비교함. 앱은 받지 않음
+const SNAP = path.join(ROOT, "tools", "raw", "patch_snap.json");
+if (fs.existsSync(SNAP)) fs.copyFileSync(SNAP, path.join(OUT, "patch_snap.json"));
 
 const icons = [];
 const add = (t, keys) => { for (const k of keys) icons.push(t + "/" + k.toLowerCase()); };

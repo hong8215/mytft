@@ -3189,7 +3189,11 @@ final class Panel {
         v.addView(h);
         LinearLayout b = bodyCol();
 
-        LinearLayout hc = card(b, "도움말", null);
+        // 앱 정보: 버전(1.x.y) · 마지막 업데이트(노트 맨 위 판 날짜·시각) + 업데이트 노트·주요 기능
+        LinearLayout hc = card(b, "앱 정보", null);
+        String vn = Updater.myVersionName(ctx), lu = NotesFeature.lastUpdate(ctx);
+        hc.addView(infoRow("버전", vn.isEmpty() ? String.valueOf(Updater.myVersionCode(ctx)) : "v" + vn));
+        if (!lu.isEmpty()) hc.addView(infoRow("마지막 업데이트", lu));
         LinearLayout hr = Ui.row(ctx);
         TextView un = Ui.button(ctx, "업데이트 노트");
         un.setOnClickListener(x -> notes.open(NotesFeature.NOTES, "settings"));
@@ -3197,7 +3201,7 @@ final class Panel {
         TextView fe = Ui.button(ctx, "주요 기능");
         fe.setOnClickListener(x -> notes.open(NotesFeature.FEATURES, "settings"));
         hr.addView(fe);
-        hc.addView(hr);
+        hc.addView(hr, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
 
         LinearLayout look = card(b, "화면", null);
         look.addView(settingRow("테마", Ui.THEMES, Prefs.theme, i -> { Prefs.theme = i; Prefs.dark = i <= 4; Prefs.gray = i == 3; Ui.setTheme(i); Ui.setAccent(Prefs.accent); }));
@@ -3255,7 +3259,7 @@ final class Panel {
         int bt = ctx.getResources().getIdentifier("build_time", "string", Panel.class.getPackage().getName());
         android.content.SharedPreferences vsp = Updater.sp(ctx);
         long myCode = Updater.myVersionCode(ctx), newCode = vsp.getLong("appCode", 0);
-        dc.addView(infoRow("앱 버전", myCode + (bt != 0 ? " (" + ctx.getString(bt) + ")" : "")));
+        dc.addView(infoRow("판 번호", myCode + (bt != 0 ? " (" + ctx.getString(bt) + ")" : ""))); // 업데이트 확인용 번호 (화면 버전은 위 「앱 정보」)
         // 최신 판: 마지막으로 확인한 서버 판 번호. 새 판이면 여기서도 바로 받기 (메인 화면 「새 버전」 띠를 못 봤을 때)
         dc.addView(infoRow("최신 판", newCode == 0 ? "아직 확인 안 함 · 「지금 확인」을 누르세요" : newCode > myCode ? newCode + " · 새 판이 있습니다" : newCode + " · 최신입니다"));
         if (newCode > myCode && !vsp.getString("appUrl", "").isEmpty()) {

@@ -35,6 +35,11 @@ $now = Get-Date
 $versionCode = [int]($now.ToString("yyMMdd")) * 100 + $now.Hour * 4 + [math]::Floor($now.Minute / 15)
 # 같은 15분 안에 또 배포해도 겹치지 않게: 마지막 배포 번호(app.json code)보다 작거나 같으면 +1
 try { $last = [int]((Get-Content (Join-Path $PSScriptRoot "..\app.json") -Raw -Encoding UTF8 | ConvertFrom-Json).code); if ($versionCode -le $last) { $versionCode = $last + 1 } } catch {}
+# 화면에 보이는 버전 이름 = 업데이트 노트(assets/updates.json) 맨 위 판의 ver (예: 1.3.0, 옷픽과 같은 앞.가운데.끝)
+#  versionCode 는 위 날짜·시각 번호 그대로 (업데이트 확인용). ver 가 없으면 예전처럼 데이터 날짜
+$versionName = $date
+try { $ver = ((Get-Content (Join-Path $app "src\main\assets\updates.json") -Raw -Encoding UTF8 | ConvertFrom-Json).updates[0].ver); if ($ver -match '^\d+\.\d+\.\d+$') { $versionName = $ver } } catch {}
+Write-Host "버전 $versionName (판 $versionCode)"
 
 # 앱에 넣는 데이터를 나눈 모양으로: data.json(가벼운 본 파일) + comps_detail.json(조합 상세) — tools\split.mjs
 #  data 가지에서 받은 전부 든 data.json 이면 여기서 나눔. 짝이 안 맞으면 멈춤 (상세 화면이 비는 APK 를 만들지 않게)
@@ -49,7 +54,7 @@ Write-Host "[1/5] 리소스 컴파일"
 if ($LASTEXITCODE) { throw "aapt2 compile 실패" }
 & $aapt2 link -o "$out\base.apk" -I $androidJar --manifest (Join-Path $app "src\main\AndroidManifest.xml") --rename-manifest-package com.hongsj.mytft `
     --min-sdk-version 26 --target-sdk-version 35 `
-    --version-code $versionCode --version-name $date "$out\res.zip"
+    --version-code $versionCode --version-name $versionName "$out\res.zip"
 if ($LASTEXITCODE) { throw "aapt2 link 실패" }
 
 Write-Host "[2/5] 자바 컴파일"

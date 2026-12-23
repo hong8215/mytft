@@ -231,9 +231,36 @@ final class Updater {
         } catch (Exception e) { return false; }
     }
 
-    /** 앱에 들어 있는 기본 데이터 날짜 (= 버전 이름) */
-    static String bundledDate(Context c) {
-        try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
+    private static String bundledDate;
+
+    /**
+     * 앱에 들어 있는 기본 데이터 날짜 (data.json 의 meta.date, "yyyy-MM-dd").
+     * 예전엔 버전 이름(versionName)이 곧 데이터 날짜였지만, 12-23 부터 버전 이름은 「1.3.0」 모양이라 파일에서 직접 읽음
+     */
+    static synchronized String bundledDate(Context c) {
+        if (bundledDate != null) return bundledDate;
+        String d = "";
+        try (InputStream in = c.getAssets().open("data.json")) {
+            byte[] head = new byte[512]; // meta 가 파일 맨 앞에 있음
+            int n = in.read(head);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"date\":\"(\\d{4}-\\d\\d-\\d\\d)\"").matcher(new String(head, 0, Math.max(0, n), StandardCharsets.UTF_8));
+            if (m.find()) d = m.group(1);
+        } catch (Exception ignored) {}
+        if (d.isEmpty()) { // 옛 형식 대비: 버전 이름이 날짜 모양이면 그것
+            try {
+                String vn = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+                if (vn != null && vn.matches("\\d{4}-\\d\\d-\\d\\d")) d = vn;
+            } catch (Exception ignored) {}
+        }
+        return bundledDate = d;
+    }
+
+    /** 화면에 보이는 앱 버전 (예 "1.3.0"). 버전 이름이 옛 날짜 모양이면 "" */
+    static String myVersionName(Context c) {
+        try {
+            String vn = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            return vn != null && vn.matches("\\d+\\.\\d+\\.\\d+") ? vn : "";
+        } catch (Exception e) { return ""; }
     }
 
     private static String bundledTime;

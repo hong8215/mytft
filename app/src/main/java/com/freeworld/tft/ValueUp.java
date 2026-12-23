@@ -777,6 +777,42 @@ final class ValueUp {
     }
 
     /**
+     * 조합 상세 「밸류업」(상징 없이): compute 를 상징 0개로 부른 결과 = 「같은 특성」 갈래만 남음
+     * (같은 여러 명 특성 유지 + 코스트 ↑ + 특성 단계 손해 없음, 캐리·서브캐리 그대로, 해금 조건 맞는 유닛만 — 점수 틀 W 그대로).
+     * 상징이 없으니 「다른 특성」 갈래(상징을 살려야 함)·추천 안·코스트 ↓ 바꿈은 나오지 않음. 바꿈이 없으면 null
+     */
+    static View plainCard(Panel p, Data.Comp c) {
+        Res r = compute(p.data, c, Collections.emptyList());
+        if (r.lines.isEmpty()) return null;
+        Context ctx = p.ctx;
+        LinearLayout box = Ui.col(ctx);
+        box.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(8));
+        LinearLayout hd = Ui.row(ctx);
+        hd.setGravity(Gravity.CENTER_VERTICAL);
+        hd.addView(Ui.line(ctx, "밸류업", 12, Ui.TX, true));
+        hd.addView(Ui.line(ctx, "  같은 특성 더 비싼 유닛으로 · 캐리·서브캐리 그대로 · 특성 단계 유지", 10.5f, Ui.TX3, false));
+        box.addView(hd);
+        Set<String> stars = new HashSet<>(c.stars == null ? Collections.emptyList() : Arrays.asList(c.stars));
+        int shown = 0;
+        for (Line l : r.lines) {
+            if (shown >= PER || l.down || l.outs.isEmpty() || l.why.contains("탱커 자리에 딜러")) continue; // 상징 없는 밸류업은 역할을 지키는 바꿈만
+            LinearLayout row = Ui.row(ctx);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(10), Ui.dp(5));
+            row.setBackground(Ui.round(Ui.BG2, 8));
+            // 빼는 유닛 · 넣는 유닛(파란 테두리) 아이콘
+            Widgets.IconRow ic = new Widgets.IconRow(ctx, 22, false);
+            ic.es.add(Widgets.unitEntry(p.data, l.outs.get(0), stars, null, null));
+            ic.es.add(Widgets.unitEntry(p.data, l.ins.get(0), null, null, new HashSet<>(l.ins)));
+            row.addView(ic);
+            row.addView(Ui.text(ctx, lineText(p, l, false), 12, Ui.TX, false), Ui.margins(Ui.lpw(0, -2, 1), 6, 0, 0, 0));
+            box.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+            shown++;
+        }
+        return shown == 0 ? null : box;
+    }
+
+    /**
      * 조합 상세 「상징 있을 때 밸류업」: 추천 상징(추천 상징 칸과 같은 기준, 최대 4개) 하나씩 달았을 때 첫 바꿈.
      * 바꿀 게 없는 상징만 있으면 null
      */

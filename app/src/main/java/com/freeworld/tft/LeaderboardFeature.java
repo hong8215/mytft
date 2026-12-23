@@ -74,7 +74,7 @@ final class LeaderboardFeature {
     }
     private static final Map<String, Res> cache = new HashMap<>();
     private static String loadingKey, errKey, errMsg;
-    private static boolean loadingMore;
+    private static boolean loadingMore, errMore; // errMore = 오류가 「더 보기」(2쪽 이후)에서 남
     private static int seq;
 
     private LinearLayout box;
@@ -163,14 +163,16 @@ final class LeaderboardFeature {
         return r != null && System.currentTimeMillis() - r.at < CACHE_MS ? r : null;
     }
 
-    private void ensure(boolean more) {
+    private void ensure(boolean wantMore) {
         String k = region;
         Res have = current(k);
-        if (!more && have != null) return;
+        if (!wantMore && have != null) return;
+        // 5분이 지나 받은 순위표가 버려졌으면 「더 보기」도 첫 쪽부터 (예전엔 첫 쪽을 「더 보기」로 받아 받은 시각이 0 → 곧바로 또 받음)
+        final boolean more = wantMore && have != null;
         if (k.equals(loadingKey)) return;
-        if (!more && k.equals(errKey)) return; // 오류는 「다시 시도」를 눌러야 다시
-        int page = more && have != null ? have.rows.size() / 100 + 1 : 1;
-        loadingKey = k; loadingMore = more; errKey = null; errMsg = null;
+        if (!more && k.equals(errKey) && !errMore) return; // 오류는 「다시 시도」를 눌러야 다시 (「더 보기」 오류는 첫 쪽 다시 받기를 막지 않음)
+        int page = more ? have.rows.size() / 100 + 1 : 1;
+        loadingKey = k; loadingMore = more; errKey = null; errMsg = null; errMore = false;
         int my = ++seq;
         new Thread(() -> {
             String err = null;
@@ -185,10 +187,10 @@ final class LeaderboardFeature {
                 if (my != seq) return; // 그새 지역을 바꿈
                 loadingKey = null;
                 JSONArray rs = fg == null ? null : fg.optJSONArray("summonerRankings");
-                if (fe == null && rs == null) { errKey = k; errMsg = "받은 자료를 읽지 못했습니다 (모양이 바뀌었을 수 있음)."; }
-                else if (fe != null) { errKey = k; errMsg = fe; }
+                if (fe == null && rs == null) { errKey = k; errMore = more; errMsg = "받은 자료를 읽지 못했습니다 (모양이 바뀌었을 수 있음)."; }
+                else if (fe != null) { errKey = k; errMore = more; errMsg = fe; }
                 else {
-                    Res r = more && have != null ? have : new Res();
+                    Res r = more ? have : new Res();
                     JSONObject m = fg.optJSONObject("meta");
                     if (m != null) { r.total = m.optInt("totalCount", r.total); r.updatedAt = m.optLong("updatedAt", r.updatedAt); }
                     JSONArray cs = fg.optJSONArray("summonerTierCutoffs");
@@ -269,7 +271,7 @@ final class LeaderboardFeature {
         else mineCards();
         Res r = current(k);
         if (r == null) {
-            if (k.equals(errKey)) errorBox(errMsg, () -> { errKey = null; ensure(false); draw(); });
+            if (k.equals(errKey) && !errMore) errorBox(errMsg, () -> { errKey = null; ensure(false); draw(); });
             else loadingBox("불러오는 중…");
             return;
         }
@@ -333,8 +335,10 @@ final class LeaderboardFeature {
         if (plays > 0) sb.append(" (").append(Math.round(tops * 100f / plays)).append("%)");
         LinearLayout sr = Ui.row(p.ctx);
         sr.setGravity(Gravity.CENTER_VERTICAL);
-        sr.addView(emblem(tier, o.optString("rank"), 18), Ui.margins(Ui.lp(Ui.dp(18), Ui.dp(18)), 0, 0, 4, 0));
-        sr.addView(Ui.line(p.ctx, tierName(tier), 11, tierColor(tier), true));
+        String div = o.optString("rank");
+        sr.addView(emblem(tier, div, 18), Ui.margins(Ui.lp(Ui.dp(18), Ui.dp(18)), 0, 0, 4, 0));
+        // 다이아 이하(순위표가 작은 서버)는 단계도 — 이름 검색 줄·찾은 사람 카드와 같게 「Diamond II」
+        sr.addView(Ui.line(p.ctx, tierName(tier) + (apex(tier) || div.isEmpty() ? "" : " " + div), 11, tierColor(tier), true));
         sr.addView(Ui.line(p.ctx, "  " + sb, 11, Ui.TX2, false));
         sr.setPadding(0, Ui.dp(2), 0, 0);
         nc.addView(sr);

@@ -298,7 +298,7 @@ final class RankerMine {
     private static String nm(String s) { return s == null ? "" : s.replace(" ", "").toLowerCase(Locale.ROOT); }
 
     /** 순위 탭 이름 (새 판이 있으면 점) */
-    static String tabLabel() { return badge ? LeaderboardFeature.LABEL + " ●" : LeaderboardFeature.LABEL; }
+    static String tabLabel() { return badge && !LeaderboardFeature.ID.equals(Prefs.mode) ? LeaderboardFeature.LABEL + " ●" : LeaderboardFeature.LABEL; }
 
     // ================= 조합 성향 =================
 
@@ -324,9 +324,10 @@ final class RankerMine {
         Tend t = tend(w);
         if (t.loading || t.err != null) return;
         if (t.at > 0 && System.currentTimeMillis() - t.at > LeaderboardFeature.CACHE_MS) { t.games.clear(); t.page = 0; t.end = false; t.at = 0; }
-        if (t.end || t.games.size() >= n) return;
-        t.loading = true;
         int maxPage = n / 20 + 2;
+        // 쪽 한도(maxPage)에 닿은 것은 「끝」이 아님: 20판 → 50판으로 바꾸면 한도가 늘어 더 받음 (예전엔 20판 한도에서 끝으로 표시돼 50판을 눌러도 안 받음)
+        if (t.end || t.games.size() >= n || t.page >= maxPage) return;
+        t.loading = true;
         String path = LeaderboardFeature.SUM + w.region + "/" + LeaderboardFeature.enc(w.name + "-" + w.tag);
         String known = w.puuid;
         new Thread(() -> {
@@ -351,7 +352,7 @@ final class RankerMine {
                     if (ms.length() < 20) { end = true; break; }
                 }
             } catch (Exception e) { err = e instanceof java.net.UnknownHostException ? "인터넷에 연결되어 있지 않습니다." : "최근 판을 받지 못했습니다."; }
-            final String fe = err; final int fp = page; final boolean fend = end;
+            final String fe = err; final int fp = err != null ? page - 1 : page; final boolean fend = end; // 실패한 쪽은 받은 것으로 치지 않음 (다음에 그 쪽부터)
             main.post(() -> {
                 t.loading = false;
                 if (fe != null && got.isEmpty()) t.err = fe;
@@ -359,7 +360,7 @@ final class RankerMine {
                     Set<Long> ids = new HashSet<>();
                     for (JSONObject x : t.games) ids.add(x.optLong("matchId"));
                     for (JSONObject x : got) if (ids.add(x.optLong("matchId"))) t.games.add(x);
-                    t.page = fp; t.end = fend || fp >= maxPage && t.games.size() < n; if (t.at == 0) t.at = System.currentTimeMillis();
+                    t.page = fp; t.end = fend; if (t.at == 0) t.at = System.currentTimeMillis();
                 }
                 done.run();
             });

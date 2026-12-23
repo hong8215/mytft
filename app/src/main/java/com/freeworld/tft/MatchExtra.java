@@ -124,6 +124,8 @@ final class MatchExtra {
             case "Raptors": return "칼날부리";
             case "Augment": return "증강";
         }
+        // 자료 맨 위 설명대로 roundType.type 이 PVP/PVE/Carousel 이면 공동 선택도 거기서 (예전엔 맨 위 type 만 봐서 빈칸)
+        if ("Carousel".equalsIgnoreCase(t)) return "공동 선택";
         return "PVE".equals(t) ? "크립" : "";
     }
 

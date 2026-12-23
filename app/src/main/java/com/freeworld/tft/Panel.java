@@ -2608,7 +2608,8 @@ final class Panel {
 
         if (!"custom".equals(Prefs.level)) {
             View er = embRecommend(c); if (er != null) left.addView(er);
-            View vu = ValueUp.detailCard(this, c); if (vu != null) left.addView(vu); // 상징 있을 때 밸류업 (캐리 그대로, 한 자리 바꿈)
+            View pv = ValueUp.plainCard(this, c); if (pv != null) left.addView(pv); // 밸류업 (상징 없이: 같은 특성 더 비싼 유닛, 없으면 숨김)
+            View vu =ValueUp.detailCard(this, c); if (vu != null) left.addView(vu); // 상징 있을 때 밸류업 (캐리 그대로, 한 자리 바꿈)
         }
 
         String[] boardUnits = c.units;

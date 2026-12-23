@@ -976,6 +976,7 @@ final class BuilderFeature {
         Slot s = slots.get(editIdx);
         if (s.items.size() >= MAX_ITEMS) { p.toast("아이템은 " + MAX_ITEMS + "개까지 달 수 있습니다. 단 아이템을 눌러 빼세요"); return; }
         String t = embTrait.get(it);
+        if (t != null && s.items.contains(it)) { p.toast("같은 상징은 한 챔피언에 하나만 달 수 있습니다"); return; } // 게임 규칙 (12-23 사용자)
         Data.Unit du = p.data.units.get(s.u);
         if (t != null && du != null && Arrays.asList(du.traits).contains(t)) p.toast("이미 가진 특성이라 +1 되지 않습니다");
         s.items.add(it);

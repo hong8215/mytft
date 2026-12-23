@@ -3201,7 +3201,7 @@ final class Panel {
 
         LinearLayout look = card(b, "화면", null);
         look.addView(settingRow("테마", Ui.THEMES, Prefs.theme, i -> { Prefs.theme = i; Prefs.dark = i <= 4; Prefs.gray = i == 3; Ui.setTheme(i); Ui.setAccent(Prefs.accent); }));
-        look.addView(settingRow("강조색", Ui.ACCENTS, Prefs.accent, i -> { Prefs.accent = i; Ui.setTheme(Prefs.theme); Ui.setAccent(i); }));
+        look.addView(settingRow("포인트 색", Ui.ACCENTS, Prefs.accent, i -> { Prefs.accent = i; Ui.setTheme(Prefs.theme); Ui.setAccent(i); }));
         look.addView(settingRow("글자·아이콘", new String[]{"보통", "크게", "아주 크게"}, Prefs.uiScale, i -> { Prefs.uiScale = i; Ui.setScale(i); relayout(); }));
         look.addView(settingRow("패널 크기", new String[]{"작게", "보통", "크게"}, Prefs.panelSize, i -> { Prefs.panelSize = i; relayout(); }));
         int[] ops = {80, 88, 94, 100};

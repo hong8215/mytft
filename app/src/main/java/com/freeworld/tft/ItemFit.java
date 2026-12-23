@@ -176,7 +176,7 @@ final class ItemFit {
     /**
      * owned = 가진 완성 아이템, comps = 가진 재료 → 개수
      */
-    static Res compute(Data d, Data.Comp c, List<String> owned, Map<String, Integer> comps) {
+    static synchronized Res compute(Data d, Data.Comp c, List<String> owned, Map<String, Integer> comps) {
         Res r = new Res();
         r.c = c;
         Set<String> carries = ValueUp.carries(d, c);

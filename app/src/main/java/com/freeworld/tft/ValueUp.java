@@ -447,7 +447,8 @@ final class ValueUp {
     /**
      * items = 고른 상징 아이템들
      */
-    static Res compute(Data d, Data.Comp c, List<String> items) {
+    /** synchronized: 상징 덱이 뒤 스레드에서 부르고 조합 상세는 화면 스레드에서 부름 — 데이터별 특성 표(static) 공유 */
+    static synchronized Res compute(Data d, Data.Comp c, List<String> items) {
         index(d);
         Ctx x = new Ctx();
         x.d = d; x.c = c;

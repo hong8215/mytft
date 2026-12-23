@@ -496,6 +496,9 @@ final class DeckFinderFeature {
      *  - 아이템: ItemFit 점수 (핵심 아이템 가짐·재료로 만듦 가산, 핵심 없음 감점, 초반용은 0)
      * 합이 큰 순 → 티어 → 평균 등수 순으로 10개 (「더 보기」로 10개씩 더). 카드 위에 맞는 아이템·경고, 아래에 「상징 밸류업」 칸
      */
+    /** 뒤에서 계산 중인 추천 조합의 조건 · 차례 (새로 고르면 앞 계산은 버림) */
+    private String fitLoading; private int fitSeq;
+
     private void drawFit() {
         fitBox.removeAllViews();
         if (sel.isEmpty() && mine.isEmpty()) return;
@@ -507,11 +510,30 @@ final class DeckFinderFeature {
             else parts.put(e.getKey(), e.getValue());
         }
         String key = String.join(",", es) + "|" + mineKey();
-        if (fitData != d || !key.equals(fitKey)) { fitRes = ItemFit.fits(d, es, owned, parts); fitData = d; fitKey = key; fitShown = 10; }
         String what = sel.isEmpty() ? "아이템" : mine.isEmpty() ? "상징" : "상징·아이템";
         LinearLayout t = Ui.title(p.ctx, what + "과 맞는 추천 조합", "조합 탭의 추천 조합에서 · 잘 맞는 순");
         t.setPadding(Ui.dp(4), Ui.dp(4), 0, Ui.dp(6));
         fitBox.addView(t);
+        if (fitData != d || !key.equals(fitKey)) {
+            // 조합 68개 × 밸류업 계산은 휴대폰에서 수백 ms — 화면 스레드에서 하면 상징을 누를 때 바로 안 눌림(12-23 사용자). 뒤에서 계산하고 끝나면 이 칸만 다시 그림
+            TextView wait = p.note("맞는 조합 계산 중…");
+            wait.setPadding(Ui.dp(4), 0, 0, Ui.dp(8));
+            fitBox.addView(wait);
+            if (!key.equals(fitLoading) || fitData != d) {
+                fitLoading = key;
+                int my = ++fitSeq;
+                for (String e : es) BuilderFeature.emblemTrait(d, e); // 상징 → 특성 표를 화면 스레드에서 먼저 만들어 둠 (뒤 스레드와 겹치지 않게)
+                new Thread(() -> {
+                    List<ItemFit.Fit> r = ItemFit.fits(d, es, owned, parts);
+                    main.post(() -> {
+                        if (my != fitSeq || p.data != d) return; // 그새 또 고름
+                        fitRes = r; fitData = d; fitKey = key; fitShown = 10; fitLoading = null;
+                        drawFit();
+                    });
+                }, "deck-fit").start();
+            }
+            return;
+        }
         if (fitRes.isEmpty()) {
             TextView n = p.note("고른 " + what + "과 맞는 추천 조합이 없습니다.");
             n.setPadding(Ui.dp(4), 0, 0, Ui.dp(8));

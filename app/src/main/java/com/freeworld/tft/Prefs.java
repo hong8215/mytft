@@ -71,6 +71,7 @@ final class Prefs {
         dark = sp.getBoolean("dark", true);
         gray = sp.getBoolean("gray", false);
         theme = sp.getInt("theme", !dark ? 6 : gray ? 3 : 0); // 옛 설정(dark·gray)에서 이어받음
+        dark = theme <= 4; gray = theme == 3;
         saver = sp.getBoolean("saver", false);
         opacity = sp.getInt("opacity", 100);
         keepOpen = sp.getBoolean("keepOpen", false);

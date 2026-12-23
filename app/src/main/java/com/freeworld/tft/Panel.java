@@ -3200,7 +3200,7 @@ final class Panel {
         hc.addView(hr);
 
         LinearLayout look = card(b, "화면", null);
-        look.addView(settingRow("테마", Ui.THEMES, Prefs.theme, i -> { Prefs.theme = i; Prefs.dark = i <= 3; Prefs.gray = i == 3; Ui.setTheme(i); }));
+        look.addView(settingRow("테마", Ui.THEMES, Prefs.theme, i -> { Prefs.theme = i; Prefs.dark = i <= 4; Prefs.gray = i == 3; Ui.setTheme(i); }));
         look.addView(settingRow("글자·아이콘", new String[]{"보통", "크게", "아주 크게"}, Prefs.uiScale, i -> { Prefs.uiScale = i; Ui.setScale(i); relayout(); }));
         look.addView(settingRow("패널 크기", new String[]{"작게", "보통", "크게"}, Prefs.panelSize, i -> { Prefs.panelSize = i; relayout(); }));
         int[] ops = {80, 88, 94, 100};

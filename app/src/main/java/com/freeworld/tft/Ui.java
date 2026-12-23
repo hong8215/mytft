@@ -34,7 +34,7 @@ final class Ui {
 
     /**
      * 테마 0~6: 0 다크 · 3 회색 · 6 화이트, 사이 단계는 양 끝 색을 섞음 (12-23 사용자 「다크·회색 사이 두 개, 회색·화이트 사이 두 개」).
-     * 0~3 은 밝은 글자(dark=true), 4·5 는 바탕만 회색 쪽으로 어둡게 한 화이트(어두운 글자) — 흐린 글자(TX3)·선은 바탕에 맞춰 조금 진하게
+     * 0~4 는 밝은 글자(dark=true, 4 은회색 = 회색을 한 단계 밝게), 5 연회색은 바탕을 회색 쪽으로 어둡게 한 화이트(어두운 글자)
      */
     static void setTheme(int t) {
         t = Math.max(0, Math.min(6, t));
@@ -52,12 +52,22 @@ final class Ui {
             ON_AC = t == 2 ? 0xFF0E1A2E : 0xFFFFFFFF; // 진회색은 강조색이 밝아 글자를 어둡게 (회색 테마와 같게)
             return;
         }
-        setTheme(false);
-        float f = t == 4 ? 0.42f : 0.2f; // 회색 쪽으로 섞는 정도 (은회색이 더 어두움)
         int g = 0xFF8C929C;
-        BG = mix(BG, g, f); CARD = mix(CARD, g, f * 0.8f); BG2 = mix(BG2, g, f * 1.05f); BG3 = mix(BG3, g, f * 1.1f);
-        LN = mix(LN, g, f * 1.1f); POP = mix(POP, g, f * 0.8f);
-        TX2 = mix(TX2, TX, f); TX3 = mix(TX3, TX2, f * 1.3f);
+        if (t == 4) {
+            // 은회색: 회색 테마(밝은 글자)를 한 단계 밝게 — 회색과 차이가 너무 크지 않게 (12-23 사용자)
+            setTheme(true, true);
+            float f = 0.3f;
+            BG = mix(BG, g, f); CARD = mix(CARD, g, f); BG2 = mix(BG2, g, f); BG3 = mix(BG3, g, f);
+            LN = mix(LN, g, f); POP = mix(POP, g, f);
+            TX2 = mix(TX2, TX, 0.25f); TX3 = mix(TX3, TX2, 0.35f);
+            return;
+        }
+        // 연회색: 화이트(어두운 글자)를 회색 쪽으로 어둡게 — 흐린 글자·선은 바탕에 맞춰 진하게
+        setTheme(false);
+        float f = 0.6f;
+        BG = mix(BG, g, f); CARD = mix(CARD, g, f * 0.75f); BG2 = mix(BG2, g, f * 1.05f); BG3 = mix(BG3, g, f * 1.1f);
+        LN = mix(LN, g, f * 1.1f); POP = mix(POP, g, f * 0.75f);
+        TX2 = mix(TX2, TX, 0.45f); TX3 = mix(TX3, TX2, 0.7f);
     }
 
     /** 두 색 섞기 (f=0 → a, 1 → b), 투명도 포함 */

@@ -103,7 +103,7 @@ final class CollabFeature {
         Widgets.IconRow.E e = Widgets.unitEntry(p.data, u, null, null, null);
         if (on) { e.hl = true; e.hlColor = COLOR; }
         ic.es.add(e);
-        cell.addView(ic);
+        cell.addView(ic, Ui.lp(-2, -2)); // 기본(가로 꽉 참)이면 아이콘이 칸 왼쪽에 붙고 고른 배경만 오른쪽으로 남음
         cell.setOnClickListener(x -> { if (!Prefs.collabPick.remove(u)) Prefs.collabPick.add(u); p.render(); }); // 스크롤 위치는 그대로
         return cell;
     }

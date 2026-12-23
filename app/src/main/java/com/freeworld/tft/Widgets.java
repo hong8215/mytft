@@ -182,8 +182,10 @@ final class Widgets {
                     c.drawText(e.label.length() > 2 ? e.label.substring(0, 2) : e.label, r.centerX(), r.centerY() + Ui.dp(3.5f), txt);
                 }
                 if (e.hl) {
-                    stroke.setColor(e.hlColor != 0 ? e.hlColor : Ui.AC); stroke.setStrokeWidth(Ui.dp(e.hlColor != 0 ? 2.6f : 2));
-                    r.inset(-in - Ui.dp(1), -in - Ui.dp(1));
+                    float sw = Ui.dp(e.hlColor != 0 ? 2.6f : 2);
+                    stroke.setColor(e.hlColor != 0 ? e.hlColor : Ui.AC); stroke.setStrokeWidth(sw);
+                    // 테두리는 아이콘 칸 안쪽에 그림 (바깥으로 나가면 줄 맨 왼쪽 아이콘의 테두리가 잘림)
+                    r.set(x + sw / 2, y + sw / 2, x + size - sw / 2, y + size - sw / 2);
                     c.drawRoundRect(r, rad, rad, stroke);
                 }
                 if (e.lock) drawLock(c, x + size * 0.2f, y + size * 0.2f, size * 0.36f);

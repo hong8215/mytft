@@ -108,6 +108,10 @@ final class ValueUp {
         final List<String> why = new ArrayList<>();
         /** 시너지 바꿈 · 코스트 ↓ (밸류업 아님) */
         boolean down;
+        /** 레벨업 줄(kind = "level"): 올린 레벨, 늘어난 칸에 넣는 유닛들, (8렙 넣기만일 때) 해금되면 바꿀 유닛 */
+        int lvl;
+        final List<String> adds = new ArrayList<>();
+        String addLater;
     }
     static final class Res {
         Data.Comp c;
@@ -121,6 +125,8 @@ final class ValueUp {
         final List<int[]> traits = new ArrayList<>(); // {특성 번호, 수, 단계, 올랐으면 1}
         final List<String> embUps = new ArrayList<>(); // 바꾸지 않고 상징만 달아도 오르는 특성
         final List<Line> lines = new ArrayList<>();
+        /** 레벨업 줄: 조합 레벨(유닛 수)+1 · +2 에서 늘어난 칸에 넣기(+ 기존 한 자리 바꾸기). levelUps() */
+        final List<Line> levelUp = new ArrayList<>();
     }
 
     // ================= 역할 =================
@@ -298,6 +304,7 @@ final class ValueUp {
 
     private static final class Cand {
         String u, v; List<String> nb; int[] n, L; int dr;
+        final List<String> adds = new ArrayList<>(); // 레벨업: 늘어난 칸에 넣은 유닛들
         float val, sc;            // val = 점수 틀 중 바꿈 자체 몫 (상징·단계 가치·손해 빼고), sc = 줄 점수
         boolean down, top, ban, same;
         final List<String> why = new ArrayList<>();
@@ -402,6 +409,8 @@ final class ValueUp {
             if (!x.outs.contains(u)) continue;
             for (String v : x.pool) {
                 if (B.contains(v) || removed.contains(v)) continue;
+                // 3성은 코스트가 3 이상 높은 유닛(예 1코 3성 → 4코 2성)으로만 바꿈 — 3코 3성 > 4코 2성, 시너지가 올라도 밸류업 아님
+                if (x.stars.contains(u) && x.cost(v) - x.cost(u) < 3) continue;
                 int[] n = n0.clone();
                 int[] tu = uT.get(u), tw = uT.get(v);
                 if (tu != null) for (int t : tu) n[t] -= x.w(u, t);
@@ -613,7 +622,127 @@ final class ValueUp {
         for (int i = 0; i < PER; i++) for (List<Line> gr : groups) if (i < gr.size()) r.lines.add(gr.get(i));
         if (plans[1] != null) r.lines.add(plans[1]);
         for (int i = 0; i < PER; i++) for (List<Line> gr : downs) if (i < gr.size()) r.lines.add(gr.get(i));
+        levelUps(x, r, B0, nE, LE);
         return r;
+    }
+
+    // ================= 레벨업: 레벨 = 보드 유닛 수. 한두 칸 늘었을 때 넣기(+ 바꾸기) =================
+    /** 다음 단계 넣기·바꾸기를 붙일 상위 후보 수 (넣기 후보 전부 × 풀 × 바꾸기는 너무 많아서) */
+    static final int ADD_TOP = 6;
+    /** 레벨을 몇 칸까지 올려 보나 (조합 레벨 +1 = 8렙, +2 = 9렙), 최대 레벨 */
+    static final int LV_UP = 2, LV_MAX = 10;
+
+    /** 넣는 유닛 자체 몫: 코스트·성적·이 덱에서 쓰임·캐리와 특성 공유 (score() 의 넣는 쪽 항목과 같은 가중치) */
+    private static float addVal(Ctx x, String v) {
+        float s = W.COST * x.cost(v) + W.PERF * Ctx.clamp(4.5f - x.avg(v));
+        Data.Stat sv = x.st.get(v);
+        if (sv != null) s += W.USED + W.USED_P * sv.p;
+        int[] tw = uT.get(v);
+        if (tw != null) for (int t : tw) if (x.carryTraits.contains(t)) { s += W.SHARE; break; }
+        return s;
+    }
+
+    private static boolean hardAny(Data d, List<String> us) { for (String u : us) if (hard(d, u)) return true; return false; }
+    private static boolean raised(int[] L, int[] ref) { for (int t = 0; t < L.length; t++) if (L[t] > ref[t]) return true; return false; }
+    /** (살린 상징, 단계 가치) 가 a 쪽이 실제로 더 나음 */
+    private static boolean better(Ctx x, int[] na, int[] La, int[] nb, int[] Lb) {
+        int ua = x.useful(na), ub = x.useful(nb);
+        return ua > ub || (ua == ub && x.gain(La) > x.gain(Lb) + 1e-3f);
+    }
+
+    /**
+     * 조합 레벨(유닛 수) +1·+2 (최대 10) 에서 늘어난 칸 계산. 상징(x.emb) 단 상태(nE·LE)에서 시작.
+     *  - 단계마다 넣기 후보 = 앞 단계 상위 ADD_TOP 개(해금·7코스트 빼고) × 풀(보드에 없는 유닛). 특성 단계 떨어뜨리는 것 없음.
+     *  - 「넣기만」: 특성 단계가 오르는 것 중 최선 (해금·7코스트면 같은 단계를 맞추는 바로 쓸 수 있는 넣기 먼저).
+     *  - 「넣고 바꾸기」: 넣기 상위 ADD_TOP 개 위에 singles() 한 자리 바꿈(캐리·서브캐리·특수 특성 안 뺌, 3성 규칙, 탱커 자리에 딜러 금지,
+     *    코스트 ↓ 빼고, 단계 손해 없음) — 넣기만 최선보다 실제로 더 나을 때만 (살린 상징 또는 단계 가치가 더 큼).
+     *  - +1 은 넣기만 · 넣고 바꾸기 각 한 줄, +2 는 그중 나은 것 한 줄을 +1 최선보다 더 나을 때만.
+     */
+    private static void levelUps(Ctx x, Res r, List<String> B0, int[] nE, int[] LE) {
+        if (B0.isEmpty() || B0.size() >= LV_MAX) return;
+        Cand s0 = new Cand();
+        s0.nb = B0; s0.n = nE; s0.L = LE; s0.u = "";
+        List<Cand> states = Collections.singletonList(s0);
+        Cand prevBest = s0; // 앞 레벨까지 보여 준 최선 (비교 기준)
+        for (int k = 1; k <= LV_UP && B0.size() + k <= LV_MAX; k++) {
+            int lvl = B0.size() + k;
+            // 넣기: 앞 단계 상위 상태 × 풀
+            List<Cand> adds = new ArrayList<>();
+            Set<String> keys = new HashSet<>();
+            for (Cand st : states) {
+                for (String v : x.pool) {
+                    if (st.nb.contains(v)) continue;
+                    List<String> ad = new ArrayList<>(st.adds); ad.add(v);
+                    List<String> key = new ArrayList<>(ad); Collections.sort(key);
+                    if (!keys.add(String.join(",", key))) continue;
+                    int[] n = st.n.clone();
+                    int[] tw = uT.get(v);
+                    if (tw != null) for (int t : tw) n[t] += x.w(v, t);
+                    int[] L = x.levels(n);
+                    if (x.drop(L) > 0) continue;
+                    Cand c = new Cand();
+                    c.u = ""; c.v = v; c.n = n; c.L = L; c.adds.addAll(ad);
+                    c.val = st.val + addVal(x, v);
+                    c.sc = W.EMB * x.useful(n) + W.TIER * x.gain(L) + c.val;
+                    List<String> nb = new ArrayList<>(st.nb); nb.add(v); c.nb = nb;
+                    adds.add(c);
+                }
+            }
+            Collections.sort(adds, (p1, p2) -> Float.compare(p2.sc, p1.sc));
+            // 다음 단계·바꾸기를 붙일 상위 후보 (바로 쓸 수 있는 유닛만)
+            List<Cand> topA = new ArrayList<>();
+            for (Cand c : adds) { if (topA.size() >= ADD_TOP) break; if (!hardAny(x.d, c.adds)) topA.add(c); }
+            // 넣기만: 특성 단계가 오르는 것
+            Cand bestAll = null;
+            for (Cand c : adds) if (raised(c.L, LE)) { bestAll = c; break; }
+            Cand bestA = bestAll;
+            if (bestAll != null && hardAny(x.d, bestAll.adds)) {
+                for (Cand c : adds) {
+                    if (!raised(c.L, LE) || hardAny(x.d, c.adds)) continue;
+                    boolean same = true;
+                    for (int t = 0; t < LE.length; t++) if (bestAll.L[t] > LE[t] && c.L[t] < bestAll.L[t]) same = false;
+                    if (same) { bestA = c; break; }
+                }
+            }
+            // 넣고 바꾸기
+            Cand ref = bestA != null && better(x, bestA.n, bestA.L, prevBest.n, prevBest.L) ? bestA : prevBest;
+            Cand bestS = null, bestSA = null;
+            for (Cand a : topA) {
+                for (Cand cd : singles(x, a.nb, Collections.<String>emptySet(), 0)) {
+                    if (cd.down || cd.dr > 0 || cd.why.contains("탱커 자리에 딜러")) continue;
+                    if (!better(x, cd.n, cd.L, ref.n, ref.L)) continue;
+                    cd.sc = W.EMB * x.useful(cd.n) + W.TIER * x.gain(cd.L) + a.val + cd.val;
+                    if (bestS == null || cd.sc > bestS.sc) { bestS = cd; bestSA = a; }
+                }
+            }
+            boolean aOk = bestA != null && better(x, bestA.n, bestA.L, prevBest.n, prevBest.L);
+            if (k == 1) {
+                if (aOk) r.levelUp.add(levelLine(x, lvl, bestA, bestA == bestAll ? null : bestAll, null));
+                if (bestS != null) r.levelUp.add(levelLine(x, lvl, bestSA, null, bestS));
+            } else {
+                if (bestS != null) r.levelUp.add(levelLine(x, lvl, bestSA, null, bestS));
+                else if (aOk) r.levelUp.add(levelLine(x, lvl, bestA, null, null));
+            }
+            if (bestS != null) prevBest = bestS;
+            else if (aOk) prevBest = bestA;
+            states = topA;
+            if (states.isEmpty()) break;
+        }
+    }
+
+    private static Line levelLine(Ctx x, int lvl, Cand add, Cand later, Cand sw) {
+        Line l = new Line();
+        l.kind = "level"; l.lvl = lvl;
+        l.adds.addAll(add.adds);
+        if (later != null && later.adds.size() == 1) l.addLater = later.adds.get(0);
+        Cand last = add;
+        if (sw != null) {
+            l.outs.add(sw.u); l.ins.add(sw.v); l.later.add(null);
+            l.why.add(String.join(" · ", sw.why));
+            last = sw;
+        }
+        fill(l, last.n, last.L, x, last.n);
+        return l;
     }
 
     /** 점수 순으로 넣을 챔피언이 서로 다른 것 PER 개 (해금·7코스트는 바로 쓸 수 있는 유닛 먼저). seen = 이미 나온 줄 (겹침 빼기, 여기서 더함) */
@@ -657,7 +786,8 @@ final class ValueUp {
 
     // ================= 화면 =================
 
-    /** 바꿈 한 줄 글: 「올라프 → 아리 · 1코→4코 · 4 안무가」 (+ 손해는 빨간 글씨). downMark = 앞에 「시너지 바꿈 · 코스트 ↓」 (이름표 칩이 없는 곳) */
+    /** 바꿈 한 줄 글: 「올라프 → 아리 · 1코→4코 · 4 안무가」 (+ 손해는 빨간 글씨). downMark = 앞에 「시너지 바꿈 · 코스트 ↓」·「8렙 가면」 (이름표 칩이 없는 곳).
+     *  레벨업 줄: 「+ 요릭 → 3 학살자」, 「+ 요릭, 아무무 · 바이 → 갈리오 · 2코→4코 · 5 ○○」 */
     static CharSequence lineText(Panel p, Line l, boolean downMark) {
         SpannableStringBuilder s = new SpannableStringBuilder();
         List<String> on = new ArrayList<>(), nn = new ArrayList<>();
@@ -668,8 +798,21 @@ final class ValueUp {
             s.append(DOWN_LABEL).append(" · ");
             s.setSpan(new ForegroundColorSpan(Ui.TX3), b, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
+        boolean lvUp = "level".equals(l.kind);
+        if (lvUp && downMark) {
+            int b = s.length();
+            s.append(kindLabel(l)).append(" ");
+            s.setSpan(new ForegroundColorSpan(Ui.TX3), b, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         int a = s.length();
-        s.append(String.join("·", on)).append(" → ").append(String.join("·", nn));
+        if (lvUp) {
+            // 레벨업 줄: 「+ 요릭, 아무무」(늘어난 칸에 넣기) + 「 · 바이 → 갈리오」(바꾸기)
+            List<String> an = new ArrayList<>();
+            for (String u : l.adds) an.add(p.unitName(u));
+            s.append("+ ").append(String.join(", ", an));
+            if (!l.outs.isEmpty()) s.append(" · ");
+        }
+        if (!lvUp || !l.outs.isEmpty()) s.append(String.join("·", on)).append(" → ").append(String.join("·", nn));
         s.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         // 추천 근거 (점수 틀 항목): 「1코→7코 · 안무가 유지」
         boolean keep = false;
@@ -682,7 +825,7 @@ final class ValueUp {
             s.setSpan(new ForegroundColorSpan(Ui.TX2), b, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         if (!l.ups.isEmpty()) {
-            s.append(" · ");
+            s.append(lvUp && l.outs.isEmpty() ? " → " : " · ");
             int b = s.length();
             s.append(String.join("·", l.ups));
             s.setSpan(new ForegroundColorSpan(Ui.AC), b, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -692,6 +835,10 @@ final class ValueUp {
             String lt = i < l.later.size() ? l.later.get(i) : null;
             if (lt != null) s.append(" · ").append(p.unitName(l.ins.get(i))).append(" 먼저 → 해금되면 ").append(p.unitName(lt));
             else if (hard(p.data, l.ins.get(i))) s.append(" · ").append(p.unitName(l.ins.get(i))).append(" 해금 필요");
+        }
+        if (lvUp) for (String u : l.adds) {
+            if (l.addLater != null) s.append(" · ").append(p.unitName(u)).append(" 먼저 → 해금되면 ").append(p.unitName(l.addLater));
+            else if (hard(p.data, u)) s.append(" · ").append(p.unitName(u)).append(" 해금 필요");
         }
         if (!l.loss.isEmpty()) {
             s.append("  ");
@@ -707,6 +854,7 @@ final class ValueUp {
     /** 갈래 이름표 (코스트 ↓ 바꿈은 갈래 대신 「시너지 바꿈 · 코스트 ↓」) */
     static String kindLabel(Line l) {
         if (l.down) return DOWN_LABEL;
+        if ("level".equals(l.kind)) return l.lvl + "렙 가면";
         if ("plan".equals(l.kind)) return "추천";
         if ("same".equals(l.kind)) return "같은 특성";
         if ("other".equals(l.kind)) return "다른 특성";
@@ -761,6 +909,14 @@ final class ValueUp {
             box.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 5, 0, 0));
             if (box.getChildCount() > 2 + SHOW) { row.setVisibility(View.GONE); extra.add(row); }
         }
+        // 레벨업 줄 (늘 보임): 바꿈 줄과 같은 모양, 이름표 「8렙 가면」
+        for (Line l : r.levelUp) {
+            LinearLayout row = Ui.row(ctx);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(Ui.tag(ctx, kindLabel(l), Ui.TX2), Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+            row.addView(Ui.text(ctx, lineText(p, l, false), 12, Ui.TX, false), Ui.lpw(0, -2, 1));
+            box.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 5, 0, 0));
+        }
         if (!extra.isEmpty()) {
             // 기본 SHOW 줄, 나머지는 「더 보기」
             TextView more = Ui.line(ctx, "바꿈 " + extra.size() + "개 더 보기 ▾", 11.5f, Ui.AC, true);
@@ -783,7 +939,7 @@ final class ValueUp {
      */
     static View plainCard(Panel p, Data.Comp c) {
         Res r = compute(p.data, c, Collections.emptyList());
-        if (r.lines.isEmpty()) return null;
+        if (r.lines.isEmpty() && r.levelUp.isEmpty()) return null;
         Context ctx = p.ctx;
         LinearLayout box = Ui.col(ctx);
         box.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(8));
@@ -809,7 +965,26 @@ final class ValueUp {
             box.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
             shown++;
         }
+        for (Line l : r.levelUp) { box.addView(levelRow(p, l, stars, null), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0)); shown++; }
         return shown == 0 ? null : box;
+    }
+
+    /** 조합 상세 카드의 레벨업 줄: 바꿈 줄과 같은 모양 — (상징) · 넣는 유닛(파란 테두리) · 빼는 유닛 · 넣는 유닛 아이콘 + 「8렙 가면 + …」 글 */
+    private static View levelRow(Panel p, Line l, Set<String> stars, String emblem) {
+        Context ctx = p.ctx;
+        LinearLayout row = Ui.row(ctx);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(10), Ui.dp(5));
+        row.setBackground(Ui.round(Ui.BG2, 8));
+        Widgets.IconRow ic = new Widgets.IconRow(ctx, 22, false);
+        Set<String> hl = new HashSet<>(l.adds); hl.addAll(l.ins);
+        if (emblem != null) ic.es.add(Widgets.itemEntry(p.data, emblem, null));
+        for (String u : l.adds) ic.es.add(Widgets.unitEntry(p.data, u, null, null, hl));
+        for (String u : l.outs) ic.es.add(Widgets.unitEntry(p.data, u, stars, null, null));
+        for (String u : l.ins) ic.es.add(Widgets.unitEntry(p.data, u, null, null, hl));
+        row.addView(ic);
+        row.addView(Ui.text(ctx, lineText(p, l, true), 12, Ui.TX, false), Ui.margins(Ui.lpw(0, -2, 1), 6, 0, 0, 0));
+        return row;
     }
 
     /**
@@ -834,7 +1009,11 @@ final class ValueUp {
             Data.Emb e = list.get(i);
             if (c.emblems != null && Arrays.asList(c.emblems).contains(e.item)) continue; // 조합이 원래 단 상징
             Res r = compute(p.data, c, Collections.singletonList(e.item));
-            if (r.lines.isEmpty()) continue;
+            if (r.lines.isEmpty()) {
+                // 바꿈은 없어도 레벨업(늘어난 칸)으로 밸류업이 되면 그 줄 (가장 높은 레벨 것)
+                if (!r.levelUp.isEmpty()) { box.addView(levelRow(p, r.levelUp.get(r.levelUp.size() - 1), stars(c), e.item), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0)); shown++; }
+                continue;
+            }
             Line l = r.lines.get(0);
             LinearLayout row = Ui.row(ctx);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -846,7 +1025,10 @@ final class ValueUp {
             row.addView(Ui.text(ctx, lineText(p, l, true), 12, Ui.TX, false), Ui.margins(Ui.lpw(0, -2, 1), 6, 0, 0, 0));
             box.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
             shown++;
+            if (!r.levelUp.isEmpty()) { box.addView(levelRow(p, r.levelUp.get(r.levelUp.size() - 1), stars(c), e.item), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0)); shown++; }
         }
         return shown == 0 ? null : box;
     }
+
+    private static Set<String> stars(Data.Comp c) { return new HashSet<>(c.stars == null ? Collections.emptyList() : Arrays.asList(c.stars)); }
 }

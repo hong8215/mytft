@@ -34,8 +34,11 @@ import java.util.Set;
  *
  * 자료에서 쓰는 것 (게임 지식 대신)
  *  - 특성 수 = 조합 유닛 + 상징(그 특성 +1). K/DA 는 별 합 (조합 stars = 3성, 나머지 2성, 상징 +2 — 스미치 계산과 같음).
- *    단계 = BuilderFeature.level. 1명 단계(bp 1 — 가렌 「신스웨이브」 같은 단독·고유 특성, 1 하트스틸 등)는 셈에서 뺌(lv) →
- *    단독 특성이 사라져도 손해·「특성 유지」 판단에 안 들어감 (점수 0).
+ *    단계 = BuilderFeature.level. 고유 특성(bp 가 [1] 하나뿐 — 가렌 「신스웨이브」 같은 단독 특성)의 1명 단계는 셈에서 뺌(lv) →
+ *    사라져도 손해·「특성 유지」 판단에 안 들어감 (점수 0). bp 가 1로 시작하고 위 단계도 있는 특성(R&B [1,2], 하트스틸 [1,3,5,7,7])은
+ *    1명도 단계로 셈 → 잃으면 손해, 얻으면 가치 (12-24 사용자: R&B 는 1명만 있어도 쓸 만함).
+ *  - 두 칸 유닛(TWO_SLOT, 내셔 남작): 조합 자료에 두 번 들어간 것은 하나로 줄이고, 레벨 = 칸 합(두 칸 유닛 2, 나머지 1).
+ *    바꾸기는 칸 수가 같은 것끼리만(바론 ↔ 1칸 유닛 바꾸지 않음 — 칸이 남거나 모자람). 레벨업에서만 빈 칸 1개 + 1명 빼고 바론 넣기 허용.
  *  - 역할(role): 유닛 자료에 역할 칸이 없음(data.json units = 이름·코스트·특성뿐). 그래서 아이템으로 판정:
  *      아이템 분류 = 게임 자료 아이템 능력치 줄(Item.stat). 체력·방어력·마법 저항력·내구력이 공격력·주문력·공격 속도·치명타·피해 증폭·흡혈보다 많으면 탱커 아이템,
  *        반대면 딜 아이템, 같으면 모름 (상징·능력치 없는 아이템은 모름).
@@ -125,7 +128,7 @@ final class ValueUp {
         final List<int[]> traits = new ArrayList<>(); // {특성 번호, 수, 단계, 올랐으면 1}
         final List<String> embUps = new ArrayList<>(); // 바꾸지 않고 상징만 달아도 오르는 특성
         final List<Line> lines = new ArrayList<>();
-        /** 레벨업 줄: 조합 레벨(유닛 수)+1 · +2 에서 늘어난 칸에 넣기(+ 기존 한 자리 바꾸기). levelUps() */
+        /** 레벨업 줄: 조합 레벨(보드 칸 합, 바론 2칸)+1 · +2 에서 늘어난 칸에 넣기(+ 기존 한 자리 바꾸기). levelUps() */
         final List<Line> levelUp = new ArrayList<>();
     }
 
@@ -233,11 +236,19 @@ final class ValueUp {
 
     private static Integer idx(String t) { return t == null ? null : tIdx.get(t.toLowerCase(Locale.ROOT)); }
 
-    /** 셈에 넣는 단계 (1명 단계는 0 — 단독·고유 특성은 잃어도 손해 아님) */
+    /** 셈에 넣는 단계. 고유 특성(bp [1] 하나뿐)의 1명 단계는 0 — 잃어도 손해 아님.
+     *  bp 가 1로 시작하고 위 단계도 있는 특성(R&B [1,2], 하트스틸 [1,3,5,7,7])은 1명 단계도 셈 (잃으면 손해, 얻으면 가치) */
     private static int lv(int t, int n) {
         int l = BuilderFeature.level(tBp[t], n);
-        return l > 0 && tBp[t][l - 1] > 1 ? l : 0;
+        return l > 0 && (tBp[t][l - 1] > 1 || multi(t)) ? l : 0;
     }
+
+    /** 두 칸 차지하는 유닛 (보드 칸 2개). 지금은 내셔 남작 하나 — 스미치 계산(SmeechFeature.slotsOf)과 같은 유닛 */
+    static final Set<String> TWO_SLOT = new HashSet<>(Collections.singletonList("DA_BaronNashor19"));
+    /** 유닛 하나가 차지하는 보드 칸 수 */
+    static int slots(String u) { return TWO_SLOT.contains(u) ? 2 : 1; }
+    /** 보드 칸 합 = 레벨 */
+    static int slots(List<String> b) { int s = 0; for (String u : b) s += slots(u); return s; }
 
     /** 여러 명 특성 (bp 최댓값 > 1) */
     private static boolean multi(int t) { return maxBp(t) > 1; }
@@ -400,8 +411,12 @@ final class ValueUp {
         return b == null ? best : b;
     }
 
-    /** 한 자리 바꿈 후보 (점수 틀 몫 val·분류까지). 단계가 하나도 안 오르면 바꿈 자체 몫(코스트·성적 등)이 나아질 때만 */
-    private static List<Cand> singles(Ctx x, List<String> B, Set<String> removed, int maxDrop) {
+    /** 한 자리 바꿈 후보 (점수 틀 몫 val·분류까지). 단계가 하나도 안 오르면 바꿈 자체 몫(코스트·성적 등)이 나아질 때만.
+     *  칸 수가 같은 바꿈만 (바론 ↔ 1칸 유닛 안 바꿈) */
+    private static List<Cand> singles(Ctx x, List<String> B, Set<String> removed, int maxDrop) { return singles(x, B, removed, maxDrop, 0); }
+
+    /** delta = 넣는 유닛 칸 − 빼는 유닛 칸 (레벨업에서 빈 칸 1개일 때 1 — 1칸 유닛 빼고 바론 넣기) */
+    private static List<Cand> singles(Ctx x, List<String> B, Set<String> removed, int maxDrop, int delta) {
         List<Cand> r = new ArrayList<>();
         int[] n0 = x.count(B, x.emb);
         int[] L0 = x.levels(n0);
@@ -411,6 +426,7 @@ final class ValueUp {
             boolean mainTank = ruRole.r == R_TANK && ruRole.items3;
             for (String v : x.pool) {
                 if (B.contains(v) || removed.contains(v)) continue;
+                if (slots(v) - slots(u) != delta) continue; // 두 칸 유닛: 칸 수 맞는 바꿈만
                 // 3성은 코스트가 3 이상 높은 유닛(예 1코 3성 → 4코 2성)으로만 바꿈 — 3코 3성 > 4코 2성, 시너지가 올라도 밸류업 아님
                 if (x.stars.contains(u) && x.cost(v) - x.cost(u) < 3) continue;
                 // 메인 탱커(아이템 3개 단 탱커)는 더 비싼 탱커로만 바꿈 — 예 가렌(4코) → 라칸(7코)은 밸류업, 같은 값 탱커·딜러로는 안 바꿈
@@ -483,7 +499,8 @@ final class ValueUp {
         x.emb = toArr(all);
 
         List<String> B0 = new ArrayList<>();
-        for (String u : c.units) if (d.units.containsKey(u)) B0.add(u);
+        // 두 칸 유닛(바론)이 조합 자료에 두 번 들어간 경우가 있음 → 하나로 (특성도 한 번만 셈). 레벨은 칸 합 slots(B0)
+        for (String u : c.units) if (d.units.containsKey(u) && !(TWO_SLOT.contains(u) && B0.contains(u))) B0.add(u);
         int[] n0 = x.count(B0, x.ce);
         x.base = x.levels(n0);
         // 특수 조건 특성: 계산 단계 ≠ 조합 자료 단계. 핵심 특성: 이름이 조합 이름에 든 것 + 조합 자료 단계 색이 가장 높은 것
@@ -630,7 +647,7 @@ final class ValueUp {
         return r;
     }
 
-    // ================= 레벨업: 레벨 = 보드 유닛 수. 한두 칸 늘었을 때 넣기(+ 바꾸기) =================
+    // ================= 레벨업: 레벨 = 보드 칸 합(두 칸 유닛 2). 한두 칸 늘었을 때 넣기(+ 바꾸기) =================
     /** 다음 단계 넣기·바꾸기를 붙일 상위 후보 수 (넣기 후보 전부 × 풀 × 바꾸기는 너무 많아서) */
     static final int ADD_TOP = 6;
     /** 레벨을 몇 칸까지 올려 보나 (조합 레벨 +1 = 8렙, +2 = 9렙), 최대 레벨 */
@@ -655,27 +672,33 @@ final class ValueUp {
     }
 
     /**
-     * 조합 레벨(유닛 수) +1·+2 (최대 10) 에서 늘어난 칸 계산. 상징(x.emb) 단 상태(nE·LE)에서 시작.
-     *  - 단계마다 넣기 후보 = 앞 단계 상위 ADD_TOP 개(해금·7코스트 빼고) × 풀(보드에 없는 유닛). 특성 단계 떨어뜨리는 것 없음.
+     * 조합 레벨(보드 칸 합 — 바론은 2칸) +1·+2 (최대 10) 에서 늘어난 칸 계산. 상징(x.emb) 단 상태(nE·LE)에서 시작.
+     *  - 단계마다 넣기 = 출발 상태(처음 보드 + 앞 단계들 상위 ADD_TOP 개, 해금·7코스트 빼고) × 풀(보드에 없는 유닛) 중 칸이 그 레벨에 딱 맞는 것.
+     *    그래서 바론(2칸)은 +2 에서 처음 보드에 넣기로만 (+1 에선 빈 칸 1개라 못 넣음). 특성 단계 떨어뜨리는 것 없음.
      *  - 「넣기만」: 특성 단계가 오르는 것 중 최선 (해금·7코스트면 같은 단계를 맞추는 바로 쓸 수 있는 넣기 먼저).
-     *  - 「넣고 바꾸기」: 넣기 상위 ADD_TOP 개 위에 singles() 한 자리 바꿈(캐리·서브캐리·특수 특성 안 뺌, 3성 규칙, 탱커 자리에 딜러 금지,
-     *    코스트 ↓ 빼고, 단계 손해 없음) — 넣기만 최선보다 실제로 더 나을 때만 (살린 상징 또는 단계 가치가 더 큼).
+     *  - 「넣고 바꾸기」: 이 레벨에 꽉 찬 넣기 상위 ADD_TOP 개 위에 singles() 한 자리 바꿈(칸 수 같은 것끼리, 캐리·서브캐리·특수 특성 안 뺌, 3성 규칙,
+     *    탱커 자리에 딜러 금지, 코스트 ↓ 빼고, 단계 손해 없음) + 빈 칸이 1개 남은 출발 상태에서 「1칸 유닛 빼고 바론 넣기」 —
+     *    넣기만 최선보다 실제로 더 나을 때만 (살린 상징 또는 단계 가치가 더 큼). 바론을 빼고 1칸 유닛을 넣는 바꿈은 안 함(칸이 남음).
      *  - +1 은 넣기만 · 넣고 바꾸기 각 한 줄, +2 는 그중 나은 것 한 줄을 +1 최선보다 더 나을 때만.
      */
     private static void levelUps(Ctx x, Res r, List<String> B0, int[] nE, int[] LE) {
-        if (B0.isEmpty() || B0.size() >= LV_MAX) return;
+        int base = slots(B0);
+        if (B0.isEmpty() || base >= LV_MAX) return;
         Cand s0 = new Cand();
         s0.nb = B0; s0.n = nE; s0.L = LE; s0.u = "";
-        List<Cand> states = Collections.singletonList(s0);
+        List<Cand> from = new ArrayList<>(); // 출발 상태: 처음 보드 + 앞 단계 상위 넣기들 (칸 합은 slots(nb))
+        from.add(s0);
         Cand prevBest = s0; // 앞 레벨까지 보여 준 최선 (비교 기준)
-        for (int k = 1; k <= LV_UP && B0.size() + k <= LV_MAX; k++) {
-            int lvl = B0.size() + k;
-            // 넣기: 앞 단계 상위 상태 × 풀
+        for (int k = 1; k <= LV_UP && base + k <= LV_MAX; k++) {
+            int lvl = base + k;
+            // 넣기: 출발 상태 × 풀, 넣은 뒤 칸 합이 lvl 에 딱 맞는 것
             List<Cand> adds = new ArrayList<>();
             Set<String> keys = new HashSet<>();
-            for (Cand st : states) {
+            for (Cand st : from) {
+                int free = lvl - slots(st.nb);
+                if (free <= 0) continue;
                 for (String v : x.pool) {
-                    if (st.nb.contains(v)) continue;
+                    if (slots(v) != free || st.nb.contains(v)) continue;
                     List<String> ad = new ArrayList<>(st.adds); ad.add(v);
                     List<String> key = new ArrayList<>(ad); Collections.sort(key);
                     if (!keys.add(String.join(",", key))) continue;
@@ -708,11 +731,14 @@ final class ValueUp {
                     if (same) { bestA = c; break; }
                 }
             }
-            // 넣고 바꾸기
+            // 넣고 바꾸기: 꽉 찬 넣기(빈 칸 0, 칸 수 같은 바꿈) + 빈 칸 1개 남은 출발 상태(1칸 빼고 바론 넣기)
             Cand ref = bestA != null && better(x, bestA.n, bestA.L, prevBest.n, prevBest.L) ? bestA : prevBest;
+            List<Cand> swFrom = new ArrayList<>(topA);
+            for (Cand st : from) if (lvl - slots(st.nb) == 1) swFrom.add(st);
             Cand bestS = null, bestSA = null;
-            for (Cand a : topA) {
-                for (Cand cd : singles(x, a.nb, Collections.<String>emptySet(), 0)) {
+            for (Cand a : swFrom) {
+                int delta = lvl - slots(a.nb);
+                for (Cand cd : singles(x, a.nb, Collections.<String>emptySet(), 0, delta)) {
                     if (cd.down || cd.dr > 0 || cd.why.contains("탱커 자리에 딜러")) continue;
                     if (!better(x, cd.n, cd.L, ref.n, ref.L)) continue;
                     cd.sc = W.EMB * x.useful(cd.n) + W.TIER * x.gain(cd.L) + a.val + cd.val;
@@ -729,8 +755,7 @@ final class ValueUp {
             }
             if (bestS != null) prevBest = bestS;
             else if (aOk) prevBest = bestA;
-            states = topA;
-            if (states.isEmpty()) break;
+            from.addAll(topA);
         }
     }
 
@@ -813,8 +838,8 @@ final class ValueUp {
             // 레벨업 줄: 「+ 요릭, 아무무」(늘어난 칸에 넣기) + 「 · 바이 → 갈리오」(바꾸기)
             List<String> an = new ArrayList<>();
             for (String u : l.adds) an.add(p.unitName(u));
-            s.append("+ ").append(String.join(", ", an));
-            if (!l.outs.isEmpty()) s.append(" · ");
+            // 넣기 없이 바꾸기만(빈 칸 1개에 1칸 유닛 빼고 바론 넣기)이면 「+ 」 없이
+            if (!an.isEmpty()) { s.append("+ ").append(String.join(", ", an)); if (!l.outs.isEmpty()) s.append(" · "); }
         }
         if (!lvUp || !l.outs.isEmpty()) s.append(String.join("·", on)).append(" → ").append(String.join("·", nn));
         s.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

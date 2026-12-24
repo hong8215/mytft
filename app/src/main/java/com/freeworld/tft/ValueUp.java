@@ -407,10 +407,14 @@ final class ValueUp {
         int[] L0 = x.levels(n0);
         for (String u : B) {
             if (!x.outs.contains(u)) continue;
+            Role ruRole = x.role(u);
+            boolean mainTank = ruRole.r == R_TANK && ruRole.items3;
             for (String v : x.pool) {
                 if (B.contains(v) || removed.contains(v)) continue;
                 // 3성은 코스트가 3 이상 높은 유닛(예 1코 3성 → 4코 2성)으로만 바꿈 — 3코 3성 > 4코 2성, 시너지가 올라도 밸류업 아님
                 if (x.stars.contains(u) && x.cost(v) - x.cost(u) < 3) continue;
+                // 메인 탱커(아이템 3개 단 탱커)는 더 비싼 탱커로만 바꿈 — 예 가렌(4코) → 라칸(7코)은 밸류업, 같은 값 탱커·딜러로는 안 바꿈
+                if (mainTank && !(x.cost(v) > x.cost(u) && globalRole(x.d, v).r != R_DEAL)) continue;
                 int[] n = n0.clone();
                 int[] tu = uT.get(u), tw = uT.get(v);
                 if (tu != null) for (int t : tu) n[t] -= x.w(u, t);

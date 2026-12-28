@@ -445,7 +445,12 @@ final class MatchExtra {
             List<String[]> list = new ArrayList<>();
             String region = m.region;
             if ("lobby".equals(src)) {
-                if (m.data == null) { box.addView(p.note(m.loading ? "판 상세 불러오는 중…" : "판 상세를 먼저 불러와야 합니다.")); return; }
+                if (m.data == null) {
+                    // 판 상세를 못 받았으면 「다시 시도」 (지우면 다시 그릴 때 loadMatch 가 다시 받음) (12-28 사용자)
+                    if (m.err != null && !m.loading) LeaderboardFeature.errorBox(p, box, m.err, () -> { m.err = null; refresh.run(); });
+                    else box.addView(p.note(m.loading ? "판 상세 불러오는 중…" : "판 상세를 먼저 불러와야 합니다."));
+                    return;
+                }
                 JSONArray ps = m.data.optJSONArray("participants");
                 if (ps != null) for (int i = 0; i < ps.length(); i++) {
                     JSONObject pt = ps.optJSONObject(i); if (pt == null) continue;
@@ -475,7 +480,8 @@ final class MatchExtra {
                     c.addView(p.hscroll(pick), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
                 }
                 final RankerMine.Id fme = me;
-                if (!liveLoading && liveAt == 0) findLive(fme, refresh);
+                // 찾은 지 2분 지났으면 다시 찾음 (몇 시간 전 결과를 계속 보여 주던 것) (12-28 사용자)
+                if (!liveLoading && (liveAt == 0 || System.currentTimeMillis() - liveAt > 2 * 60_000L)) findLive(fme, refresh);
                 if (liveLoading) { c.addView(p.note("진행 중 게임 찾는 중… (lolchess 관전 자료)")); return; }
                 if (liveMsg != null) c.addView(p.note(liveMsg));
                 TextView again = Ui.button(p.ctx, "다시 찾기");

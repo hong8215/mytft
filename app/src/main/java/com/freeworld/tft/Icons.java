@@ -17,7 +17,8 @@ final class Icons {
     private static java.io.File dl; // 내려받은 아이콘 폴더
     private static java.io.File tint; // 등급 색으로 칠해 둔 증강 아이콘 (캐시 폴더 — 한 번 칠하면 다음부터 읽기만)
     private static final Set<String> missing = java.util.Collections.synchronizedSet(new HashSet<>()); // 미리 풀기 스레드와 같이 씀
-    private static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(12 * 1024 * 1024) {
+    // 16MB: 아이콘 전체를 펼치면 약 13.9MB 라 12MB 면 화면을 오갈 때 다시 읽었음 (12-28 사용자)
+    private static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(16 * 1024 * 1024) {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
     };
 

@@ -92,9 +92,10 @@ final class BuilderFeature {
 
     // ================= 상징 아이템 → 특성 =================
 
-    private static Data embFor;
-    private static final Map<String, String> embTrait = new HashMap<>();
-    private static final Map<String, Integer> poolTraitN = new HashMap<>(); // 특성별 챔피언 수 (특수 특성 알아보기용)
+    // 뒤 스레드(조합 찾기·가치 계산)와 화면이 함께 쓰는 표: 새 표를 따로 다 만든 뒤 한 번에 바꿔 끼움 — 읽는 쪽은 늘 완성된 표만 봄 (12-28 사용자)
+    private static volatile Data embFor;
+    private static volatile Map<String, String> embTrait = new HashMap<>();
+    private static volatile Map<String, Integer> poolTraitN = new HashMap<>(); // 특성별 챔피언 수 (특수 특성 알아보기용)
 
     /**
      * 상징 아이템이 주는 특성. 1) 데이터의 조합별 상징 통계(아이템, 특성) 짝을 씀 — 특성 이름이 챔피언 쪽과 대소문자만 다르면
@@ -103,9 +104,17 @@ final class BuilderFeature {
      */
     private static void buildEmblems(Data d) {
         if (embFor == d) return;
-        embFor = d;
-        embTrait.clear();
-        poolTraitN.clear();
+        synchronized (BuilderFeature.class) { // 두 스레드가 같이 만들지 않게 (12-28 사용자)
+            if (embFor == d) return;
+            Map<String, String> et = new HashMap<>();
+            Map<String, Integer> pn = new HashMap<>();
+            buildEmblems(d, et, pn);
+            embTrait = et; poolTraitN = pn;
+            embFor = d; // 표를 다 바꾼 뒤에 표시 (먼저 하면 다른 스레드가 빈 표를 씀)
+        }
+    }
+
+    private static void buildEmblems(Data d, Map<String, String> embTrait, Map<String, Integer> poolTraitN) {
         Set<String> used = new HashSet<>();
         for (String u : d.unitInfo.keySet()) {
             Data.Unit du = d.units.get(u);

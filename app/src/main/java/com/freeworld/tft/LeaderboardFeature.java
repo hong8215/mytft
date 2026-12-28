@@ -111,7 +111,10 @@ final class LeaderboardFeature {
     private static final Map<String, Names> names = new HashMap<>();
 
     /** 데이터를 내릴 때 (OverlayService.releaseData): 찾아 둔 사람·이름 검색 결과를 버림. 상세 화면에 띄운 사람(pick)은 남김 */
-    static void dropCache() { people.clear(); names.clear(); }
+    static void dropCache() { people.clear(); names.clear(); keepPick(); }
+
+    /** 상세에 띄운 사람은 목록에 다시 넣음: 빠져 있으면 새 판 확인(onNewGames)이 못 찾아 새 판이 반영 안 됐음 (12-28 사용자) */
+    private static void keepPick() { if (pick != null) people.put(Who.key(pick.region, pick.name, pick.tag), pick); }
     static final String BY_NAME = "https://tft.dakgg.io/api/v1/summoners-by-riotid/";
 
     /** 판 상세 (한 판의 8명) */
@@ -470,7 +473,10 @@ final class LeaderboardFeature {
 
     private void errorBox(String msg, Runnable retry) { errorBox(box, msg, retry); }
 
-    private void errorBox(LinearLayout parent, String msg, Runnable retry) {
+    private void errorBox(LinearLayout parent, String msg, Runnable retry) { errorBox(p, parent, msg, retry); }
+
+    /** 실패 상자 — 로비 정찰(MatchExtra)도 같은 모양으로 씀 (12-28 사용자) */
+    static void errorBox(Panel p, LinearLayout parent, String msg, Runnable retry) {
         LinearLayout c = Ui.col(p.ctx);
         c.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10));
         c.setBackground(Ui.round((Ui.BAD & 0x00FFFFFF) | 0x1C000000, 8));
@@ -507,7 +513,7 @@ final class LeaderboardFeature {
         String k = Who.key(r, n, t);
         Who w = people.get(k);
         if (w == null) {
-            if (people.size() > 60) people.clear(); // 끝없이 찾아도 메모리가 늘지 않게
+            if (people.size() > 60) { people.clear(); keepPick(); } // 끝없이 찾아도 메모리가 늘지 않게 (상세에 띄운 사람은 남김, 12-28 사용자)
             w = new Who(); w.region = r; w.name = n; w.tag = t;
             people.put(k, w);
         }
@@ -955,8 +961,8 @@ final class LeaderboardFeature {
         nr.addView(Ui.line(p.ctx, " #" + o.optString("tagLine"), 11, Ui.TX3, false));
         nc.addView(nr);
         LinearLayout sr = Ui.row(p.ctx);
-        boolean apex = "MASTER".equals(tier) || "GRANDMASTER".equals(tier) || "CHALLENGER".equals(tier);
-        sr.addView(Ui.line(p.ctx, tier.isEmpty() ? "랭크 기록 없음" : tierName(tier) + (apex || rank.isEmpty() ? "" : " " + rank), 11, tier.isEmpty() ? Ui.TX3 : tierColor(tier), true));
+        // 상세와 같은 표기 (12-28 사용자)
+        sr.addView(Ui.line(p.ctx, tier.isEmpty() ? "랭크 기록 없음" : tierLabel(tier, rank), 11, tier.isEmpty() ? Ui.TX3 : tierColor(tier), true));
         if (board && o.optInt("_rank") > 0) sr.addView(Ui.line(p.ctx, "  " + String.format(Locale.ROOT, "%,d위", o.optInt("_rank")), 11, Ui.TX2, false));
         else if (o.optInt("summonerLevel") > 0) sr.addView(Ui.line(p.ctx, "  레벨 " + o.optInt("summonerLevel"), 11, Ui.TX2, false));
         sr.setPadding(0, Ui.dp(2), 0, 0);
@@ -1015,15 +1021,14 @@ final class LeaderboardFeature {
             plays = o.optInt("plays"); wins = o.optInt("wins"); tops = o.optInt("tops"); rk = w.boardRank;
         }
         if (tier.isEmpty()) return new String[]{"이번 시즌 랭크 기록 없음", "", "", "", ""};
-        boolean apex = "MASTER".equals(tier) || "GRANDMASTER".equals(tier) || "CHALLENGER".equals(tier);
-        String tn = tierName(tier) + (apex || rank.isEmpty() ? "" : " " + rank);
+        String tn = tierLabel(tier, rank); // 상세와 같은 함수: 「배치 전」 등 같은 표기 (12-28 사용자)
         StringBuilder sb = new StringBuilder();
         if (plays > 0) {
             sb.append("시즌 ").append(plays).append("판");
             if (avg != null && !avg.isEmpty()) sb.append(" · 평균 ").append(avg);
             sb.append(" · 1등 ").append(wins).append(" · 순방 ").append(tops).append(" (").append(Math.round(tops * 100f / plays)).append("%)");
         }
-        if (pct >= 0) sb.append(sb.length() > 0 ? " · " : "").append("상위 ").append(pct < 0.01 ? "0.01" : String.format(Locale.ROOT, pct < 1 ? "%.2f" : "%.1f", pct)).append("%");
+        if (pct >= 0) sb.append(sb.length() > 0 ? " · " : "").append(topPct(pct)); // 상세와 같은 「상위 3.863%」 (12-28 사용자)
         return new String[]{tn, lpv < 0 ? "" : String.format(Locale.ROOT, "%,d LP", lpv), rk > 0 ? String.format(Locale.ROOT, "%,d위", rk) : "", sb.toString(), tier};
     }
 
@@ -1739,13 +1744,16 @@ final class LeaderboardFeature {
         RankerMine.Id f = RankerMine.fav(p.ctx, w);
         LinearLayout r = Ui.row(p.ctx);
         TextView fb = Ui.chip(p.ctx, f != null ? "★ 즐겨찾기" : "☆ 즐겨찾기", f != null);
-        fb.setOnClickListener(x -> { RankerMine.toggleFav(p.ctx, w); drawDetail(); });
+        fb.setOnClickListener(x -> {
+            if (f == null && nameLoading(w)) { p.toast("불러오는 중입니다 · 다 받은 뒤 다시 눌러 주세요"); return; } // 입력한 소문자 이름 그대로 저장되던 것 (12-28 사용자)
+            RankerMine.toggleFav(p.ctx, w); drawDetail();
+        });
         r.addView(fb, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
         if (f != null && !me) {
             TextView ab = Ui.chip(p.ctx, f.al ? "🔔 새 판 알림 켬" : "🔕 새 판 알림", f.al);
             ab.setOnClickListener(x -> {
                 RankerMine.toggleAlert(p.ctx, w);
-                if (!f.al) p.toast("화면이 켜져 있을 때 15분마다 새 판을 확인합니다");
+                if (!f.al) p.toast(Prefs.saver ? "절전 모드라 패널을 열 때만 새 판을 확인합니다" : "화면이 켜져 있을 때 15분마다 새 판을 확인합니다"); // 절전 모드면 15분 반복 확인을 안 함 (12-28 사용자)
                 drawDetail();
             });
             r.addView(ab, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
@@ -1753,12 +1761,18 @@ final class LeaderboardFeature {
         TextView mb = Ui.chip(p.ctx, me ? "내 아이디에서 빼기" : "내 아이디로", me);
         mb.setOnClickListener(x -> {
             if (me) { RankerMine.removeMine(p.ctx, RankerMine.idOf(w).key()); p.toast("내 아이디에서 뺐습니다"); }
+            else if (nameLoading(w)) { p.toast("불러오는 중입니다 · 다 받은 뒤 다시 눌러 주세요"); return; } // 입력한 소문자 이름 그대로 저장되던 것 (12-28 사용자)
             else if (RankerMine.addMine(p.ctx, w)) p.toast("내 아이디로 정했습니다 · 순위 탭 맨 위에 보이고 새 판을 알려 줍니다");
             else { p.toast("내 아이디는 " + RankerMine.MAX_MINE + "개까지입니다 · 설정 「내 아이디」에서 지운 뒤 다시"); return; }
             drawDetail();
         });
         r.addView(mb);
         dbox.addView(p.hscroll(r), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+    }
+
+    /** 아직 진짜 이름(대소문자)을 못 받음: 받는 중이거나 받기 전 — 이때 저장하면 입력한 글자 그대로 남음 (12-28 사용자) */
+    private static boolean nameLoading(Who w) {
+        return (w.showName == null || w.showName.isEmpty()) && w.profile == null && w.boardRow == null && w.err == null && !w.notFound;
     }
 
     private static final int[] TEND_NS = {20, 50};

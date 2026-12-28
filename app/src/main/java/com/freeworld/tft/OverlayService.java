@@ -539,10 +539,20 @@ public class OverlayService extends Service {
         ui.removeCallbacks(releaseData);
         ui.removeCallbacks(autoInstall);
         lastPanelUseMs = System.currentTimeMillis();
-        if (hidden != null) { panel = hidden; hidden = null; panel.show(); }
-        else { panel = new Panel(this); panel.open(); }
+        // 「다른 앱 위에 표시」 권한을 끈 뒤 버블·알림 「열기」를 누르면 창을 못 붙여 앱이 꺼졌음: 안내하고 서비스를 정리 (12-28 사용자)
+        if (!Settings.canDrawOverlays(this)) { overlayDenied(); return; }
+        try {
+            if (hidden != null) { panel = hidden; hidden = null; panel.show(); }
+            else { panel = new Panel(this); panel.open(); }
+        } catch (RuntimeException e) { panel = null; overlayDenied(); return; }
         // 패널을 열 때 새 앱 판을 가볍게 확인 (3분에 한 번까지). version.json 의 데이터가 지금 것보다 새로우면 데이터도 받음
         Updater.checkApp(this, () -> { if (panel != null) panel.render(); }, onData);
+    }
+
+    /** 창을 못 붙임(권한 꺼짐 등): 안내 후 버블 서비스 끔 (12-28 사용자) */
+    private void overlayDenied() {
+        android.widget.Toast.makeText(this, "MyTFT: 「다른 앱 위에 표시」 권한이 꺼져 있어 버블을 닫았어요. 앱에서 권한을 켠 뒤 다시 시작하세요", android.widget.Toast.LENGTH_LONG).show();
+        stopSelf();
     }
 
     void closePanel() {

@@ -32,9 +32,10 @@ final class ProfileViews {
         return -1;
     }
 
-    /** 격자선 이름: 「실버 4」, 마스터 위는 「마스터 200」 */
+    /** 격자선 이름: 「Silver 4」, 마스터 위는 「Master 200」 — 아래 눈금(LeaderboardFeature.tierName)과 같은 영어로 (12-28 사용자) */
     static String levelName(int v) {
-        if (v >= MASTER_BASE) return v == MASTER_BASE ? "마스터" : "마스터 " + (v - MASTER_BASE);
+        String m = LeaderboardFeature.tierName("MASTER");
+        if (v >= MASTER_BASE) return v == MASTER_BASE ? m : m + " " + (v - MASTER_BASE);
         int i = Math.max(0, Math.min(TIERS.length - 1, v / 400));
         int r = (v % 400) / 100;
         return LeaderboardFeature.tierName(TIERS[i]) + " " + (4 - r);

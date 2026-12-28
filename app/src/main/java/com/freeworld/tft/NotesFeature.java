@@ -42,6 +42,9 @@ final class NotesFeature {
 
     NotesFeature(Panel p) { this.p = p; }
 
+    /** 휴대폰 뒤로 가기도 머리줄 ‹ 와 같은 화면으로 (12-28 사용자) */
+    static String backTo() { return backTo; }
+
     static boolean isScreen(String s) { return NOTES.equals(s) || FEATURES.equals(s); }
 
     /** 화면 열기 (from = 머리줄 ‹ 로 돌아갈 화면: settings / list) */

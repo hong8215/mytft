@@ -383,7 +383,9 @@ export function convertRewards(raw, ctx) {
   const names = raw.names || {};
   const keys = Object.keys(names).sort((a, b) => b.length - a.length);
   if (keys.length) {
-    const re = new RegExp(`(?<![A-Za-z])(${keys.join("|")})(?![A-Za-z])`, "g");
+    // 이름에 ( + . 같은 정규식 특수문자가 섞이면 회차 전체가 실패했음: 글자 그대로 찾게 처리 (12-28 사용자)
+    const esc = (k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(?<![A-Za-z])(${keys.map(esc).join("|")})(?![A-Za-z])`, "g");
     const fix = (v) => v.replace(re, (k) => names[k]);
     const walk = (o) => {
       if (Array.isArray(o)) return o.forEach(walk);

@@ -111,6 +111,8 @@ final class TierEmblem {
                     if (!tmp.renameTo(f)) tmp.delete();
                 }
                 got = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                // 그림이 아닌 응답(오류 쪽 등)을 저장했으면 계속 색 원만 보였음: 지워서 다음에 다시 받게 (12-28 사용자)
+                if (got == null) f.delete();
             } catch (Throwable ignored) {}
             final Bitmap fb = got;
             main.post(() -> {

@@ -180,7 +180,7 @@ final class Panel {
 
     private String drawKey() {
         return Prefs.rank + "|" + Prefs.rankSel + "|" + Prefs.period + "|" + Ui.density + "|" + Ui.scale + "|" + Prefs.theme + "/" + Prefs.accent + "|" + Prefs.opacity
-                + "|" + Updater.sp(ctx).getLong("appCode", 0) + "|" + Updater.sp(ctx).getString("noticeId", ""); // 닫혀 있는 동안 새 앱 판·공지가 들어오면 다시 그려 「새 버전」 띠가 보이게
+                + "|" + Updater.sp(ctx).getLong("appCode", 0) + "|" + Updater.sp(ctx).getString("noticeId", "") + "|" + RankerMine.badge; // 순위 탭 「●」: 닫혀 있는 동안 새 판이 생겨도 다시 그림 (12-28 사용자) / 닫혀 있는 동안 새 앱 판·공지가 들어오면 다시 그려 「새 버전」 띠가 보이게
     }
 
     /** 닫기: 만든 화면은 그대로 두고 창에서만 뗌 (OverlayService 가 보관했다가 show 로 다시 붙임) */
@@ -341,6 +341,7 @@ final class Panel {
     private void back() {
         if (focusable) { hideKeyboard(); return; }
         if ("list".equals(Prefs.screen)) { svc.closePanel(); return; }
+        if (NotesFeature.isScreen(Prefs.screen)) { Prefs.screen = NotesFeature.backTo(); render(); return; } // 업데이트 노트·주요 기능: 화면 ‹ 와 같은 곳(설정 또는 목록)으로 (12-28 사용자)
         itemAug.goBack(); // 쌓인 화면이 있으면 그리로, 없으면 목록
     }
 

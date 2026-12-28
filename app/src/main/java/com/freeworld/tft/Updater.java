@@ -490,7 +490,8 @@ final class Updater {
                 sp.edit().putLong("lastCheckMs", System.currentTimeMillis()).apply();
             } catch (Exception e) {
                 log("fail " + e);
-                msg = "업데이트 확인 실패: 인터넷 연결을 확인하세요";
+                // 인터넷 문제(IOException)만 「인터넷 연결」, 받은 자료가 안 맞으면 그렇게 (12-28 사용자)
+                msg = e instanceof java.io.IOException ? "업데이트 확인 실패: 인터넷 연결을 확인하세요" : "업데이트 확인 실패: 받은 데이터가 맞지 않습니다 (잠시 뒤 다시 시도)";
             }
             sp.edit().putString("lastResult", msg).apply();
             log("done changed=" + changed + " " + msg);
@@ -530,17 +531,22 @@ final class Updater {
         JSONArray icons = ver.optJSONArray("icons");
         Set<String> need = new HashSet<>();
         AssetManager am = app.getAssets();
-        int got = 0;
+        int got = 0, iconFail = 0;
         for (int i = 0; icons != null && i < icons.length(); i++) {
             String p = icons.getString(i); // 예: u/da_ashe19
             need.add(p);
             File f = new File(iconDir(app), p + ".webp");
             if (f.exists() || inAssets(am, p)) continue;
             f.getParentFile().mkdirs();
-            write(f, get(BASE + "icons/" + p + ".webp"));
-            got++;
+            // 아이콘 하나를 못 받아도 데이터 받기 전체를 실패시키지 않음: 건너뛰고 다음 확인 때 다시 받음.
+            // 임시 파일에 다 쓴 뒤 이름을 바꿔, 받다 끊긴 반쪽 파일이 「이미 있음」으로 남지 않게 (12-28 사용자)
+            try {
+                File it = new File(f.getParentFile(), f.getName() + ".tmp");
+                write(it, get(BASE + "icons/" + p + ".webp"));
+                if (!it.renameTo(f)) { it.delete(); throw new Exception("저장 실패"); }
+                got++;
+            } catch (Exception e) { iconFail++; log("icon fail " + p + " " + e); }
         }
-        clean(iconDir(app), iconDir(app), need);
         // 조합 상세를 먼저 바꿈 (본 파일이 바뀌기 전에 짝이 준비되게). 전부 든 data.json 이면 옛 상세 파일은 지움
         File df = detailFile(app);
         if (detail != null) {
@@ -554,6 +560,8 @@ final class Updater {
         File dst = dataFile(app);
         if (dst.exists()) dst.delete();
         if (!tmp.renameTo(dst)) throw new Exception("저장 실패");
+        // 더 이상 안 쓰는 아이콘은 새 데이터로 바꾼 뒤에 지움 (먼저 지우면 교체 실패 때 옛 데이터의 아이콘이 빠짐) (12-28 사용자)
+        clean(iconDir(app), iconDir(app), need);
         // 3) 랭크별 통계 (없거나 실패해도 데이터는 그대로 씀)
         boolean rk = false;
         if (ver.optBoolean("ranks")) rk = fetchRanks(app, remote);
@@ -567,7 +575,7 @@ final class Updater {
         } else cleanPeriods(app, -1);
         sp.edit().putString("fileDate", remote).putString("fileTime", gotTime).apply();
         Data.reset();
-        msg = "데이터를 최신으로 바꿨습니다 (" + ver.optString("patch") + " 패치 · " + remote + (gotTime.isEmpty() ? "" : " " + gotTime) + (got > 0 ? " · 새 아이콘 " + got + "개" : "") + ")" + pmsg;
+        msg = "데이터를 최신으로 바꿨습니다 (" + ver.optString("patch") + " 패치 · " + remote + (gotTime.isEmpty() ? "" : " " + gotTime) + (got > 0 ? " · 새 아이콘 " + got + "개" : "") + (iconFail > 0 ? " · 아이콘 " + iconFail + "개는 다음에 받음" : "") + ")" + pmsg;
         return msg;
     }
 
@@ -622,10 +630,16 @@ final class Updater {
                         while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
                         body = new String(bo.toByteArray(), StandardCharsets.UTF_8);
                     }
-                } else {
+                    // 깨진 파일(받다 끊김 등)을 영구히 쓰던 것: 읽을 수 없으면 지우고 아래에서 다시 받음 (12-28 사용자)
+                    if (!readable(name, body)) { log("fetchKept broken " + name); f.delete(); body = null; }
+                }
+                if (body == null) {
                     byte[] b = get(BASE + name);
                     body = new String(b, StandardCharsets.UTF_8);
-                    write(f, b);
+                    if (!readable(name, body)) throw new Exception("읽을 수 없는 파일");
+                    File t = new File(f.getPath() + ".tmp"); // 다 쓴 뒤 이름 바꿈 — 반쪽 파일이 남지 않게 (12-28 사용자)
+                    write(t, b);
+                    if (!t.renameTo(f)) t.delete();
                 }
             } catch (Exception e) {
                 log("fetchKept fail " + name + " " + e);
@@ -634,6 +648,12 @@ final class Updater {
             final String bd = body, er = err;
             main.post(() -> done.run(bd, er));
         }, "fw-patchnote").start();
+    }
+
+    /** .json 파일이면 JSON 으로 읽히는지 (지난 패치 파일 깨짐 확인) (12-28 사용자) */
+    private static boolean readable(String name, String body) {
+        if (!name.endsWith(".json")) return true;
+        try { new org.json.JSONTokener(body).nextValue(); return true; } catch (Exception e) { return false; }
     }
 
     private static byte[] get(String url) throws Exception {

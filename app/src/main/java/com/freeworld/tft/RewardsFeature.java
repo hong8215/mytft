@@ -234,7 +234,16 @@ final class RewardsFeature {
         card.setBackground(Ui.round(Ui.CARD, 10));
         card.setGravity(Gravity.TOP); // 단계 글자는 묶음 맨 위 (가운데에 뜨면 어느 보상과 짝인지 헷갈림)
         boolean only = rows.length() == 1;
-        card.addView(stepLabel(label, !only), new LinearLayout.LayoutParams(Ui.dp(STEP_W), -2));
+        TextView sl = stepLabel(label, !only);
+        // 단계 이름이 왼쪽 칸(62dp)에 안 들어가면(세라핀 「인디 → 떠오르는 별」) 두 줄로 꺾지 않고 카드 맨 위 한 줄로, 보상은 그 아래 전체 폭 (12-28 사용자)
+        boolean wide = sl.getPaint().measureText(label) > Ui.dp(STEP_W - 4);
+        if (wide) {
+            card.setOrientation(LinearLayout.VERTICAL);
+            sl.setMinHeight(0);
+            sl.setSingleLine(true);
+            sl.setPadding(0, 0, 0, Ui.dp(6));
+            card.addView(sl, Ui.lp(-1, -2));
+        } else card.addView(sl, new LinearLayout.LayoutParams(Ui.dp(STEP_W), -2));
         LinearLayout right = Ui.col(p.ctx);
         for (int i = 0; i < rows.length(); i++) {
             JSONArray rw = rows.optJSONArray(i);
@@ -245,7 +254,7 @@ final class RewardsFeature {
             line.addView(rwd == null ? new View(p.ctx) : grid(rwd), Ui.lpw(0, -2, 1));
             right.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 6, 0, 0));
         }
-        card.addView(right, Ui.lpw(0, -2, 1));
+        card.addView(right, wide ? Ui.lp(-1, -2) : Ui.lpw(0, -2, 1));
         return card;
     }
 
@@ -700,7 +709,7 @@ final class RewardsFeature {
             lp.bottomMargin = Ui.dp(2); // IconRow 아래 여백 2dp 위 = 아이콘 오른쪽 아래 모서리
             fr.addView(x, lp);
         }
-        c.addView(fr);
+        c.addView(fr, Ui.lp(-2, -2)); // 아이콘 크기만큼만 — 기본(칸 폭 전체)이면 아이콘이 왼쪽에 붙고 「x2」가 칸 오른쪽 끝으로 감 (12-28 사용자)
         TextView nm = Ui.text(p.ctx, rewardName(o), 10.5f, Ui.TX2, false);
         nm.setGravity(Gravity.CENTER_HORIZONTAL);
         nm.setSingleLine(true); // 「같은 코스트 3장」이 두 줄로 갈라져 읽기 힘듦(12-22) → 한 줄, 넘치면 글자 크기를 줄임

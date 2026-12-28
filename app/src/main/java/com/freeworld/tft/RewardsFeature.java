@@ -39,6 +39,7 @@ final class RewardsFeature {
      * 글자 크기 배율과 칸 폭(Ui.dp)이 같이 커져 「보통·크게·아주 크게」 모두 같은 비율: 가장 긴 낱말(「스테이지」 13.5sp 약 57dp)도 한 줄에 들어가고,
      * 「1,000,000 블링」처럼 긴 이름은 낱말 사이에서 두 줄로 내려감
      */
+    private static final int STEP_MAX = 150; // 단계 이름 칸을 넓혀도 여기까지 (보상 격자 자리 남기기, 12-28 사용자)
     private static final int STEP_W = 62; // 12-22 오후: 72 → 62, 보상 이름 한 줄 자리
 
     /** 이번 데이터에서 보상표 탭을 보일지: 시즌 기능 목록에 있고 표 자료도 있을 때만 */
@@ -175,17 +176,19 @@ final class RewardsFeature {
             // 「제목 + 확률/보상 표」(하이퍼팝 5 열광, True Damage 30 블링 …) → 원래 보상표처럼 단계 카드 한 장
             JSONObject nx = i + 1 < bl.length() ? bl.optJSONObject(i + 1) : null;
             if (b.has("h") && nx != null && isPctTable(nx.optJSONObject("tb"))) {
-                body.addView(stepCard(b.optString("t"), nx.optJSONObject("tb").optJSONArray("rows")), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+                String st = b.optString("t");
+                body.addView(stepCard(st, nx.optJSONObject("tb").optJSONArray("rows"), labelW(st)), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
                 i++;
                 continue;
             }
             // 「목표 점수/보상」처럼 왼쪽이 단계인 2칸 표 → 줄마다 단계 카드
             if (b.has("tb") && isStepTable(b.optJSONObject("tb"))) {
                 JSONArray rws = b.optJSONObject("tb").optJSONArray("rows");
+                int lw = stepW(rws); // 한 표 안의 카드들은 같은 칸 폭 — 보상 시작 줄이 맞게
                 for (int k = 0; k < rws.length(); k++) {
                     JSONArray rw = rws.optJSONArray(k);
                     JSONArray one = new JSONArray().put(new JSONArray().put(new JSONArray()).put(rw.optJSONArray(1)));
-                    body.addView(stepCard(cellText(rw.optJSONArray(0)), one), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+                    body.addView(stepCard(cellText(rw.optJSONArray(0)), one, lw), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
                 }
                 continue;
             }
@@ -228,22 +231,35 @@ final class RewardsFeature {
     }
 
     /** 원래 보상표 단계 카드: 왼쪽 단계 이름, 오른쪽 확률별 보상 (확률이 100% 한 줄뿐이면 확률 글은 뺌) */
-    private View stepCard(String label, JSONArray rows) {
+    private View stepCard(String label, JSONArray rows) { return stepCard(label, rows, Ui.dp(STEP_W)); }
+
+    /** 단계 이름 칸 폭: 표의 이름이 모두 62dp 에 들어가면 62dp, 아니면 가장 긴 이름이 한 줄로 들어가는 폭 (세라핀 「인디 → 떠오르는 별 | 보상」 한 줄, 12-28 사용자) */
+    private int stepW(JSONArray rws) {
+        TextView probe = stepLabel("", false);
+        float mx = 0;
+        for (int k = 0; rws != null && k < rws.length(); k++) {
+            JSONArray rw = rws.optJSONArray(k);
+            if (rw != null) mx = Math.max(mx, probe.getPaint().measureText(cellText(rw.optJSONArray(0))));
+        }
+        int need = (int) Math.ceil(mx) + Ui.dp(10); // 오른쪽 여백 4dp + 넉넉히
+        return Math.min(Ui.dp(STEP_MAX), Math.max(Ui.dp(STEP_W), need));
+    }
+
+    /** 단계 이름 하나의 칸 폭 (「같은 코스트 3장」 처럼 62dp 에서 2~4줄로 꺾이던 이름도 한 줄로, 단 STEP_MAX 까지) */
+    private int labelW(String label) {
+        int need = (int) Math.ceil(stepLabel("", false).getPaint().measureText(label)) + Ui.dp(10);
+        return Math.min(Ui.dp(STEP_MAX), Math.max(Ui.dp(STEP_W), need));
+    }
+
+    private View stepCard(String label, JSONArray rows, int leftW) {
         LinearLayout card = Ui.row(p.ctx);
         card.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(8), Ui.dp(9));
         card.setBackground(Ui.round(Ui.CARD, 10));
         card.setGravity(Gravity.TOP); // 단계 글자는 묶음 맨 위 (가운데에 뜨면 어느 보상과 짝인지 헷갈림)
         boolean only = rows.length() == 1;
         TextView sl = stepLabel(label, !only);
-        // 단계 이름이 왼쪽 칸(62dp)에 안 들어가면(세라핀 「인디 → 떠오르는 별」) 두 줄로 꺾지 않고 카드 맨 위 한 줄로, 보상은 그 아래 전체 폭 (12-28 사용자)
-        boolean wide = sl.getPaint().measureText(label) > Ui.dp(STEP_W - 4);
-        if (wide) {
-            card.setOrientation(LinearLayout.VERTICAL);
-            sl.setMinHeight(0);
-            sl.setSingleLine(true);
-            sl.setPadding(0, 0, 0, Ui.dp(6));
-            card.addView(sl, Ui.lp(-1, -2));
-        } else card.addView(sl, new LinearLayout.LayoutParams(Ui.dp(STEP_W), -2));
+        // 넓힌 칸에 들어가면 한 줄 (STEP_MAX 를 넘는 아주 긴 이름만 꺾임)
+        card.addView(sl, new LinearLayout.LayoutParams(leftW, -2));
         LinearLayout right = Ui.col(p.ctx);
         for (int i = 0; i < rows.length(); i++) {
             JSONArray rw = rows.optJSONArray(i);
@@ -254,7 +270,7 @@ final class RewardsFeature {
             line.addView(rwd == null ? new View(p.ctx) : grid(rwd), Ui.lpw(0, -2, 1));
             right.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 6, 0, 0));
         }
-        card.addView(right, wide ? Ui.lp(-1, -2) : Ui.lpw(0, -2, 1));
+        card.addView(right, Ui.lpw(0, -2, 1));
         return card;
     }
 
@@ -313,6 +329,13 @@ final class RewardsFeature {
         card.setBackground(Ui.round(Ui.CARD, 10));
         boolean probTable = n == 2 && head != null && head.length() == 2 && "확률".equals(head.optString(0));
         if (probTable) {
+            // 머리줄 오른쪽이 「보상」이 아니면(재결합 공연 「보상 10 가치」·「보상 16 가치」) 두 표를 가르는 글이 그것뿐 → 카드 맨 위 작은 제목으로 (12-28 사용자)
+            String h1 = head.optString(1);
+            if (!h1.isEmpty() && !"보상".equals(h1)) {
+                TextView ht = Ui.line(p.ctx, h1, 11, Ui.TX3, true);
+                ht.setPadding(0, 0, 0, Ui.dp(3));
+                card.addView(ht);
+            }
             for (int i = 0; i < rows.length(); i++) {
                 JSONArray r = rows.optJSONArray(i);
                 LinearLayout line = Ui.row(p.ctx);
@@ -343,6 +366,26 @@ final class RewardsFeature {
         if (wide) colW = 72;
         // 「이름 | 긴 설명」 두 칸 표(예: 두루마리 | 효과): 이름 칸 104dp, 나머지는 설명
         boolean nameDesc = !wide && n == 2 && longCol[1];
+        // 칸마다 가장 넓은 보상 칩 폭(px): 칩은 한 줄이라 칸이 좁으면 「2코스트 챔…」·「무작위 조합 아…」처럼 잘림
+        // (챔피언 공중 보급·예상된 예상 밖의 결과·치트 코드·트위스티드 페이트 특수 패) → 그 칸만 칩 폭까지 넓히고, 넘치면 가로로 밀기 (12-28 사용자)
+        int[] need = new int[n];
+        for (int i = 0; rows != null && i < rows.length(); i++) for (int k = 0; k < n; k++) {
+            JSONArray c = rows.optJSONArray(i).optJSONArray(k);
+            if (c == null || (c.length() == 1 && c.optJSONObject(0).has("s"))) continue; // 글자 칸은 줄바꿈되니 그대로
+            for (int j = 0; j < c.length(); j++) {
+                JSONObject o = c.optJSONObject(j);
+                View pv = o.has("s") ? Ui.line(p.ctx, o.optString("s"), 12, Ui.TX2, false) : chip(o);
+                pv.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                need[k] = Math.max(need[k], pv.getMeasuredWidth());
+            }
+        }
+        int availPx = Ui.dp(avail), gapPx = Ui.dp(GAP);
+        int nameW = Math.max(Ui.dp(104), need[0]);
+        if (nameDesc && nameW + gapPx + need[1] > availPx) nameDesc = false;
+        int[] colPx = new int[n];
+        int sum = gapPx * Math.max(0, n - 1);
+        for (int k = 0; k < n; k++) { colPx[k] = Math.max(Ui.dp(colW), need[k]); sum += colPx[k]; }
+        if (!nameDesc && sum > availPx) wide = true;
         LinearLayout grid = Ui.col(p.ctx);
         if (head != null && head.length() > 0) {
             LinearLayout hr = Ui.row(p.ctx);
@@ -350,7 +393,7 @@ final class RewardsFeature {
             for (int k = 0; k < n; k++) {
                 TextView t = Ui.text(p.ctx, head.optString(k), 11, Ui.TX3, false);
                 t.setGravity(colGravity(k, longCol));
-                hr.addView(t, colLp(k, n, colW, GAP, nameDesc));
+                hr.addView(t, colLp(k, n, colPx, GAP, nameDesc, nameW));
             }
             grid.addView(hr);
         }
@@ -370,7 +413,7 @@ final class RewardsFeature {
                     if (k > 0 && longCol[k]) t.setLineSpacing(0, 1.2f);
                     cell = t;
                 } else cell = parts(c, false);
-                line.addView(cell, colLp(k, n, colW, GAP, nameDesc));
+                line.addView(cell, colLp(k, n, colPx, GAP, nameDesc, nameW));
             }
             grid.addView(line);
         }
@@ -380,9 +423,10 @@ final class RewardsFeature {
 
     private static int colGravity(int k, boolean[] longCol) { return k == 0 || longCol[k] ? Gravity.START : Gravity.CENTER_HORIZONTAL; }
 
-    private static LinearLayout.LayoutParams colLp(int k, int n, int colW, int gap, boolean nameDesc) {
-        if (nameDesc) return k == 0 ? Ui.margins(Ui.lp(Ui.dp(104), -2), 0, 0, gap, 0) : Ui.lpw(0, -2, 1);
-        return Ui.margins(Ui.lp(Ui.dp(colW), -2), 0, 0, k < n - 1 ? gap : 0, 0);
+    /** 칸 폭은 px: 칸마다 다를 수 있음 (보상 칩이 넓은 칸만 넓힘, 12-28 사용자) */
+    private static LinearLayout.LayoutParams colLp(int k, int n, int[] colPx, int gap, boolean nameDesc, int nameW) {
+        if (nameDesc) return k == 0 ? Ui.margins(Ui.lp(nameW, -2), 0, 0, gap, 0) : Ui.lpw(0, -2, 1);
+        return Ui.margins(Ui.lp(colPx[k], -2), 0, 0, k < n - 1 ? gap : 0, 0);
     }
 
     /** 「이름 + 조건」 칸이 있는 표 (예: 트위스티드 페이트 특수 패) → 원래 보상표처럼 줄마다 카드:
@@ -667,7 +711,7 @@ final class RewardsFeature {
         for (Object[] sg : segs) {
             @SuppressWarnings("unchecked") List<JSONObject> l = (List<JSONObject>) sg[1];
             if (sg[0] != null) {
-                TextView h = Ui.line(p.ctx, (String) sg[0], 11, Ui.TX3, true);
+                TextView h = Ui.text(p.ctx, (String) sg[0], 11, Ui.TX3, true); // 줄바꿈 허용: 한 줄이면 「트위스티드 페이트 3~5장 보유 시 보상…」으로 잘림 (12-28 사용자)
                 h.setPadding(0, out.getChildCount() == 0 ? 0 : Ui.dp(6), 0, Ui.dp(3));
                 out.addView(h);
             }
@@ -685,8 +729,11 @@ final class RewardsFeature {
     private View connectorCell(String s, boolean starRoom) {
         TextView t = Ui.line(p.ctx, s, 11, Ui.TX3, true);
         t.setGravity(Gravity.CENTER);
-        t.setMinHeight(Ui.dp(ICON_ROW_H + (starRoom ? 8 : 0)));
-        return t;
+        // 격자가 칸을 줄 높이(아이콘 + 아래 이름)로 늘려서, 글자만 두면 「OR」가 아이콘 가운데보다 아래(이름 쪽)에 뜸
+        // → 아이콘 줄 높이 상자에 담아 위에 붙임, 별 자리가 있으면 그만큼 내림 (더블 업 선물 무기고, 12-28 사용자)
+        LinearLayout c = Ui.col(p.ctx);
+        c.addView(t, Ui.margins(Ui.lp(-1, Ui.dp(ICON_ROW_H)), 0, starRoom ? 8 : 0, 0, 0));
+        return c;
     }
 
     /** 보상 한 칸 (격자): 아이콘 + 「x개수」 + 아래 이름 */

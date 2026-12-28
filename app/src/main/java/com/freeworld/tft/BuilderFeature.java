@@ -817,7 +817,10 @@ final class BuilderFeature {
         c.addView(list, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 0));
         List<String> us = p.unitOrder(); // 유닛 탭과 같은 순서 (코스트 → 이름), 데이터당 한 번만 정렬
         // 챔피언을 담을 때마다 초상화 94칸을 새로 만들던 것을, 이 목록 안에서는 만든 칸을 다시 쓰고 파란 테두리만 바꿈
-        Map<String, Widgets.IconRow> cells = new HashMap<>();
+        // 빌더 전체를 다시 그릴 때(처음 담기·판 바꾸기 등)도 같은 데이터·화면 크기·테마면 만든 칸을 그대로 씀 (예전엔 지역 변수라 94칸을 새로) (12-28 사용자)
+        String cellKey = System.identityHashCode(data) + "|" + System.identityHashCode(ctx) + "|" + Ui.density + "|" + Ui.scale + "|" + Prefs.theme + "/" + Prefs.accent;
+        if (!cellKey.equals(poolCellsKey)) { poolCells.clear(); poolCellsKey = cellKey; }
+        Map<String, Widgets.IconRow> cells = poolCells;
         p.tierRefresh = () -> {
             list.removeAllViews();
             Set<String> mine = mine();
@@ -851,6 +854,10 @@ final class BuilderFeature {
             if (shown == 0) list.addView(p.note("조건에 맞는 챔피언이 없습니다."));
         };
     }
+
+    /** 챔피언 고르기 칸 (유닛 → 초상 칸)과 만든 기준(데이터·화면 크기·테마) — 빌더를 다시 그려도 다시 씀 (12-28 사용자) */
+    private final Map<String, Widgets.IconRow> poolCells = new HashMap<>();
+    private String poolCellsKey;
 
     private void addUnit(String u) {
         if (slots.size() >= MAX) { p.toast("최대 " + MAX + "칸까지 담을 수 있습니다"); return; }

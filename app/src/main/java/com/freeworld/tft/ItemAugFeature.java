@@ -34,19 +34,39 @@ final class ItemAugFeature {
     /** 떠나온 화면 하나: 무엇을 보고 있었는지 + 스크롤 위치 */
     private static final class Snap {
         String screen, compId, tab, level, embPick, unitPick, itemPick, augPick; int boardPick;
+        String mode;     // 떠날 때의 탭 (증강 상세 → 보상표 탭처럼 탭이 바뀌는 이동에서 뒤로 가면 원래 탭으로) (12-28 사용자)
         int scrollY = -1, listPos = -1, listTop;
         Object ranker;   // 순위 탭 상세: (사람, 판) — LeaderboardFeature.snapshot/restore
     }
     private static final List<Snap> stack = new ArrayList<>();
 
+    /**
+     * 상세에서 목록 화면의 탭으로 건너뛴 경우(증강 상세 「보상표 보기」) 그 탭 이름: 이 탭 목록에 있는 동안은 쌓인 것을 두고
+     * 뒤로 가기로 떠나온 상세로 돌아감. 다른 탭을 누르면 예전처럼 비움 (12-28 사용자)
+     */
+    private static String listBack;
+
     /** 목록으로 돌아갔으면 쌓인 것을 비움 (Panel.render 에서 부름) */
-    static void clearStack() { stack.clear(); }
+    static void clearStack() { stack.clear(); listBack = null; }
+
+    /** 목록 화면이지만 상세에서 건너뛰어 온 탭이라 쌓인 것을 지켜야 하는지 (12-28 사용자) */
+    static boolean listBackHere() { return listBack != null && listBack.equals(Prefs.mode) && !stack.isEmpty(); }
+
+    /** 증강 상세 → 그 증강의 보상표 (보상표 탭 · 증강 보상표 · 그 항목). 뒤로 가기 = 증강 상세 (12-28 사용자) */
+    void openRewardPage(String pageId) {
+        if (pageId == null || pageId.isEmpty()) return;
+        push();
+        Prefs.mode = RewardsFeature.ID; Prefs.rewardSide = "augment"; Prefs.rewardTab = pageId; Prefs.screen = "list";
+        listBack = RewardsFeature.ID;
+        p.render();
+    }
 
     /** 지금 화면을 쌓음 (다른 화면으로 가기 직전에) */
     void push() {
         Snap s = new Snap();
         s.screen = Prefs.screen; s.compId = Prefs.compId; s.tab = Prefs.tab; s.level = Prefs.level; s.embPick = Prefs.embPick;
         s.boardPick = Prefs.boardPick; s.unitPick = Prefs.unitPick; s.itemPick = itemPick; s.augPick = augPick;
+        s.mode = Prefs.mode;
         s.ranker = LeaderboardFeature.snapshot();
         View sc = firstScroller(p.rootView());
         if (sc instanceof ScrollView) s.scrollY = sc.getScrollY();
@@ -66,6 +86,8 @@ final class ItemAugFeature {
         Snap s = stack.remove(stack.size() - 1);
         Prefs.screen = s.screen; Prefs.compId = s.compId; Prefs.tab = s.tab; Prefs.level = s.level; Prefs.embPick = s.embPick;
         Prefs.boardPick = s.boardPick; Prefs.unitPick = s.unitPick; itemPick = s.itemPick; augPick = s.augPick;
+        if (s.mode != null) Prefs.mode = s.mode; // 탭이 바뀌는 이동(보상표 보기)에서 돌아오면 원래 탭 (12-28 사용자)
+        listBack = null;
         LeaderboardFeature.restore(s.ranker);
         p.render();
         // 조합 상세 「선택지」 탭은 왼쪽 목록이 스스로 위치를 지킴(keptScroll), 조합 목록은 Prefs.listPos 로 지킴
@@ -341,6 +363,13 @@ final class ItemAugFeature {
         LinearLayout dc = p.card(b, "설명", at != null ? "티어는 전문가 티어표" : null);
         dc.addView(p.note(da.desc.isEmpty() ? "이 데이터에는 설명이 없습니다. 새 데이터를 받으면 보입니다." : da.desc));
         if (s == null) dc.addView(p.note("증강 통계(평균 등수 등)는 지금 받지 못해 설명만 보여 줍니다."), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+        // 이 증강의 보상표가 있으면(보상표 · 증강 보상표 항목 중 아이콘이 이 증강) 바로 가기 단추 (12-28 사용자)
+        String rp = RewardsFeature.augPageId(d, api);
+        if (rp != null) {
+            TextView go = Ui.button(p.ctx, "보상표 보기");
+            go.setOnClickListener(x -> openRewardPage(rp));
+            dc.addView(go, Ui.margins(Ui.lp(-2, -2), 0, 8, 0, 0));
+        }
 
         // 프로가 이 증강을 등급표에 넣은 덱 (조합 상세 「프로 증강 & 팁」과 같은 자료)
         List<Data.Comp> cs = new ArrayList<>();

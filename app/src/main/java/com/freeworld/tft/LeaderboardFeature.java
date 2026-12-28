@@ -1128,25 +1128,64 @@ final class LeaderboardFeature {
         drawDetail();
     }
 
+    /**
+     * 상세 카드별 칸 (즐겨찾기 줄 · 시즌 종합 · 티어 변화 · 다른 모드 · 통계 · 조합 성향 · 최근 판)과 각 칸을 마지막으로 그린 조건.
+     * 예전엔 프로필·게임·종합·티어 기록 응답이 하나 올 때마다 상세 전체를 지우고 다시 그림 → 조건이 바뀐 칸만 다시 그림.
+     * 조건 글자에는 그 카드가 읽는 값(받은 자료 객체·받는 중·오류·고른 칩)을 모두 넣음 — 빠뜨리면 그 칸이 안 바뀌니 카드를 고치면 여기도 (12-28 사용자)
+     */
+    private static final int SLOT_N = 7;
+    private final LinearLayout[] slots = new LinearLayout[SLOT_N];
+    private final String[] slotSig = new String[SLOT_N];
+    private LinearLayout slotsFor;
+    private Who slotsWho;
+
+    private static String id(Object o) { return o == null ? "-" : Integer.toHexString(System.identityHashCode(o)); }
+
+    /** 칸 i 의 조건이 그대로면 두고, 바뀌었으면 그 칸만 비우고 draw 로 다시 (카드 함수들은 dbox 에 붙이므로 잠깐 칸으로 바꿔 둠) (12-28 사용자) */
+    private void slot(int i, String sig, Runnable draw) {
+        if (sig.equals(slotSig[i])) return;
+        LinearLayout root = dbox;
+        slots[i].removeAllViews();
+        slotSig[i] = null;
+        dbox = slots[i];
+        try { draw.run(); } finally { dbox = root; }
+        slotSig[i] = sig;
+    }
+
     private void drawDetail() {
         Who w = pick;
         if (w == null || dbox == null) return;
-        dbox.removeAllViews();
-        mineButtons(w);
+        if (slotsFor != dbox || slotsWho != w) { // 새 상세 화면(또는 다른 사람): 칸을 새로 만듦 (12-28 사용자)
+            dbox.removeAllViews();
+            for (int i = 0; i < SLOT_N; i++) { slots[i] = Ui.col(p.ctx); slotSig[i] = null; dbox.addView(slots[i], Ui.lp(-1, -2)); }
+            slotsFor = dbox; slotsWho = w;
+        }
         loadProfile(w);
         loadGames(w);
         loadOverview(w);
         loadLogs(w);
+        // 조합 성향: 카드를 그릴 때 받기를 시작하던 것 — 칸을 다시 안 그려도 받기는 시작되게 먼저 (조건에 받는 중이 들어감) (12-28 사용자)
+        RankerMine.Tend tt = p.data == null || w.notFound ? null : RankerMine.tend(w);
+        boolean me = RankerMine.isMe(p.ctx, w);
+        RankerMine.Id fav = RankerMine.fav(p.ctx, w);
+        if (tt != null && (me || fav != null || tt.at > 0 || tt.loading || tt.err != null || !tt.games.isEmpty())) RankerMine.loadTend(w, RankerMine.tendN, this::tendRedraw);
+        String nf = w.notFound + "|" + w.scanned;
 
+        slot(0, nf + "|" + me + "|" + (fav != null) + "|" + (fav != null && fav.al), () -> mineButtons(w));
         // 시즌 종합: 랭크 게임 카드 + 지표 6칸 → 티어 그래프 → 다른 모드
-        seasonCard(w);
-        graphCard(w);
-        otherModes(w);
-
-        statsCard(w);
-        tendCard(w);
-
+        slot(1, nf + "|" + id(w.profile) + "|" + id(w.boardRow) + "|" + w.boardRank + "|" + w.loading + "|" + w.err, () -> seasonCard(w));
+        slot(2, nf + "|" + graphN + "|" + id(w.logs) + "|" + w.logsLoading + "|" + w.logsErr + "|" + w.loading + "|" + (w.profile == null) + "|" + (w.boardRow == null) + "|" + (w.err == null), () -> graphCard(w));
+        slot(3, id(w.profile), () -> otherModes(w));
+        slot(4, nf + "|" + id(w.ov) + "|" + w.ovLoading + "|" + w.ovErr + "|" + (w.ovAt > 0) + "|" + statTab + "|" + statAll, () -> statsCard(w));
+        slot(5, tt == null ? nf + "|" + id(p.data) : nf + "|" + id(p.data) + "|" + id(tt) + "|" + tt.at + "|" + tt.loading + "|" + tt.err + "|" + tt.games.size()
+                + "|" + RankerMine.tendN + "|" + RankerMine.tendAll + "|" + me + "|" + (fav != null), () -> tendCard(w));
         // 최근 n판 (「더 보기」로 10판씩 더)
+        slot(6, nf + "|" + id(w.games) + "|" + (w.games == null ? 0 : w.games.size()) + "|" + w.gamesLoading + "|" + w.gamesErr + "|" + w.moreLoading + "|" + w.moreErr
+                + "|" + w.gamesEnd + "|" + w.gamesTotal, () -> gamesCard(w));
+    }
+
+    /** 최근 n판 카드 (예전 drawDetail 끝부분 그대로) (12-28 사용자) */
+    private void gamesCard(Who w) {
         int n = w.games == null ? 10 : w.games.size();
         LinearLayout gc = p.card(dbox, "최근 " + n + "판", "랭크·일반 모두 · 누르면 판 상세");
         if (w.games != null) {

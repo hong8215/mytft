@@ -47,6 +47,18 @@ final class RewardsFeature {
 
     private static boolean has(JSONArray a) { return a != null && a.length() > 0; }
 
+    /** 증강 api 의 보상표 항목 id (증강 보상표 쪽 · 아이콘 a 가 그 증강). 없으면 null — 증강 상세 「보상표 보기」 (12-28 사용자) */
+    static String augPageId(Data d, String api) {
+        if (!available(d) || !has(d.rewardPages) || api == null) return null;
+        for (int i = 0; i < d.rewardPages.length(); i++) {
+            JSONObject pg = d.rewardPages.optJSONObject(i);
+            if (pg == null || !"augment".equals(pg.optString("side"))) continue;
+            JSONObject ic = pg.optJSONObject("icon");
+            if (ic != null && api.equals(ic.optString("a")) && !pg.optString("id").isEmpty()) return pg.optString("id");
+        }
+        return null;
+    }
+
     /** 설정 화면 「조합 수」 줄에 쓰는 표 개수 */
     static int count(Data d) { return has(d.rewardPages) ? d.rewardPages.length() : has(d.rewardTables) ? d.rewardTables.length() : 0; }
 
@@ -77,6 +89,7 @@ final class RewardsFeature {
             if (pg.optString("id").equals(Prefs.rewardTab)) cur = pg;
         }
         final String curId = cur.optString("id");
+        shownPills.clear(); shownPages.clear(); shownId = curId; // 알약을 누르면 본문만 바꾸려고 적어 둠 (12-28 사용자)
 
         if (sides.size() > 1) {
             String[][] opts = new String[sides.size()][];
@@ -103,6 +116,7 @@ final class RewardsFeature {
                 boolean on = pg.optString("id").equals(curId);
                 View pl = pill(pg.optString("id"), pg.optString("name"), pg.optJSONObject("icon"), on);
                 if (on) sel[0] = pl;
+                shownPills.put(pg.optString("id"), pl); shownPages.put(pg.optString("id"), pg);
                 strip.addView(pl, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
             }
         }
@@ -123,8 +137,46 @@ final class RewardsFeature {
         body.setPadding(Ui.dp(10), Ui.dp(2), Ui.dp(10), Ui.dp(14));
         sv.addView(body);
         renderPage(cur, body);
+        shownBody = body; shownSv = sv;
         v.addView(sv, Ui.lpw(-1, 0, 1));
         p.setContent(v);
+    }
+
+    /** 지금 그린 보상표 화면: 알약(id → 칸) · 항목(id → 자료) · 고른 항목 · 본문 칸 (12-28 사용자) */
+    private final Map<String, View> shownPills = new java.util.HashMap<>();
+    private final Map<String, JSONObject> shownPages = new java.util.HashMap<>();
+    private String shownId;
+    private LinearLayout shownBody;
+    private ScrollView shownSv;
+
+    /**
+     * 알약을 누름: 예전엔 패널 전체(머리줄·탭·알약 줄)를 다시 만듦 → 알약 두 개 모양만 바꾸고 본문만 다시 그림.
+     * 그려 둔 화면이 아니면(다른 화면으로 갔다 옴 등) 예전처럼 전체 (12-28 사용자)
+     */
+    private void showPage(String id) {
+        Prefs.rewardTab = id;
+        JSONObject pg = shownPages.get(id);
+        if (pg == null || shownBody == null || shownSv == null || !shownBody.isAttachedToWindow() || !RewardsFeature.ID.equals(Prefs.mode)) { p.render(); return; }
+        if (id.equals(shownId)) return;
+        pillStyle(shownPills.get(shownId), false);
+        pillStyle(shownPills.get(id), true);
+        shownId = id;
+        shownBody.removeAllViews();
+        renderPage(pg, shownBody);
+        shownSv.scrollTo(0, 0); // 새로 그릴 때처럼 본문 맨 위부터
+    }
+
+    /** 알약 켜짐·꺼짐 모양만 (pill 과 같은 배경·글자색·굵기) (12-28 사용자) */
+    private static void pillStyle(View pl, boolean on) {
+        if (!(pl instanceof LinearLayout) || ((LinearLayout) pl).getChildCount() == 0) return;
+        LinearLayout b = (LinearLayout) pl;
+        b.setBackground(on ? Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 999) : Ui.roundStroke(Ui.BG2, Ui.BG2, 999));
+        View last = b.getChildAt(b.getChildCount() - 1);
+        if (last instanceof TextView) {
+            TextView n = (TextView) last;
+            n.setTextColor(on ? Ui.AC : Ui.TX2);
+            n.setTypeface(on ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+        }
     }
 
     /**
@@ -181,7 +233,7 @@ final class RewardsFeature {
             }
         }
         b.addView(n);
-        b.setOnClickListener(x -> { Prefs.rewardTab = id; p.render(); });
+        b.setOnClickListener(x -> showPage(id)); // 본문만 다시 (12-28 사용자)
         return b;
     }
 
@@ -227,6 +279,7 @@ final class RewardsFeature {
                 body.addView(t);
             } else if (b.has("p")) {
                 if (b.has("li")) body.addView(liRow(b), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
+                else if (loadingText(b.optString("p"))) continue; // 원본 화면이 불러오는 동안 띄우는 글(「특성과 챔피언을 불러오는 중입니다.」)은 본문이 아님 (12-28 사용자)
                 else body.addView(p.note(b.optString("p")), Ui.margins(Ui.lp(-1, -2), 2, 0, 2, 4));
             } else if (b.has("li")) body.addView(liRow(b), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
             else if (b.has("rw")) {
@@ -240,6 +293,10 @@ final class RewardsFeature {
         String up = pg.optString("up");
         body.addView(footer((up.isEmpty() ? "" : "최근 업데이트 " + up + " · ") + "lolchess"));
     }
+
+    /** 불러오는 중 안내 글인지 (짧은 한 줄이 「…불러오는 중입니다.」 / 「로딩 중…」 으로 끝남). 수집(tools/lolchess.mjs LOADING_RE)과 같은 기준 (12-28 사용자) */
+    private static final java.util.regex.Pattern LOADING = java.util.regex.Pattern.compile("^.{0,30}(불러오는|읽어 ?오는|로딩)\\s*중(입니다)?\\s*[.…]*$");
+    static boolean loadingText(String s) { return s != null && s.length() <= 40 && LOADING.matcher(s.trim()).matches(); }
 
     private static boolean isPctTable(JSONObject tb) {
         if (tb == null) return false;
@@ -289,11 +346,15 @@ final class RewardsFeature {
         // 넓힌 칸에 들어가면 한 줄 (STEP_MAX 를 넘는 아주 긴 이름만 꺾임)
         card.addView(sl, new LinearLayout.LayoutParams(leftW, -2));
         LinearLayout right = Ui.col(p.ctx);
+        // 확률 칸 폭은 이 카드에서 가장 긴 글에 맞춤: 「31.6% (Base)」처럼 46dp 를 넘는 글이 있으면 줄마다 아이콘 시작점이 어긋났음 (12-28 사용자)
+        List<String> heads = new ArrayList<>();
+        for (int i = 0; i < rows.length(); i++) heads.add(cellText(rows.optJSONArray(i).optJSONArray(0)));
+        int pw = pctW(heads);
         for (int i = 0; i < rows.length(); i++) {
             JSONArray rw = rows.optJSONArray(i);
             String pct = cellText(rw.optJSONArray(0));
             LinearLayout line = groupLine(!only);
-            if (!pct.isEmpty() && !(only && pct.equals("100%"))) line.addView(pctHead(pct, true));
+            if (!pct.isEmpty() && !(only && pct.equals("100%"))) line.addView(pctHead(pct, true, pw));
             JSONArray rwd = rw.optJSONArray(rw.length() - 1);
             line.addView(rwd == null ? new View(p.ctx) : grid(rwd), Ui.lpw(0, -2, 1));
             right.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 6, 0, 0));
@@ -364,11 +425,14 @@ final class RewardsFeature {
                 ht.setPadding(0, 0, 0, Ui.dp(3));
                 card.addView(ht);
             }
+            List<String> heads = new ArrayList<>();
+            for (int i = 0; i < rows.length(); i++) heads.add(cellText(rows.optJSONArray(i).optJSONArray(0)));
+            int pw = pctW(heads); // 한 표 안 확률 칸 폭을 가장 긴 글에 맞춤 (12-28 사용자)
             for (int i = 0; i < rows.length(); i++) {
                 JSONArray r = rows.optJSONArray(i);
                 LinearLayout line = Ui.row(p.ctx);
                 line.setGravity(Gravity.TOP);
-                line.addView(pctHead(cellText(r.optJSONArray(0)), true));
+                line.addView(pctHead(cellText(r.optJSONArray(0)), true, pw));
                 line.addView(grid(r.optJSONArray(1)), Ui.lpw(0, -2, 1));
                 card.addView(line, Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 4, 0, 0));
             }
@@ -645,13 +709,24 @@ final class RewardsFeature {
     private static final int ICON = 30, ICON_ROW_H = ICON + 4;
 
     /** 묶음 맨 위 왼쪽 확률 글: 첫 아이콘 줄과 같은 높이 안에서 세로 가운데 (위에 붙어 아이콘과 높이가 안 맞던 것, 12-22) */
-    private TextView pctHead(String s, boolean pct) {
+    private TextView pctHead(String s, boolean pct) { return pctHead(s, pct, Ui.dp(pct ? 46 : 0)); }
+
+    /** minW = 확률 칸 최소 폭 (한 카드 안은 pctW 로 같게) (12-28 사용자) */
+    private TextView pctHead(String s, boolean pct, int minW) {
         TextView h = Ui.line(p.ctx, s, 12, pct ? Ui.AC : Ui.TX2, true);
-        h.setMinWidth(Ui.dp(pct ? 46 : 0));
+        h.setMinWidth(minW);
         h.setMinHeight(Ui.dp(ICON_ROW_H));
         h.setGravity(Gravity.CENTER_VERTICAL);
         h.setPadding(0, 0, Ui.dp(6), 0);
         return h;
+    }
+
+    /** 한 카드(표) 안 확률 칸 폭: 가장 긴 확률 글 + 오른쪽 여백, 최소 46dp (예전 고정 폭) (12-28 사용자) */
+    private int pctW(List<String> heads) {
+        TextView probe = pctHead("", true, 0);
+        float mx = 0;
+        for (String s : heads) if (s != null) mx = Math.max(mx, probe.getPaint().measureText(s));
+        return Math.max(Ui.dp(46), (int) Math.ceil(mx) + probe.getPaddingLeft() + probe.getPaddingRight());
     }
 
     /** 보상표 한 단계: 왼쪽 단계 이름, 오른쪽 확률별 보상 */

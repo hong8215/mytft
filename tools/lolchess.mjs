@@ -205,8 +205,13 @@ export function rewardPage(html) {
       else { const t = text(m[4]); if (t) blocks.push({ p: t }); }
     } else { blocks.push({ tb: parseTable(m[0]) }); got += keys(m[0]); }
   }
-  return { title, updated, blocks, missed: total - got };
+  // 화면이 자료를 불러오는 동안 띄우는 글(재결합 공연 「특성과 챔피언을 불러오는 중입니다.」)은 본문이 아님 → 뺌 (앱 RewardsFeature.loadingText 와 같은 기준) (12-28 사용자)
+  return { title, updated, blocks: blocks.filter((b) => !(b.p !== undefined && b.li === undefined && isLoadingText(b.p))), missed: total - got };
 }
+
+/** 불러오는 중 안내 글: 짧은 한 줄이 「…불러오는 중입니다.」 / 「로딩 중…」 으로 끝남 (12-28 사용자) */
+export const LOADING_RE = /^.{0,30}(불러오는|읽어 ?오는|로딩)\s*중(입니다)?\s*[.…]*$/;
+export function isLoadingText(s) { return typeof s === "string" && s.trim().length <= 40 && LOADING_RE.test(s.trim()); }
 
 // ================= 보상표 전체 받기 · 앱 모양으로 바꾸기 =================
 
@@ -333,6 +338,8 @@ export function convertRewards(raw, ctx) {
       stats.push({ name: it.name, kind: "해금", rows: list.length });
       continue;
     }
+    // 예전에 받아 둔 원본(raw)에 남은 불러오는 중 안내 글도 뺌 (rewardPage 와 같은 기준) (12-28 사용자)
+    if (pg.blocks) pg.blocks = pg.blocks.filter((b) => !(b.p !== undefined && b.li === undefined && isLoadingText(b.p)));
     const bad = [];
     if (pg.missed) bad.push(`보상 칸 ${pg.missed}개를 못 읽음`);
     // 내용 없는 제목: 바로 다음이 같은 급 이상 제목이거나 끝

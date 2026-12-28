@@ -24,7 +24,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -50,7 +49,9 @@ final class DeckFinderFeature {
     private static final Handler main = new Handler(Looper.getMainLooper());
 
     // 고른 것 (메모리 + 작은 저장소: 패널을 닫았다 열어도 유지)
-    static final LinkedHashSet<String> sel = new LinkedHashSet<>();
+    /** 고른 상징: api → 개수 (같은 상징을 MAX_EACH 개까지 — 안 고름 → 1개 → 2개 → 빼기). 개수 합이 MAX 까지 (12-28 사용자) */
+    static final LinkedHashMap<String, Integer> sel = new LinkedHashMap<>();
+    static final int MAX_EACH = 2;
     /** 내 아이템: 아이템 → 개수 (완성 아이템은 1, 재료는 누를 때마다 1~3) */
     static final LinkedHashMap<String, Integer> mine = new LinkedHashMap<>();
     static final int MAX_PART = 3;
@@ -142,13 +143,38 @@ final class DeckFinderFeature {
         sort = s.getString("sort", "avgPlacement");
         minPlays = s.getInt("minPlays", 10);
         sel.clear();
-        for (String k : s.getString("sel", "").split(",")) if (!k.isEmpty() && sel.size() < MAX) sel.add(k);
+        // 저장 모양 「api」(1개) 또는 「api:2」(개수) — 예전 저장(개수 없음)도 그대로 1개로 읽힘 (12-28 사용자)
+        for (String k : s.getString("sel", "").split(",")) {
+            if (k.isEmpty()) continue;
+            int i = k.lastIndexOf(':'), n = 1;
+            String api = k;
+            if (i > 0) { api = k.substring(0, i); try { n = Integer.parseInt(k.substring(i + 1)); } catch (NumberFormatException e) { n = 1; } }
+            n = Math.max(1, Math.min(MAX_EACH, Math.min(n, MAX - selTotal())));
+            if (selTotal() + n <= MAX) sel.put(api, n);
+        }
         mine.clear();
         for (String k : s.getString("items", "").split(",")) {
             int i = k.lastIndexOf(':');
             if (i <= 0) continue;
             try { int n = Integer.parseInt(k.substring(i + 1)); if (n > 0) mine.put(k.substring(0, i), Math.min(MAX_PART, n)); } catch (NumberFormatException ignored) {}
         }
+    }
+
+    /** 고른 상징 개수 합 (같은 상징 2개 = 2) (12-28 사용자) */
+    static int selTotal() { int t = 0; for (int n : sel.values()) t += n; return t; }
+
+    /** 고른 상징을 개수만큼 펼친 목록 (같은 상징 2개면 두 번 — 밸류업 계산·「상징 1/2 활용」이 개수 기준이 되게) (12-28 사용자) */
+    static List<String> selList() {
+        List<String> l = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : sel.entrySet()) for (int i = 0; i < e.getValue(); i++) l.add(e.getKey());
+        return l;
+    }
+
+    /** 저장 모양: 1개는 「api」, 2개 이상은 「api:2」 (12-28 사용자) */
+    private static String selKey() {
+        List<String> l = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : sel.entrySet()) l.add(e.getValue() > 1 ? e.getKey() + ":" + e.getValue() : e.getKey());
+        return String.join(",", l);
     }
 
     /** 「api:개수,…」 (저장·계산 다시 할지 판단) */
@@ -160,7 +186,7 @@ final class DeckFinderFeature {
 
     private void savePrefs() {
         sp(p.ctx).edit().putString("view", view).putString("sort", sort).putInt("minPlays", minPlays)
-                .putString("sel", String.join(",", sel)).putString("items", mineKey()).apply();
+                .putString("sel", selKey()).putString("items", mineKey()).apply();
     }
 
     // ================= 자료 =================
@@ -169,9 +195,10 @@ final class DeckFinderFeature {
     private String body(int offset) {
         try {
             JSONArray fs = new JSONArray();
-            List<String> keys = new ArrayList<>(sel);
+            List<String> keys = new ArrayList<>(sel.keySet());
             Collections.sort(keys);
-            for (String k : keys) fs.put(new JSONObject().put("type", "item").put("key", k).put("minCount", 1));
+            // 같은 상징 2개 = 그 상징 칸 하나에 minCount 2 (같은 키를 두 번 넣지 않음). 12-28 시험: minCount 2 로 보내면 판 수가 크게 줄어 「2개 단 보드」만 셈 (12-28 사용자)
+            for (String k : keys) fs.put(new JSONObject().put("type", "item").put("key", k).put("minCount", sel.get(k)));
             JSONObject filter = new JSONObject().put("type", "all").put("filters", fs);
             boolean rec = "recent".equals(view);
             JSONObject b = new JSONObject();
@@ -369,10 +396,12 @@ final class DeckFinderFeature {
 
     private void drawGrid() {
         grid.removeAllViews();
-        selTitle.setText("상징 선택 " + sel.size() + "/" + MAX);
-        boolean full = sel.size() >= MAX;
+        int total = selTotal();
+        selTitle.setText("상징 선택 " + total + "/" + MAX);
+        boolean full = total >= MAX;
         for (Data.Item it : emblems(p.data)) {
-            boolean on = sel.contains(it.api);
+            Integer cnt = sel.get(it.api);
+            boolean on = cnt != null && cnt > 0;
             LinearLayout chip = Ui.row(p.ctx);
             chip.setGravity(Gravity.CENTER_VERTICAL);
             chip.setBackground(on ? Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 8) : Ui.roundStroke(Ui.BG2, Ui.BG2, 8));
@@ -380,14 +409,20 @@ final class DeckFinderFeature {
             Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 22, false);
             ic.es.add(Widgets.itemEntry(p.data, it.api, null));
             chip.addView(ic);
-            chip.addView(Ui.line(p.ctx, " " + (on ? "✓ " : "") + embShortName(it), 12.5f, on ? Ui.AC : Ui.TX, on));
+            // 개수는 「내 아이템」 재료 칩처럼 이름 뒤 「×2」 (12-28 사용자)
+            chip.addView(Ui.line(p.ctx, " " + (on ? "✓ " : "") + embShortName(it) + (on && cnt > 1 ? " ×" + cnt : ""), 12.5f, on ? Ui.AC : Ui.TX, on));
             if (full && !on) chip.setAlpha(0.4f);
             chip.setOnClickListener(x -> {
-                if (sel.contains(it.api)) sel.remove(it.api);
-                else if (sel.size() < MAX) sel.add(it.api);
-                else { p.toast("상징은 " + MAX + "개까지 고를 수 있습니다"); return; }
+                // 누를 때마다: 안 고름 → 1개 → 2개 → 빼기. 개수 합이 MAX 면 더하지 못함 (2개째도 같음) (12-28 사용자)
+                int n = sel.containsKey(it.api) ? sel.get(it.api) : 0;
+                boolean add = n < MAX_EACH;
+                if (add && selTotal() >= MAX) {
+                    if (n == 0) { p.toast("상징은 " + MAX + "개까지 고를 수 있습니다"); return; }
+                    add = false; // 꽉 찼으면 2개째 대신 빼기
+                }
+                if (add) sel.put(it.api, n + 1); else sel.remove(it.api);
                 // 상징 4개 이상이면 판 수가 확 줄어 (4개 ≈ 8판) 최소 표본을 1판으로 (빼도 그대로 둠, 칩으로 다시 바꿀 수 있음)
-                if (sel.contains(it.api) && sel.size() >= 4 && minPlays > 1) { minPlays = 1; p.toast("상징이 많아 최소 표본을 1판으로 바꿨습니다"); }
+                if (add && selTotal() >= 4 && minPlays > 1) { minPlays = 1; p.toast("상징이 많아 최소 표본을 1판으로 바꿨습니다"); }
                 changed();
             });
             chip.setOnLongClickListener(x -> { p.openItem(it.api); return true; }); // 길게 = 아이템 설명
@@ -598,7 +633,7 @@ final class DeckFinderFeature {
         fitBox.removeAllViews();
         if (sel.isEmpty() && mine.isEmpty()) return;
         Data d = p.data;
-        List<String> es = new ArrayList<>(sel), owned = new ArrayList<>();
+        List<String> es = selList(), owned = new ArrayList<>(); // 같은 상징 2개면 두 번 (12-28 사용자)
         Map<String, Integer> parts = new LinkedHashMap<>();
         for (Map.Entry<String, Integer> e : mine.entrySet()) {
             if (ItemFit.crafted(d, e.getKey())) owned.add(e.getKey());

@@ -427,7 +427,7 @@ final class Data {
         Data d = instance;
         if (d != null) return d;
         synchronized (Data.class) {
-            if (instance == null) instance = loadSafe(c);
+            if (instance == null) { instance = loadSafe(c); prevDetail = null; } // 넘겨받기는 한 번만 (못 썼어도 옛 데이터를 붙잡지 않게) (12-28 사용자)
             return instance;
         }
     }
@@ -461,7 +461,43 @@ final class Data {
     static Data peek() { return instance; }
 
     /** 새 데이터를 받은 뒤 다음에 패널을 열 때 다시 읽게 함 */
-    static void reset() { instance = null; }
+    static void reset() { instance = null; prevDetail = null; }
+
+    /**
+     * 기간만 바꿀 때: 다시 읽되 이미 읽어 둔 조합 상세(comps_detail.json)는 새 데이터가 넘겨받음 (takeDetail).
+     * 기간 파일은 조합 요약 숫자·아이템 티어·콜라보만 덧씌우고 조합 상세는 기본 것을 그대로 씀(overlayPeriod) → 같은 파일·같은 날짜+시각이면 내용이 같음.
+     * 예전엔 기간을 바꾸면 조합 상세를 처음 열 때 큰 파일을 또 읽었음 (12-28 사용자)
+     */
+    static void resetKeepDetail() {
+        Data d = instance;
+        prevDetail = d != null && d.split && d.detailDone && d.detailError == null ? d : null;
+        instance = null;
+    }
+
+    /** 기간을 바꾸기 전 데이터 (조합 상세를 넘겨줄 것). 넘겨받거나 못 쓰면 바로 비움 (12-28 사용자) */
+    private static volatile Data prevDetail;
+
+    /** 앞 데이터의 조합 상세 칸을 그대로 가져옴: 같은 곳(내려받은 것/앱에 든 것)·같은 날짜+시각·조합 id 가 모두 짝이 맞을 때만, 하나라도 다르면 예전처럼 나중에 읽음 (12-28 사용자) */
+    private void takeDetail() {
+        Data o = prevDetail;
+        prevDetail = null;
+        if (o == null || o == this || !split || !o.split || o.fromDownloaded != fromDownloaded || !o.detailDone || o.detailError != null) return;
+        if (date == null || time == null || !date.equals(o.date) || !time.equals(o.time) || comps.size() != o.comps.size()) return;
+        for (Comp x : comps) if (!o.byId.containsKey(x.id)) return;
+        for (Comp x : comps) {
+            Comp y = o.byId.get(x.id);
+            // 조합 상세 칸 (readDetail 이 채우는 것 전부). 읽기만 하는 값이라 앞 데이터와 나눠 써도 됨
+            x.early.clear(); x.early.putAll(y.early);
+            x.options.clear(); x.options.putAll(y.options);
+            x.rerolls.clear(); x.rerolls.putAll(y.rerolls);
+            x.finalLv = y.finalLv; x.finalPct = y.finalPct; x.finalAvg = y.finalAvg;
+            x.levelUpLv = y.levelUpLv; x.levelUpAt = y.levelUpAt;
+            x.carousel = y.carousel; x.traitStats = y.traitStats;
+            x.counterId = y.counterId; x.counterD = y.counterD; x.alts = y.alts;
+            x.rsRank = y.rsRank; x.rsN = y.rsN; x.rsAvg = y.rsAvg; x.rsPick = y.rsPick;
+        }
+        synchronized (detailLock) { detailError = null; detailDone = true; }
+    }
 
     private static String[] strs(JSONArray a) {
         if (a == null) return new String[0];
@@ -768,6 +804,7 @@ final class Data {
         try { d.patchNotes = readPatchNotes(root.optJSONObject("patchNotes")); } catch (Exception e) { d.patchNotes = null; } // 옛 데이터는 칸 없음
         root = null;
         d.loadRanks(c);
+        d.takeDetail(); // 기간만 바꿨으면 조합 상세는 앞 데이터에서 (12-28 사용자)
         return d;
     }
 

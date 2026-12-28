@@ -340,7 +340,10 @@ final class Panel {
 
     private void back() {
         if (focusable) { hideKeyboard(); return; }
-        if ("list".equals(Prefs.screen)) { svc.closePanel(); return; }
+        if ("list".equals(Prefs.screen)) {
+            if (ItemAugFeature.listBackHere()) { itemAug.goBack(); return; } // 증강 상세 「보상표 보기」로 왔으면 증강 상세로 (12-28 사용자)
+            svc.closePanel(); return;
+        }
         if (NotesFeature.isScreen(Prefs.screen)) { Prefs.screen = NotesFeature.backTo(); render(); return; } // 업데이트 노트·주요 기능: 화면 ‹ 와 같은 곳(설정 또는 목록)으로 (12-28 사용자)
         itemAug.goBack(); // 쌓인 화면이 있으면 그리로, 없으면 목록
     }
@@ -375,7 +378,7 @@ final class Panel {
         else if (LeaderboardFeature.DETAIL.equals(Prefs.screen) && LeaderboardFeature.pick != null) leaderboard.renderDetail();
         else if (NotesFeature.isScreen(Prefs.screen)) notes.render();
         else if ("settings".equals(Prefs.screen)) renderSettings();
-        else { Prefs.screen = "list"; ItemAugFeature.clearStack(); renderList(); }
+        else { Prefs.screen = "list"; if (!ItemAugFeature.listBackHere()) ItemAugFeature.clearStack(); renderList(); } // 상세에서 건너뛴 탭이면 쌓인 것 지킴 (12-28 사용자)
     }
 
     // ================= 공통 =================
@@ -1612,7 +1615,7 @@ final class Panel {
         Prefs.period = p;
         Prefs.save();
         Prefs.listPos = 0; Prefs.listTop = 0;
-        Data.reset();
+        Data.resetKeepDetail(); // 기간만 바뀜: 읽어 둔 조합 상세는 새 데이터가 넘겨받음 (12-28 사용자)
         if (root == null) return; // 패널이 닫혔으면 다음에 열 때 읽음
         periodLoading = p;
         render();
@@ -1644,6 +1647,25 @@ final class Panel {
         LinearLayout box = Ui.col(ctx);
         box.setBackground(Ui.roundStroke(Ui.POP, Ui.LN, 10));
         box.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
+        pickerBox = box;
+        fillPicker(box);
+        return box;
+    }
+
+    /** 펼친 고르기 판 (체크·기간 칩을 누르면 이 판 안만 다시 그림) (12-28 사용자) */
+    private LinearLayout pickerBox;
+
+    /**
+     * 랭크 체크·기간 칩·전체·기본: 예전엔 패널 전체(머리줄·탭·목록)를 다시 그림 → 고르기 판 안만 다시.
+     * 적용 전 고른 것(rankDraft·periodDraft)은 판 안에서만 보이므로 판만 다시 그려도 같음. 판이 화면에 없으면 예전처럼 전체 (12-28 사용자)
+     */
+    private void redrawPicker() {
+        if (pickerBox == null || !rankOpen || !pickerBox.isAttachedToWindow()) { render(); return; }
+        pickerBox.removeAllViews();
+        fillPicker(pickerBox);
+    }
+
+    private void fillPicker(LinearLayout box) {
         // 기간 (기간별 통계가 있을 때만): 칩 하나만 고름, 적용을 눌러야 바뀜
         java.util.List<Integer> pds = Updater.periods(ctx);
         if (pds.size() > 1) {
@@ -1653,7 +1675,7 @@ final class Panel {
             pr.addView(Ui.line(ctx, "통계 기간", 11.5f, Ui.TX2, true), Ui.margins(Ui.lp(-2, -2), 2, 0, 8, 0));
             for (int pd : pds) {
                 TextView c = Ui.chip(ctx, "최근 " + pd + "일", pd == periodDraft);
-                c.setOnClickListener(x -> { periodDraft = pd; render(); });
+                c.setOnClickListener(x -> { periodDraft = pd; redrawPicker(); });
                 pr.addView(c, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
             }
             box.addView(pr);
@@ -1680,7 +1702,7 @@ final class Panel {
                 cell.addView(Ui.line(ctx, (on ? "☑ " : "☐ ") + Data.tierName(t), 12, on ? Ui.AC : Ui.TX, on));
                 TextView n = Ui.line(ctx, " " + shortCount(p.g), 10.5f, Ui.TX3, false);
                 cell.addView(n);
-                cell.setOnClickListener(x -> { if (!rankDraft.remove(t)) rankDraft.add(t); render(); });
+                cell.setOnClickListener(x -> { if (!rankDraft.remove(t)) rankDraft.add(t); redrawPicker(); });
                 rowL.addView(cell, Ui.lpw(0, -2, 1));
                 i++;
             }
@@ -1691,10 +1713,10 @@ final class Panel {
         bt.setPadding(0, Ui.dp(6), 0, 0);
         if (data.multiRank()) {
             TextView all = Ui.chip(ctx, "전체", false);
-            all.setOnClickListener(x -> { rankDraft.clear(); rankDraft.addAll(data.rankParts.keySet()); render(); });
+            all.setOnClickListener(x -> { rankDraft.clear(); rankDraft.addAll(data.rankParts.keySet()); redrawPicker(); });
             bt.addView(all, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
             TextView def = Ui.chip(ctx, "기본 (에메랄드+)", false);
-            def.setOnClickListener(x -> { rankDraft.clear(); rankDraft.addAll(java.util.Arrays.asList(Data.DEFAULT_TIERS)); render(); });
+            def.setOnClickListener(x -> { rankDraft.clear(); rankDraft.addAll(java.util.Arrays.asList(Data.DEFAULT_TIERS)); redrawPicker(); });
             bt.addView(def, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
         }
         bt.addView(new View(ctx), Ui.lpw(0, 1, 1));
@@ -1716,7 +1738,6 @@ final class Panel {
         });
         bt.addView(ok);
         box.addView(bt);
-        return box;
     }
 
     /** 판 수를 짧게: 1.2만, 458만 */

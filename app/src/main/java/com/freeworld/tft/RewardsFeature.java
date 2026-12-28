@@ -70,6 +70,7 @@ final class RewardsFeature {
         }
         if (!sides.containsKey(Prefs.rewardSide)) Prefs.rewardSide = sides.keySet().iterator().next();
         Map<String, List<JSONObject>> groups = sides.get(Prefs.rewardSide);
+        if ("augment".equals(Prefs.rewardSide)) groups = byRarity(groups);
         JSONObject cur = null;
         for (List<JSONObject> l : groups.values()) for (JSONObject pg : l) {
             if (cur == null) cur = pg;
@@ -124,6 +125,33 @@ final class RewardsFeature {
         renderPage(cur, body);
         v.addView(sv, Ui.lpw(-1, 0, 1));
         p.setContent(v);
+    }
+
+    /**
+     * 증강 보상표: 실버 → 골드 → 프리즘 묶음으로 나누고 묶음 안은 가나다순 (12-28 사용자 「섞여서 보임」).
+     * 등급을 모르는 항목(「증강체 확률」 등)은 맨 앞 묶음에 원래 순서대로
+     */
+    private Map<String, List<JSONObject>> byRarity(Map<String, List<JSONObject>> groups) {
+        String[][] order = {{"silver", "실버"}, {"gold", "골드"}, {"prismatic", "프리즘"}};
+        Map<String, List<JSONObject>> out = new LinkedHashMap<>();
+        List<JSONObject> other = new ArrayList<>();
+        Map<String, List<JSONObject>> by = new java.util.HashMap<>();
+        for (List<JSONObject> l : groups.values()) for (JSONObject pg : l) {
+            JSONObject ic = pg.optJSONObject("icon");
+            Data.Aug a = ic == null ? null : p.data.augs.get(ic.optString("a"));
+            String r = a == null || a.rarity == null ? "" : a.rarity;
+            boolean known = false;
+            for (String[] o : order) if (o[0].equals(r)) known = true;
+            if (known) by.computeIfAbsent(r, k -> new ArrayList<>()).add(pg); else other.add(pg);
+        }
+        if (!other.isEmpty()) out.put("증강체", other);
+        for (String[] o : order) {
+            List<JSONObject> l = by.get(o[0]);
+            if (l == null) continue;
+            l.sort((x, y) -> ko.compare(x.optString("name"), y.optString("name")));
+            out.put(o[1], l);
+        }
+        return out.isEmpty() ? groups : out;
     }
 
     /** 항목 알약: 아이콘(있으면) + 이름 — 옛 보상표의 표 고르기 버튼과 같은 모양 */

@@ -288,8 +288,14 @@ final class LeaderboardFeature {
         TextView n = p.note("lolchess.gg 순위표의 컷과 같은 값 · 5분마다 다시 받음");
         n.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale);
         n.setTextColor(Ui.TX3);
-        n.setPadding(0, Ui.dp(8), 0, 0);
-        cc.addView(n);
+        // 새로고침: 5분을 기다리지 않고 지금 순위표를 다시 받음 (12-28 사용자)
+        LinearLayout nrow = Ui.row(p.ctx);
+        nrow.setPadding(0, Ui.dp(8), 0, 0);
+        nrow.addView(n, Ui.lpw(0, -2, 1));
+        TextView rf = Ui.button(p.ctx, "새로고침");
+        rf.setOnClickListener(x -> refreshBoard());
+        nrow.addView(rf, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0));
+        cc.addView(nrow);
 
         // 순위 목록
         LinearLayout lc = p.card(box, "순위표", "상위 " + String.format(Locale.ROOT, "%,d", Math.max(r.total, r.rows.size())) + "명 · LP 순");
@@ -313,6 +319,15 @@ final class LeaderboardFeature {
                 box.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 4));
             }
         }
+    }
+
+    /** 순위표 새로고침: 지금 지역의 받아 둔 순위표를 버리고 첫 쪽부터 다시 받음 */
+    private void refreshBoard() {
+        if (region.equals(loadingKey)) { p.toast("불러오는 중입니다"); return; }
+        cache.remove(region); errKey = null; errMsg = null; errMore = false;
+        p.toast("순위표를 새로 불러옵니다");
+        if (listSv != null) listSv.scrollTo(0, 0);
+        draw();
     }
 
     /** 한 줄: 순위 · 이름#태그 / 티어 · 판 · 1등 · 순방 · LP */

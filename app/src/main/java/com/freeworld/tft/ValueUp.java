@@ -966,8 +966,30 @@ final class ValueUp {
      * (같은 여러 명 특성 유지 + 코스트 ↑ + 특성 단계 손해 없음, 캐리·서브캐리 그대로, 해금 조건 맞는 유닛만 — 점수 틀 W 그대로).
      * 상징이 없으니 「다른 특성」 갈래(상징을 살려야 함)·추천 안·코스트 ↓ 바꿈은 나오지 않음. 바꿈이 없으면 null
      */
+    /**
+     * 조합 상세 카드용 계산 결과 기억: 조합 상세에서 레벨 탭·보드 줄·고정을 누를 때마다 화면을 다시 그리며 compute 를 최대 5번(상징 없이 1 + 추천 상징 4) 다시 돌렸음.
+     * 계산은 데이터·조합·고른 상징·랭크 선택(유닛 평균 등수가 바뀜)에만 달려 있고 레벨·보드와는 무관 → 그 기준으로 결과(Res)만 기억 (카드 View 는 매번 새로 만듦).
+     * 데이터가 바뀌면 비움. 상징 덱(뒤 스레드)은 그대로 compute 를 부름 (12-28 사용자)
+     */
+    private static Data cardFor;
+    private static final Map<String, Res> cardRes = new java.util.LinkedHashMap<String, Res>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Res> e) { return size() > 40; }
+    };
+
+    private static Res cardCompute(Data d, Data.Comp c, List<String> items) {
+        String k = c.id + "|" + items + "|" + d.appliedRank + "|" + d.selTiers;
+        synchronized (cardRes) {
+            if (cardFor != d) { cardFor = d; cardRes.clear(); }
+            Res got = cardRes.get(k);
+            if (got != null && got.c == c) return got;
+        }
+        Res r = compute(d, c, items);
+        synchronized (cardRes) { if (cardFor == d) cardRes.put(k, r); }
+        return r;
+    }
+
     static View plainCard(Panel p, Data.Comp c) {
-        Res r = compute(p.data, c, Collections.emptyList());
+        Res r = cardCompute(p.data, c, Collections.emptyList());
         if (r.lines.isEmpty() && r.levelUp.isEmpty()) return null;
         Context ctx = p.ctx;
         LinearLayout box = Ui.col(ctx);
@@ -1037,7 +1059,7 @@ final class ValueUp {
         for (int i = 0; i < list.size() && i < 4; i++) {
             Data.Emb e = list.get(i);
             if (c.emblems != null && Arrays.asList(c.emblems).contains(e.item)) continue; // 조합이 원래 단 상징
-            Res r = compute(p.data, c, Collections.singletonList(e.item));
+            Res r = cardCompute(p.data, c, Collections.singletonList(e.item));
             if (r.lines.isEmpty()) {
                 // 바꿈은 없어도 레벨업(늘어난 칸)으로 밸류업이 되면 그 줄 (가장 높은 레벨 것)
                 if (!r.levelUp.isEmpty()) { box.addView(levelRow(p, r.levelUp.get(r.levelUp.size() - 1), stars(c), e.item), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0)); shown++; }

@@ -39,6 +39,10 @@ final class Updater {
     interface Done { void run(String msg, boolean changed); }
 
     private static volatile boolean running = false;
+    /** 지금 도는 일이 업데이트 확인(run)인지 — 기간 받기(fetchPeriod)와 구분 (12-28 사용자) */
+    private static boolean runningCheck = false;
+    /** 확인이 도는 중에 「지금 확인」을 또 눌렀을 때: 진행 중인 확인이 끝나면 같은 결과를 함께 알려 줌 (12-28 사용자) */
+    private static final java.util.List<Done> waiters = new java.util.ArrayList<>();
 
     static String today() { return new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date()); }
 
@@ -420,9 +424,19 @@ final class Updater {
             if (hourGate && System.currentTimeMillis() - last < 60 * 60 * 1000L) { log("skip: checked recently"); return; }
             if (sp.getBoolean("wifiOnly", false) && !onWifi(app)) return;
         }
-        if (running) return;
-        running = true;
         Handler main = new Handler(Looper.getMainLooper());
+        // 이미 도는 중이면 완료 콜백을 버리지 않음 — 예전엔 그냥 return 해 설정 「확인 중...」에서 멈춤 (12-28 사용자)
+        synchronized (Updater.class) {
+            if (running) {
+                if (done != null) {
+                    if (runningCheck) waiters.add(done); // 진행 중인 확인이 끝날 때 함께 알림
+                    else main.post(() -> done.run("데이터를 받는 중입니다. 잠시 후 다시 눌러 주세요", false)); // 기간 받기 중
+                }
+                return;
+            }
+            running = true;
+            runningCheck = true;
+        }
         new Thread(() -> {
             String msg; boolean changed = false;
             try {
@@ -480,9 +494,18 @@ final class Updater {
             }
             sp.edit().putString("lastResult", msg).apply();
             log("done changed=" + changed + " " + msg);
-            running = false;
+            java.util.List<Done> ws;
+            synchronized (Updater.class) { // 기다리던 콜백을 꺼내고 끝냄 (12-28 사용자)
+                ws = new java.util.ArrayList<>(waiters);
+                waiters.clear();
+                runningCheck = false;
+                running = false;
+            }
             final String m = msg; final boolean ch = changed;
             if (done != null) main.post(() -> done.run(m, ch));
+            // 기다리던 쪽엔 문구만 — 데이터 다시 읽기는 처음 부른 쪽(done)이 이미 하므로 두 번 하지 않게 changed 는 done 이 없을 때만 (12-28 사용자)
+            final boolean wch = done == null && ch;
+            for (Done d : ws) main.post(() -> d.run(m, wch));
         }, "fw-update").start();
     }
 

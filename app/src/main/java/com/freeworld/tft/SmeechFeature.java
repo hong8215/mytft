@@ -424,6 +424,8 @@ final class SmeechFeature {
         }
         c.addView(p.hscroll(cr), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         c.addView(list, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 0));
+        // 챔피언을 넣고 뺄 때마다 초상화 94칸을 새로 만들던 것을, 빌더 챔피언 고르기처럼 만든 칸을 다시 쓰고 파란 테두리·흐림만 바꿈 (12-28 사용자)
+        Map<String, Widgets.IconRow> cells = new HashMap<>();
         p.tierRefresh = () -> {
             list.removeAllViews();
             Set<String> mine = new HashSet<>(board);
@@ -441,12 +443,20 @@ final class SmeechFeature {
                     fl = new Widgets.Flow(ctx, 6, 6);
                     list.addView(fl);
                 }
-                Widgets.IconRow ic = new Widgets.IconRow(ctx, 38, true);
-                Widgets.IconRow.E e = Widgets.unitEntry(data, u, null, null, mine); // 넣은 챔피언 = 파란 테두리
-                ic.es.add(e);
+                Widgets.IconRow ic = cells.get(u);
+                if (ic == null) {
+                    ic = new Widgets.IconRow(ctx, 38, true);
+                    Widgets.IconRow.E e = Widgets.unitEntry(data, u, null, null, mine); // 넣은 챔피언 = 파란 테두리
+                    ic.es.add(e);
+                    ic.setOnClickListener(x -> toggle(u));
+                    cells.put(u, ic);
+                } else {
+                    boolean hl = mine.contains(u);
+                    if (ic.es.get(0).hl != hl) { ic.es.get(0).hl = hl; ic.invalidate(); }
+                    if (ic.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) ic.getParent()).removeView(ic); // 앞 목록에서 떼어 다시 씀
+                }
                 String why = mine.contains(u) ? null : reason(u);
-                if (why != null && !why.startsWith("빈칸")) ic.setAlpha(0.35f); // 넣을 수 없는 챔피언 (스미치·10레벨 해금·아칼리 겹침)
-                ic.setOnClickListener(x -> toggle(u));
+                ic.setAlpha(why != null && !why.startsWith("빈칸") ? 0.35f : 1f); // 넣을 수 없는 챔피언 (스미치·10레벨 해금·아칼리 겹침)
                 fl.addView(ic);
                 shown++;
             }

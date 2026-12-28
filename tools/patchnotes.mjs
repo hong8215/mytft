@@ -178,7 +178,7 @@ function groupsOf(trees, idx) {
 
 // ---------- 공식 글 받기 ----------
 async function getText(url) {
-  const r = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9" } });
+  const r = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9" }, signal: AbortSignal.timeout(30e3) });
   if (!r.ok) throw new Error("HTTP " + r.status);
   return r.text();
 }
@@ -369,7 +369,7 @@ export const HIST_DIR = path.join(ROOT, "tools", "raw", "patchnotes");
 const histName = (p) => `patchnotes/${p}.json`;
 
 async function lcNext(pth) {
-  const r = await fetch(LC + pth, { headers: { "User-Agent": UA, "Accept-Language": "ko" } });
+  const r = await fetch(LC + pth, { headers: { "User-Agent": UA, "Accept-Language": "ko" }, signal: AbortSignal.timeout(30e3) });
   if (!r.ok) throw new Error(`lolchess ${pth} HTTP ${r.status}`);
   const html = await r.text();
   const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
@@ -413,7 +413,7 @@ async function loadHistFile(p) {
   if (process.env.PATCH_HIST_DIR) { try { return JSON.parse(fs.readFileSync(path.join(process.env.PATCH_HIST_DIR, p + ".json"), "utf8")); } catch { return null; } }
   const repo = process.env.GITHUB_REPOSITORY || "hong8215/mytft";
   try {
-    const r = await fetch(`https://raw.githubusercontent.com/${repo}/data/${histName(p)}?t=${Date.now()}`, { headers: { "Cache-Control": "no-cache" } });
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/data/${histName(p)}?t=${Date.now()}`, { headers: { "Cache-Control": "no-cache" }, signal: AbortSignal.timeout(30e3) });
     return r.ok ? await r.json() : null;
   } catch { return null; }
 }
@@ -457,7 +457,7 @@ async function loadPrevSnap(log) {
   if (process.env.PATCH_SNAP_PREV) { try { return JSON.parse(fs.readFileSync(process.env.PATCH_SNAP_PREV, "utf8")); } catch { return null; } }
   const repo = process.env.GITHUB_REPOSITORY || "hong8215/mytft";
   try {
-    const r = await fetch(`https://raw.githubusercontent.com/${repo}/data/patch_snap.json?t=${Date.now()}`, { headers: { "Cache-Control": "no-cache" } });
+    const r = await fetch(`https://raw.githubusercontent.com/${repo}/data/patch_snap.json?t=${Date.now()}`, { headers: { "Cache-Control": "no-cache" }, signal: AbortSignal.timeout(30e3) });
     if (r.status === 404) return null;
     if (!r.ok) throw new Error("HTTP " + r.status);
     return await r.json();

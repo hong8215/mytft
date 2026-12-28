@@ -80,6 +80,17 @@ final class DeckFinderFeature {
     private TextView mineTitle;
     private LinearLayout resBox;
     private TextView sub, selTitle;
+    /** 결과 칸이 지금 그린 조건 (같으면 「내 아이템」 칩 등을 눌러도 덱 카드 50장을 다시 만들지 않음) (12-28 사용자) */
+    private String drawnResKey;
+    /** 정렬 단추·펼친 정렬 목록 (펼치기·접기는 보였다 숨기기만) (12-28 사용자) */
+    private TextView sortBtn;
+    private View sortBox;
+    /** 그려 둔 덱 카드 (「더 보기」는 뒤에 덧붙임): 덱 자료 · 승률/순방 글자 칸, 덱 수 줄, 맨 아래 칸 (12-28 사용자) */
+    private final List<JSONObject> shownDecks = new ArrayList<>();
+    private final List<TextView> shownStats = new ArrayList<>();
+    private TextView deckCount;
+    private LinearLayout tail;
+    private Res shownRes;
 
     DeckFinderFeature(Panel p) { this.p = p; }
 
@@ -95,12 +106,27 @@ final class DeckFinderFeature {
         return n > 0 ? "set" + n : null;
     }
 
-    /** 앱 데이터의 상징 (이름순) */
-    static List<Data.Item> emblems(Data d) {
+    /** 앱 데이터의 상징 (이름순). 데이터가 같으면 한 번 만든 목록을 다시 씀 (바꿀 수 없는 목록) */
+    private static Data embFor;
+    private static List<Data.Item> embList = Collections.emptyList();
+    /** 상징 api → 짧은 이름 (정규식은 데이터당 한 번) (12-28 사용자) */
+    private static final Map<String, String> embShort = new java.util.HashMap<>();
+
+    static synchronized List<Data.Item> emblems(Data d) {
+        // 예전엔 부를 때마다(패널 render 의 available·상징 하나 누를 때마다) 전체 아이템을 훑고 비교마다 정규식으로 정렬 (12-28 사용자)
+        if (d == embFor) return embList;
         List<Data.Item> out = new ArrayList<>();
-        for (Data.Item i : d.items.values()) if (i.emblem) out.add(i);
-        Collections.sort(out, (a, b) -> shortName(a.name).compareTo(shortName(b.name)));
-        return out;
+        embShort.clear();
+        for (Data.Item i : d.items.values()) if (i.emblem) { out.add(i); embShort.put(i.api, shortName(i.name)); }
+        Collections.sort(out, (a, b) -> embShort.get(a.api).compareTo(embShort.get(b.api)));
+        embList = Collections.unmodifiableList(out); embFor = d;
+        return embList;
+    }
+
+    /** 상징 짧은 이름 (emblems 가 만든 표에서, 없으면 바로 계산) (12-28 사용자) */
+    private static synchronized String embShortName(Data.Item it) {
+        String n = embShort.get(it.api);
+        return n != null ? n : shortName(it.name);
     }
 
     /** 「재즈 상징」 → 「재즈」 (lolchess 격자처럼 특성 이름만) */
@@ -199,7 +225,10 @@ final class DeckFinderFeature {
                     r.at = System.currentTimeMillis();
                     cache.put(k, r);
                 }
-                if (alive()) drawResult();
+                if (!alive()) return;
+                // 「더 보기」: 그려 둔 카드는 두고 새 카드만 뒤에 붙임 (예전엔 카드 50장 + 새 50장을 전부 새로 만듦) (12-28 사용자)
+                if (more && have != null && have == shownRes && k.equals(drawnResKey) && tail != null && tail.getParent() == resBox) appendMore(have, k);
+                else drawResult();
             });
         }, "fw-deckfinder").start();
     }
@@ -308,13 +337,34 @@ final class DeckFinderFeature {
 
     /** 고른 것이 바뀜: 저장 + 격자·결과 다시 */
     private void changed() {
-        sortOpen = false;
-        seq++; loadingKey = null; // 받던 것은 버림
         savePrefs();
         drawGrid();
         drawMine();
         drawFit();
+        // 결과(덱 통계) 조건이 그대로면(「내 아이템」만 바꿈 등) 받던 것도 그대로 두고 덱 카드를 다시 만들지 않음 — 정렬 목록만 접음 (12-28 사용자)
+        if (resKey().equals(drawnResKey)) {
+            if (sortOpen) { sortOpen = false; showSort(); }
+            return;
+        }
+        sortOpen = false;
+        seq++; loadingKey = null; // 받던 것은 버림
         drawResult();
+    }
+
+    /** 결과 칸이 무엇을 보여 주는지 정하는 조건: 상징이 없으면 안내 글(내 아이템 유무에 따라 다름), 있으면 요청 본문 (12-28 사용자) */
+    private String resKey() { return sel.isEmpty() ? "none|" + mine.isEmpty() : key(); }
+
+    /** 정렬 ▾/▴ 와 펼친 목록만 바꿈. 그려 둔 것이 없으면 결과 칸을 다시 그림 (12-28 사용자) */
+    private void showSort() {
+        if (sortBtn == null || sortBox == null || !sortBtn.isAttachedToWindow()) { drawResult(); return; }
+        sortBtn.setText(sortText());
+        sortBox.setVisibility(sortOpen ? View.VISIBLE : View.GONE);
+    }
+
+    private String sortText() {
+        String sortLabel = SORTS[0][1];
+        for (String[] so : SORTS) if (so[0].equals(sort)) sortLabel = so[1];
+        return "정렬: " + sortLabel + (sortOpen ? " ▴" : " ▾");
     }
 
     private void drawGrid() {
@@ -330,7 +380,7 @@ final class DeckFinderFeature {
             Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 22, false);
             ic.es.add(Widgets.itemEntry(p.data, it.api, null));
             chip.addView(ic);
-            chip.addView(Ui.line(p.ctx, " " + (on ? "✓ " : "") + shortName(it.name), 12.5f, on ? Ui.AC : Ui.TX, on));
+            chip.addView(Ui.line(p.ctx, " " + (on ? "✓ " : "") + embShortName(it), 12.5f, on ? Ui.AC : Ui.TX, on));
             if (full && !on) chip.setAlpha(0.4f);
             chip.setOnClickListener(x -> {
                 if (sel.contains(it.api)) sel.remove(it.api);
@@ -388,6 +438,9 @@ final class DeckFinderFeature {
 
     private void drawResult() {
         resBox.removeAllViews();
+        drawnResKey = resKey();
+        sortBtn = null; sortBox = null; tail = null; deckCount = null; shownRes = null;
+        shownDecks.clear(); shownStats.clear();
         if (sel.isEmpty()) {
             sub.setText("lolchess.gg 자료 · 고른 상징을 모두 단 덱");
             TextView n = p.note(mine.isEmpty()
@@ -431,11 +484,11 @@ final class DeckFinderFeature {
         // 정렬 「▾」 + 최소 표본 칩
         LinearLayout fr = Ui.row(p.ctx);
         fr.setGravity(Gravity.CENTER_VERTICAL);
-        String sortLabel = SORTS[0][1];
-        for (String[] so : SORTS) if (so[0].equals(sort)) sortLabel = so[1];
-        TextView sb = Ui.button(p.ctx, "정렬: " + sortLabel + (sortOpen ? " ▴" : " ▾"));
-        sb.setOnClickListener(x -> { sortOpen = !sortOpen; drawResult(); });
+        TextView sb = Ui.button(p.ctx, sortText());
+        // 펼치기·접기: 예전엔 결과 칸(덱 카드 50장)을 통째로 다시 그림 → 목록만 보였다 숨김 (12-28 사용자)
+        sb.setOnClickListener(x -> { sortOpen = !sortOpen; showSort(); });
         fr.addView(sb);
+        sortBtn = sb;
         View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN);
         fr.addView(sep, Ui.margins(Ui.lp(Math.max(1, Ui.dp(1)), Ui.dp(20)), 9, 0, 9, 0));
         fr.addView(Ui.line(p.ctx, "최소 표본", 12, Ui.TX2, true), Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
@@ -445,8 +498,8 @@ final class DeckFinderFeature {
             fr.addView(ch, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
         }
         resBox.addView(p.hscroll(fr), Ui.margins(Ui.lp(-1, -2), 2, 0, 0, 0));
-        if (sortOpen) {
-            // 펼친 정렬 목록: 조합 탭과 같은 모양, 고른 것은 파란 글씨
+        {
+            // 펼친 정렬 목록: 조합 탭과 같은 모양, 고른 것은 파란 글씨. 늘 만들어 두고 접혀 있으면 숨김 (12-28 사용자)
             LinearLayout box = Ui.col(p.ctx);
             box.setBackground(Ui.roundStroke(Ui.POP, Ui.LN, 10));
             for (String[] so : SORTS) {
@@ -457,29 +510,71 @@ final class DeckFinderFeature {
                 box.addView(o);
             }
             resBox.addView(box, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+            box.setVisibility(sortOpen ? View.VISIBLE : View.GONE);
+            sortBox = box;
         }
-        TextView cnt = Ui.line(p.ctx, "덱 " + r.filtered + "개" + (r.total > r.filtered ? " (표본 " + minPlays + "판 미만 " + (r.total - r.filtered) + "개 숨김)" : ""), 11.5f, Ui.TX3, false);
+        TextView cnt = Ui.line(p.ctx, countText(r), 11.5f, Ui.TX3, false);
         cnt.setPadding(Ui.dp(4), Ui.dp(8), 0, Ui.dp(6));
         resBox.addView(cnt);
+        deckCount = cnt;
         if (r.decks.isEmpty()) {
             TextView n = p.note("표본이 " + minPlays + "판 이상인 덱이 없습니다. 최소 표본을 낮춰 보세요.");
             n.setPadding(Ui.dp(4), 0, 0, 0);
             resBox.addView(n);
             return;
         }
+        float[][] cuts = cutsOf(r);
+        for (JSONObject d : r.decks) resBox.addView(deckCard(d, cuts[0], cuts[1]), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+        // 맨 아래 칸 (더 보기 / 더 불러오는 중 / 오류): 이 칸만 바꾸고 새 카드는 이 칸 앞에 붙임 (12-28 사용자)
+        tail = Ui.col(p.ctx);
+        resBox.addView(tail, Ui.lp(-1, -2));
+        shownRes = r;
+        drawTail(r, k);
+    }
+
+    private String countText(Res r) {
+        return "덱 " + r.filtered + "개" + (r.total > r.filtered ? " (표본 " + minPlays + "판 미만 " + (r.total - r.filtered) + "개 숨김)" : "");
+    }
+
+    /** 승률·순방률 색 기준 (덱 전체의 1/3·2/3 지점) — {승률, 순방률} (12-28 사용자) */
+    private static float[][] cutsOf(Res r) {
         float[] wins = new float[r.decks.size()], tops = new float[r.decks.size()];
         for (int i = 0; i < r.decks.size(); i++) { wins[i] = (float) r.decks.get(i).optDouble("winRate"); tops[i] = (float) r.decks.get(i).optDouble("topRate"); }
-        float[] wc = Panel.cutsOf(wins), tc = Panel.cutsOf(tops);
-        for (JSONObject d : r.decks) resBox.addView(deckCard(d, wc, tc), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
-        if (r.decks.size() < r.filtered) {
-            if (k.equals(loadingKey)) loadingBox("더 불러오는 중…");
-            else if (k.equals(errKey)) errorBox(errMsg, () -> { errKey = null; ensure(true); drawResult(); });
-            else {
-                TextView more = Ui.button(p.ctx, "더 보기 (" + r.decks.size() + " / " + r.filtered + ")");
-                more.setOnClickListener(x -> { ensure(true); drawResult(); });
-                resBox.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 4));
-            }
+        return new float[][]{Panel.cutsOf(wins), Panel.cutsOf(tops)};
+    }
+
+    /** 맨 아래 칸만 다시 (12-28 사용자) */
+    private void drawTail(Res r, String k) {
+        if (tail == null) return;
+        tail.removeAllViews();
+        if (r.decks.size() >= r.filtered) return;
+        if (k.equals(loadingKey)) loadingBox(tail, "더 불러오는 중…");
+        else if (k.equals(errKey)) errorBox(tail, errMsg, () -> { errKey = null; moreClicked(r, k); });
+        else {
+            TextView more = Ui.button(p.ctx, "더 보기 (" + r.decks.size() + " / " + r.filtered + ")");
+            more.setOnClickListener(x -> moreClicked(r, k));
+            tail.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 4));
         }
+    }
+
+    /** 「더 보기」: 받기 시작하고 맨 아래 칸만 「더 불러오는 중…」으로 (예전엔 카드 50장을 다시 만듦) (12-28 사용자) */
+    private void moreClicked(Res r, String k) {
+        ensure(true);
+        if (r == shownRes && k.equals(drawnResKey) && tail != null && tail.getParent() == resBox) drawTail(r, k);
+        else drawResult();
+    }
+
+    /** 다음 쪽을 받음: 새 덱만 카드로 만들어 맨 아래 칸 앞에 붙이고, 색 기준이 바뀌니 그려 둔 카드의 승률·순방 글자 색만 고침 (12-28 사용자) */
+    private void appendMore(Res r, String k) {
+        sub.setText(metaLine(r.meta));
+        if (deckCount != null) deckCount.setText(countText(r));
+        float[][] cuts = cutsOf(r);
+        for (int i = 0; i < shownDecks.size() && i < shownStats.size(); i++) shownStats.get(i).setText(statText(shownDecks.get(i), cuts[0], cuts[1]));
+        for (int i = shownDecks.size(); i < r.decks.size(); i++) {
+            View cv = deckCard(r.decks.get(i), cuts[0], cuts[1]);
+            resBox.addView(cv, resBox.indexOfChild(tail), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+        }
+        drawTail(r, k);
     }
 
     /** 계산 결과 (같은 상징·같은 아이템·같은 자료면 다시 계산하지 않음) */
@@ -497,7 +592,7 @@ final class DeckFinderFeature {
      * 합이 큰 순 → 티어 → 평균 등수 순으로 10개 (「더 보기」로 10개씩 더). 카드 위에 맞는 아이템·경고, 아래에 「상징 밸류업」 칸
      */
     /** 뒤에서 계산 중인 추천 조합의 조건 · 차례 (새로 고르면 앞 계산은 버림) */
-    private String fitLoading; private int fitSeq;
+    private String fitLoading; private volatile int fitSeq; // 뒤 스레드가 읽음 (12-28 사용자)
 
     private void drawFit() {
         fitBox.removeAllViews();
@@ -524,7 +619,9 @@ final class DeckFinderFeature {
                 int my = ++fitSeq;
                 for (String e : es) BuilderFeature.emblemTrait(d, e); // 상징 → 특성 표를 화면 스레드에서 먼저 만들어 둠 (뒤 스레드와 겹치지 않게)
                 new Thread(() -> {
-                    List<ItemFit.Fit> r = ItemFit.fits(d, es, owned, parts);
+                    // 그새 또 고르면(차례 번호가 바뀌면) 조합 하나 끝날 때마다 보고 중간에 그만둠 — 뒤 계산이 줄을 서지 않게 (12-28 사용자)
+                    List<ItemFit.Fit> r = ItemFit.fits(d, es, owned, parts, () -> my != fitSeq);
+                    if (r == null) return;
                     main.post(() -> {
                         if (my != fitSeq || p.data != d) return; // 그새 또 고름
                         fitRes = r; fitData = d; fitKey = key; fitShown = 10; fitLoading = null;
@@ -605,7 +702,9 @@ final class DeckFinderFeature {
         for (JSONObject b : r.recent) resBox.addView(recentCard(b), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
     }
 
-    private void loadingBox(String s) {
+    private void loadingBox(String s) { loadingBox(resBox, s); }
+
+    private void loadingBox(LinearLayout to, String s) {
         LinearLayout row = Ui.row(p.ctx);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(Ui.dp(4), Ui.dp(10), Ui.dp(4), Ui.dp(10));
@@ -613,10 +712,12 @@ final class DeckFinderFeature {
         pb.setIndeterminate(true);
         row.addView(pb, Ui.margins(Ui.lp(Ui.dp(20), Ui.dp(20)), 0, 0, 8, 0));
         row.addView(Ui.line(p.ctx, s, 12.5f, Ui.TX2, false));
-        resBox.addView(row);
+        to.addView(row);
     }
 
-    private void errorBox(String msg, Runnable retry) {
+    private void errorBox(String msg, Runnable retry) { errorBox(resBox, msg, retry); }
+
+    private void errorBox(LinearLayout to, String msg, Runnable retry) {
         LinearLayout c = Ui.col(p.ctx);
         c.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10));
         c.setBackground(Ui.round((Ui.BAD & 0x00FFFFFF) | 0x1C000000, 8));
@@ -624,7 +725,7 @@ final class DeckFinderFeature {
         TextView again = Ui.primary(p.ctx, "다시 시도");
         again.setOnClickListener(x -> retry.run());
         c.addView(again, Ui.margins(Ui.lp(-2, -2), 0, 8, 0, 0));
-        resBox.addView(c, Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 4));
+        to.addView(c, Ui.margins(Ui.lp(-1, -2), 0, 4, 0, 4));
     }
 
     /** 「다이아+ · 19.2b 패치 · 1시간 전 갱신」 (랭크는 자료 서버가 정함) */
@@ -734,12 +835,8 @@ final class DeckFinderFeature {
         TextView a = Ui.line(p.ctx, Ui.f2(avg), 18, Ui.avgColor(avg), true);
         a.setGravity(Gravity.END);
         st.addView(a);
-        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
-        sb.append(String.format(Locale.ROOT, "%,d게임", d.optInt("plays"))).append("\n");
-        part(sb, "승률 ", Ui.pct((float) d.optDouble("winRate")), Panel.cutColor(wc, (float) d.optDouble("winRate")));
-        sb.append(" · ");
-        part(sb, "순방 ", Ui.pct0((float) d.optDouble("topRate")), Panel.cutColor(tc, (float) d.optDouble("topRate")));
-        TextView s2 = Ui.text(p.ctx, sb, 11, Ui.TX2, false);
+        TextView s2 = Ui.text(p.ctx, statText(d, wc, tc), 11, Ui.TX2, false);
+        shownDecks.add(d); shownStats.add(s2); // 「더 보기」 때 색만 고치려고 기억 (12-28 사용자)
         s2.setGravity(Gravity.END);
         s2.setPadding(0, Ui.dp(3), 0, 0);
         st.addView(s2);
@@ -747,6 +844,16 @@ final class DeckFinderFeature {
         cardV.addView(top);
         cardV.addView(units(board), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
         return cardV;
+    }
+
+    /** 「1,234게임 / 승률 12.3% · 순방 56%」 (색 = 덱 전체 기준 1/3 구간) */
+    private static CharSequence statText(JSONObject d, float[] wc, float[] tc) {
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        sb.append(String.format(Locale.ROOT, "%,d게임", d.optInt("plays"))).append("\n");
+        part(sb, "승률 ", Ui.pct((float) d.optDouble("winRate")), Panel.cutColor(wc, (float) d.optDouble("winRate")));
+        sb.append(" · ");
+        part(sb, "순방 ", Ui.pct0((float) d.optDouble("topRate")), Panel.cutColor(tc, (float) d.optDouble("topRate")));
+        return sb;
     }
 
     /** 최근 1위 카드: 「#1 · 레벨 9 · 3시간 전 · 에메랄드」 + 특성 칩 + 초상화 줄 */

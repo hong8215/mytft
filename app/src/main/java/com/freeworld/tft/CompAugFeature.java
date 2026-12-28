@@ -137,8 +137,18 @@ final class CompAugFeature {
         return r;
     }
 
+    /** 증강 → 전문가 티어 표 (티어표가 바뀔 때만 다시 만듦 — 예전엔 칩마다 티어표 361개를 처음부터 훑음) (12-28 사용자) */
+    private Map<String, String> tierMap;
+    private Object tierMapFor;
+
     private String tierOf(String api) {
-        for (Data.AugTier t : p.data.augTiers) if (t.aug.equals(api)) return t.tier;
+        if (tierMap == null || tierMapFor != p.data.augTiers) {
+            Map<String, String> m = new HashMap<>();
+            for (Data.AugTier t : p.data.augTiers) if (!m.containsKey(t.aug)) m.put(t.aug, t.tier); // 같은 증강이 여러 번이면 앞의 것 (예전과 같음)
+            tierMap = m; tierMapFor = p.data.augTiers;
+        }
+        String t = tierMap.get(api);
+        if (t != null || tierMap.containsKey(api)) return t;
         Data.Aug a = p.data.augs.get(api);
         return a == null || a.tier == null ? "" : a.tier;
     }
@@ -194,10 +204,11 @@ final class CompAugFeature {
         LinearLayout pc = p.card(body, "증강 고르기", "누르면 담기 · 다시 누르면 빼기 · 최대 3개");
         String[][] rar = {{"all", "전체 등급"}, {"silver", "실버"}, {"gold", "골드"}, {"prismatic", "프리즘"}};
         String[][] rnd = {{"all", "전체 라운드"}, {"2-1", "2-1"}, {"3-2", "3-2"}, {"4-2", "4-2"}};
-        LinearLayout f1 = p.chipRow(rar, rarity, i -> rarity = rar[i][0]);
+        // 등급·라운드 칩: 예전엔 패널 전체를 다시 그림(render) → 칩 모양과 격자만 바꿈. 스크롤 위치는 그대로 (12-28 사용자)
+        LinearLayout f1 = p.chipRowQuick(rar, rarity, i -> rarity = rar[i][0], false);
         View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN);
         f1.addView(sep, Ui.margins(Ui.lp(Math.max(1, Ui.dp(1)), Ui.dp(18)), 3, 0, 8, 0));
-        LinearLayout r2 = p.chipRow(rnd, round, i -> round = rnd[i][0]);
+        LinearLayout r2 = p.chipRowQuick(rnd, round, i -> round = rnd[i][0], false);
         while (r2.getChildCount() > 0) { View c = r2.getChildAt(0); r2.removeViewAt(0); f1.addView(c); }
         pc.addView(p.hscroll(f1));
         pc.addView(p.nameFilter("증강 이름 검색 (초성 가능)"), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
@@ -205,7 +216,8 @@ final class CompAugFeature {
         pc.addView(grid, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
         TextView empty = p.note("조건에 맞는 증강이 없습니다.");
         pc.addView(empty);
-        p.tierRefresh = () -> drawGrid(grid, empty, rs);
+        prepareGrid(rs);
+        p.tierRefresh = () -> drawGrid(grid, empty);
         p.tierRefresh.run();
 
         v.addView(sv, Ui.lpw(-1, 0, 1));
@@ -322,58 +334,104 @@ final class CompAugFeature {
         return r;
     }
 
-    /** 증강 칩 격자: 이 조합 근거가 있는 것 먼저 → 티어 순. 담긴 것은 파란 테두리 (증강 탭 augChip 과 같은 모양) */
-    private void drawGrid(Widgets.Flow grid, TextView empty, List<Ref> rs) {
-        grid.removeAllViews();
+    /**
+     * 격자 준비 (화면을 그릴 때 한 번): 증강마다 이 조합 근거 점수·티어를 구해 순서를 정해 둠.
+     * 예전엔 칩 하나 누를 때마다 증강 355개의 근거·티어를 다시 구하고 칩도 전부 새로 만듦 (12-28 사용자)
+     */
+    private List<String> gridOrder = new ArrayList<>();
+    private final Map<String, Float> gridBonus = new HashMap<>();
+    private final Map<String, String> gridTiers = new HashMap<>();
+    private final Map<String, String[]> gridRounds = new HashMap<>();
+    /** 만든 칩 (화면을 새로 그리면 비움 — 데이터·테마·대상이 바뀌어도 안전) (12-28 사용자) */
+    private final Map<String, LinearLayout> gridChips = new HashMap<>();
+    private final List<String> gridShown = new ArrayList<>();
+
+    private void prepareGrid(List<Ref> rs) {
         Data d = p.data;
-        Map<String, Float> bonus = new HashMap<>();
-        Map<String, String> tiers = new HashMap<>();
+        gridChips.clear(); gridShown.clear();
+        gridBonus.clear(); gridTiers.clear(); gridRounds.clear();
         Set<String> heroes = new LinkedHashSet<>();
         for (Ref r : rs) if (r.c.heroAug != null) heroes.add(r.c.heroAug);
-        Map<String, String[]> rounds = new HashMap<>();
-        for (Data.AugTier t : d.augTiers) rounds.put(t.aug, t.rounds);
+        for (Data.AugTier t : d.augTiers) gridRounds.put(t.aug, t.rounds);
         List<String> list = new ArrayList<>();
         for (Data.Aug a : d.augs.values()) {
             if (a.api.contains("HeroAugment") && !heroes.contains(a.api)) continue; // 영웅 증강은 이 조합 것만
-            if (!"all".equals(rarity) && !rarity.equals(a.rarity)) continue;
-            if (!"all".equals(round)) {
-                String[] rd = rounds.get(a.api);
-                if (rd == null || !Arrays.asList(rd).contains(round)) continue;
-            }
-            if (!p.nameMatch(a.name)) continue;
             list.add(a.api);
-            tiers.put(a.api, tierOf(a.api));
+            gridTiers.put(a.api, tierOf(a.api));
             float b = 0;
             for (Ref r : rs) for (Ev e : evidence(r.c, a.api)) b = Math.max(b, e.bonus * r.w);
-            bonus.put(a.api, b);
+            gridBonus.put(a.api, b);
         }
         Collections.sort(list, (x, y) -> {
-            int c = Float.compare(bonus.get(y), bonus.get(x));
+            int c = Float.compare(gridBonus.get(y), gridBonus.get(x));
             if (c != 0) return c;
-            int t = tierRank(tiers.get(x)) - tierRank(tiers.get(y));
+            int t = tierRank(gridTiers.get(x)) - tierRank(gridTiers.get(y));
             if (t != 0) return t;
             return d.augs.get(x).name.compareTo(d.augs.get(y).name);
         });
-        for (String api : list) {
-            Data.Aug da = d.augs.get(api);
-            boolean in = picked.contains(api);
-            LinearLayout chip = Ui.row(p.ctx);
-            int rc = Panel.rarityColor(da.rarity);
-            chip.setBackground(in ? Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 7) : Ui.roundStroke((rc & 0x00FFFFFF) | 0x22000000, (rc & 0x00FFFFFF) | 0x99000000, 7));
-            chip.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(8), Ui.dp(3));
-            Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 26, false);
-            Widgets.IconRow.E en = new Widgets.IconRow.E();
-            en.b = p.augIcon(api); en.label = da.name; en.border = rc;
-            ic.es.add(en);
-            chip.addView(ic);
-            chip.addView(Ui.line(p.ctx, " " + da.name, 12.5f, in ? Ui.AC : Ui.TX, in));
-            String t = tiers.get(api);
-            if (t != null && !t.isEmpty()) chip.addView(Ui.line(p.ctx, "  " + t, 11, Ui.tierColor(t), true));
-            if (bonus.get(api) > 0) chip.addView(Ui.line(p.ctx, " ★", 11, Ui.AC, true)); // 이 조합 추천에 있음
-            chip.setOnClickListener(x -> toggle(api));
-            grid.addView(chip);
+        gridOrder = list;
+    }
+
+    /** 증강 칩 격자: 이 조합 근거가 있는 것 먼저 → 티어 순. 담긴 것은 파란 테두리 (증강 탭 augChip 과 같은 모양) */
+    private void drawGrid(Widgets.Flow grid, TextView empty) {
+        Data d = p.data;
+        // 미리 줄 세운 목록에서 등급·라운드·검색어로 거르기만 함 (순서는 거르기와 무관해 예전과 같음) (12-28 사용자)
+        List<String> list = new ArrayList<>();
+        for (String api : gridOrder) {
+            Data.Aug a = d.augs.get(api);
+            if (a == null) continue;
+            if (!"all".equals(rarity) && !rarity.equals(a.rarity)) continue;
+            if (!"all".equals(round)) {
+                String[] rd = gridRounds.get(api);
+                if (rd == null || !Arrays.asList(rd).contains(round)) continue;
+            }
+            if (!p.nameMatch(a.name)) continue;
+            list.add(api);
         }
+        // 보이는 증강이 그대로면(담기·빼기만 했을 때 등) 칩을 떼었다 붙이지 않고 테두리만 고침 (12-28 사용자)
+        if (!(grid.getChildCount() > 0 && list.equals(gridShown))) {
+            gridShown.clear(); gridShown.addAll(list);
+            grid.removeAllViews();
+            for (String api : list) grid.addView(chip(api));
+        }
+        for (String api : list) styleChip(chip(api), api, picked.contains(api));
         empty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    /** 칩 하나 (처음 한 번 만들고 다시 씀). 담김 표시는 styleChip 이 바꿈 (12-28 사용자) */
+    private LinearLayout chip(String api) {
+        LinearLayout got = gridChips.get(api);
+        if (got != null) return got;
+        Data.Aug da = p.data.augs.get(api);
+        LinearLayout chip = Ui.row(p.ctx);
+        int rc = Panel.rarityColor(da.rarity);
+        chip.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(8), Ui.dp(3));
+        Widgets.IconRow ic = new Widgets.IconRow(p.ctx, 26, false);
+        Widgets.IconRow.E en = new Widgets.IconRow.E();
+        en.b = p.augIcon(api); en.label = da.name; en.border = rc;
+        ic.es.add(en);
+        chip.addView(ic);
+        chip.addView(Ui.line(p.ctx, " " + da.name, 12.5f, Ui.TX, false));
+        String t = gridTiers.get(api);
+        if (t != null && !t.isEmpty()) chip.addView(Ui.line(p.ctx, "  " + t, 11, Ui.tierColor(t), true));
+        Float bn = gridBonus.get(api);
+        if (bn != null && bn > 0) chip.addView(Ui.line(p.ctx, " ★", 11, Ui.AC, true)); // 이 조합 추천에 있음
+        chip.setOnClickListener(x -> toggle(api));
+        styleChip(chip, api, false);
+        gridChips.put(api, chip);
+        return chip;
+    }
+
+    /** 담김 표시만 바꿈: 파란 테두리·파란 굵은 이름 ↔ 등급 색 테두리·보통 이름 (예전 모양 그대로). 같으면 아무것도 안 함 (12-28 사용자) */
+    private void styleChip(LinearLayout chip, String api, boolean in) {
+        if (Boolean.valueOf(in).equals(chip.getTag())) return;
+        chip.setTag(in);
+        Data.Aug da = p.data.augs.get(api);
+        int rc = Panel.rarityColor(da == null ? "" : da.rarity);
+        chip.setBackground(in ? Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 7) : Ui.roundStroke((rc & 0x00FFFFFF) | 0x22000000, (rc & 0x00FFFFFF) | 0x99000000, 7));
+        TextView nm = (TextView) chip.getChildAt(1);
+        nm.setTextColor(in ? Ui.AC : Ui.TX);
+        nm.setTypeface(in ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
     }
 
     private void toggle(String api) {

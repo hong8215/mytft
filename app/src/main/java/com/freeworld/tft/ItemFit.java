@@ -287,7 +287,13 @@ final class ItemFit {
     }
 
     /** 고른 상징·아이템에 맞는 조합 (자료가 바뀌거나 고른 것이 바뀌면 다시 계산) */
-    static List<Fit> fits(Data d, List<String> es, List<String> owned, Map<String, Integer> parts) {
+    static List<Fit> fits(Data d, List<String> es, List<String> owned, Map<String, Integer> parts) { return fits(d, es, owned, parts, null); }
+
+    /**
+     * stop: 계산 도중 그만둘지 (상징 덱에서 상징을 연달아 누르면 앞 계산은 조합 하나 끝날 때마다 물어보고 그만둠 → null).
+     * 예전엔 앞 계산이 끝까지 돌아 ValueUp.compute·compute(둘 다 synchronized)에 줄을 세움 (12-28 사용자)
+     */
+    static List<Fit> fits(Data d, List<String> es, List<String> owned, Map<String, Integer> parts, java.util.function.BooleanSupplier stop) {
         List<Fit> rs = new ArrayList<>();
         boolean hasItems = !owned.isEmpty() || !parts.isEmpty();
         // 추천할 만한 덱만 (12-22 사용자: 판이 너무 적거나 D 티어인 덱을 소개하는 건 이상함)
@@ -297,6 +303,7 @@ final class ItemFit {
         Collections.sort(ns);
         int minN = ns.isEmpty() ? 0 : Math.round(ns.get(ns.size() / 2) * MIN_N_FRAC);
         for (Data.Comp c : d.comps) {
+            if (stop != null && stop.getAsBoolean()) return null; // 그새 또 고름 (12-28 사용자)
             if ("D".equals(c.tier) || c.n < minN) continue;
             Fit f = new Fit();
             f.c = c;

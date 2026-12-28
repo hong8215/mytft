@@ -63,6 +63,13 @@ const hide = (m) => String(m).split(SRC).join("(출처)");
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const HEAD = { "User-Agent": UA, Origin: `https://www.${SRC}`, Referer: `https://www.${SRC}/`, Accept: "application/json" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 요청마다 제한 시간 (원본 사이트가 응답 없이 붙잡고 있어도 다시 시도로 넘어가게)
+const TIMEOUT_MS = 60e3;
+// 빈 자료 막기: 조합이 이보다 적거나 판 수가 0이면 저장·발행하지 않고 멈춤 (지난 판을 그대로 둠)
+const MIN_COMPS = 10;
+// GitHub Actions 화면에 경고·오류로 따로 보이게 (내 PC에서는 그냥 글자)
+const GHA = !!process.env.GITHUB_ACTIONS;
+const warnBox = (m) => console.warn((GHA ? "::warning::" : "경고: ") + hide(m));
 const API = `https://api-hc.${SRC}/tft-comps-api`;
 const STAT = `https://api-hc.${SRC}/tft-stat-api`;
 const compsStatsUrl = (days) => `${API}/comps_stats?queue=${QUEUE}&patch=current&days=${days}&rank=${RANK}&permit_filter_adjustment=true`;
@@ -74,7 +81,7 @@ const NEW_SEASON_FILE = path.join(RAW, "new-season.json");
 async function getJson(url, tries = 3) {
   for (let t = 1; t <= tries; t++) {
     try {
-      const r = await fetch(url, { headers: HEAD });
+      const r = await fetch(url, { headers: HEAD, signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (!r.ok) throw new Error("HTTP " + r.status);
       return await r.json();
     } catch (e) {
@@ -125,7 +132,7 @@ async function ko(text) {
   const { t: pre, keep } = protect(text);
   if (!/[A-Za-z]{3,}/.test(pre.replace(/ZQ\d+QZ/g, ""))) { const r = restore(pre, keep); trCache[text] = r; return r; }
   try {
-    const r = await fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q=" + encodeURIComponent(pre), { headers: { "User-Agent": UA } });
+    const r = await fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q=" + encodeURIComponent(pre), { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(15e3) });
     if (!r.ok) throw new Error(r.status);
     const j = await r.json();
     let out = restore((j[0] || []).map((x) => x[0]).join(""), keep);
@@ -157,7 +164,7 @@ async function main(DAYS, overlay = false) {
   // 추천 아이템에서 뺄 것 (시즌 파일의 notRecommended)
   const NOT_RECOMMENDED = new Set(season.notRecommended || []);
   const statQuery = `queue=${QUEUE}&patch=current&days=${DAYS}&rank=${RANK}&permit_filter_adjustment=true`;
-  const [lookup, compsData, compsStats, patch, seasonRaw, augTiers, itemStats, unitItems, compAugTiers, unitDist, earlyRaw] = await Promise.all([
+  let [lookup, compsData, compsStats, patch, seasonRaw, augTiers, itemStats, unitItems, compAugTiers, unitDist, earlyRaw] = await Promise.all([
     once("lookup", () => getJson(`https://data.${SRC}/lookups/TFTSet${SET}_latest_ko_kr.json`).catch(async () => {
       // 세트가 바뀌면 latest 파일 이름이 바뀌므로 comps_data의 세트명을 보고 다시 시도
       const cd = await getJson(`${API}/comps_data?queue=${QUEUE}`);
@@ -177,6 +184,44 @@ async function main(DAYS, overlay = false) {
     // 초반 조합 (2·3단계 보드, 기간 인자 없음 → 기본 파일만). 다른 주소(api.)에 있음
     overlay ? null : once("early", () => getJson(`https://api.${SRC}/tft-early-comps/comps_overview`).catch((e) => (console.warn("  초반 조합 실패 – 빼고 계속:", hide(e.message)), null))),
   ]);
+  // ---------- 필수 칸 확인 (패치 번호·증강 티어·유닛 아이템·아이템 통계) ----------
+  //  세 번 다 실패해 비었으면 직전 발행본(data 가지 data.json, 같은 세트)의 그 칸을 이어 쓰고 경고를 남김. 이어 쓸 것도 없으면 멈춤(exit 1, 지난 판 그대로)
+  //  패치·증강 티어·유닛 아이템은 기간 인자가 없어 기본 기간에서 한 번 정한 것을 기간별 파일도 같이 씀 (once)
+  const reused = new Set(); // 이번 파일에서 이어 쓴 칸 (meta.reused 로 남김)
+  // 직전 발행본 [최신 판, 그 앞 판] 중 같은 세트(sameDays 면 같은 기간·랭크까지)인 것들
+  const prevSame = async (sameDays) => (await prevData()).filter((p) => p?.meta && String(p.meta.set) === String(compsData.tft_set)
+    && (!sameDays || (+p.meta.days === +DAYS && p.meta.rank === RANK_LABEL)));
+  const reuse = (key, label, pick) => (reused.add(key), once("reuse:" + key, async () => {
+    let p = null, v = null;
+    for (const x of await prevSame(false)) if ((v = pick(x))) { p = x; break; }
+    if (!v) throw new Error(`${label}을(를) 세 번 다 못 받았고 이어 쓸 직전 발행본도 없음 – 저장하지 않고 멈춤`);
+    warnBox(`${label}을(를) 못 받아 직전 발행본(${p.meta.date} ${p.meta.time || ""})의 것을 이어 씀`);
+    return v;
+  }));
+  // 이어 쓴 값은 원본 응답과 같은 모양으로 만들어 아래 계산을 그대로 탐
+  if (!patch) patch = await reuse("patch", "패치 번호", (p) => p.meta.patch && { patch: String(p.meta.patch) });
+  if (!augTiers?.content?.content?.tierList?.length) augTiers = await reuse("augTier", "증강 티어", (p) => {
+    const by = {};
+    for (const x of p.augTier || []) if (x?.a && x.t) (by[x.t] ||= []).push({ id: x.a });
+    return Object.keys(by).length && { content: { content: { tierList: Object.entries(by).map(([label, content]) => ({ label, content })) } } };
+  });
+  if (!unitItems?.units || !Object.keys(unitItems.units).length) unitItems = await reuse("unitItems", "유닛 아이템", (p) => {
+    const units = {};
+    for (const [u, v] of Object.entries(p.unitInfo || {})) units[u] = { avg: v.avg, pick: v.pick, count: v.n, items: (v.items || []).map((itemName) => ({ itemName })) };
+    const itemNames = {};
+    for (const x of p.itemTier || []) itemNames[x.i] = { units: (x.u || []).map((unit) => ({ unit })) };
+    return Object.keys(units).length && { units, itemNames };
+  });
+  // 아이템 통계는 기간마다 다름 → 기본 기간만 직전 발행본(같은 기간·랭크)의 itemTier 를 이어 씀. 기간별 파일은 이 기간만 빼고 계속
+  let itemTierReuse = null;
+  if (!itemStats?.results?.length) {
+    if (overlay) throw new Error("아이템 통계를 세 번 다 못 받음 – 이 기간 파일은 만들지 않음");
+    const p = (await prevSame(true)).find((x) => x.itemTier?.length);
+    if (!p) throw new Error("아이템 통계를 세 번 다 못 받았고 이어 쓸 직전 발행본(같은 세트·기간·랭크)도 없음 – 저장하지 않고 멈춤");
+    warnBox(`아이템 통계를 못 받아 직전 발행본(${p.meta.date} ${p.meta.time || ""})의 아이템 티어를 이어 씀`);
+    itemTierReuse = p.itemTier; reused.add("itemTier");
+  }
+
   // ---------- 랭크별 통계: 한 랭크씩 차례로 (몰리지 않게 쉬어 가며). 실패한 랭크는 빼고 계속 ----------
   const perRank = {};
   if (RANK_SPLIT) {
@@ -198,6 +243,8 @@ async function main(DAYS, overlay = false) {
       } catch (e) { console.warn(`  랭크 ${t} 실패 – 이 랭크만 빼고 계속:`, hide(e.message)); }
     }
     console.log(`  랭크별 통계 ${Object.keys(perRank).length}/${TIERS.length}개 랭크 받음        `);
+    if (Object.keys(perRank).length && Object.keys(perRank).length < TIERS.length)
+      warnBox(`랭크별 통계가 일부 랭크만 받아짐 (빠진 랭크: ${TIERS.filter((t) => !perRank[t]).join(", ")}) – 이번엔 ranks 파일을 쓰지 않음 (앱은 랭크 하나 방식으로 동작)`);
   }
   // 랭크별 조합 통계를 더한 places (판 수 9칸째 포함) — 예전 티어 묶음(rk)과 검산에 씀
   const sumComps = (tiers) => {
@@ -552,6 +599,8 @@ async function main(DAYS, overlay = false) {
   };
   const itemTierOut = [];
   const totalPlayers = ((itemStats?.games || [])[0]?.count || 0) * 8;
+  // 이어 쓰는 경우: 직전 발행본의 티어·숫자를 그대로 (지금 게임 자료에 있는 아이템·유닛만)
+  if (itemTierReuse) for (const x of itemTierReuse) if (x?.i && itemBy[x.i]) itemTierOut.push({ ...x, i: I(x.i), u: (x.u || []).filter((u) => unitBy[u]).map(U) });
   for (const r of itemStats?.results || []) {
     const it = itemBy[r.itemName]; if (!it) continue;
     const p = r.places || [], n = p.reduce((a, v) => a + v, 0);
@@ -565,7 +614,7 @@ async function main(DAYS, overlay = false) {
   // 종류(완성/찬란/유물/상징…)별로 평균 등수 순위를 매겨 상위 15% S, 25% A, 30% B, 20% C, 나머지 D
   const byCat = {};
   for (const x of itemTierOut) (byCat[x.c] ||= []).push(x);
-  for (const arr of Object.values(byCat)) arr.forEach((x, i) => { const q = (i + 0.5) / arr.length; x.t = q < 0.15 ? "S" : q < 0.4 ? "A" : q < 0.7 ? "B" : q < 0.9 ? "C" : "D"; });
+  if (!itemTierReuse) for (const arr of Object.values(byCat)) arr.forEach((x, i) => { const q = (i + 0.5) / arr.length; x.t = q < 0.15 ? "S" : q < 0.4 ? "A" : q < 0.7 ? "B" : q < 0.9 ? "C" : "D"; });
 
   // ---------- 아이템 상세: 챔피언별로 이 아이템을 들었을 때의 성적 (기본 기간·기본 랭크만) ----------
   // 원본이 아이템 하나에 요청 하나라 기간·랭크마다 받으면 요청이 너무 많음 → 기본 파일(data.json)에만 넣음
@@ -643,7 +692,7 @@ async function main(DAYS, overlay = false) {
       let last = "";
       for (let t = 1; t <= tries; t++) {
         try {
-          const r = await fetch(url, { headers: HEAD });
+          const r = await fetch(url, { headers: HEAD, signal: AbortSignal.timeout(TIMEOUT_MS) });
           if (r.ok) {
             const j = await r.json();
             if (!j || typeof j.results !== "object" || !Object.keys(j.results || {}).length) throw new Error("결과가 비어 있음");
@@ -842,9 +891,16 @@ async function main(DAYS, overlay = false) {
     for (const x of systems) console.log("    - " + hide(x));
   }
 
+  // ---------- 빈 자료 막기: 판 수 0 또는 조합이 너무 적으면 저장하지 않고 멈춤 (기본 기간이면 exit 1 → 지난 판 그대로, 기간별이면 그 기간만 빠짐) ----------
+  //  조합은 통계가 없어도 상세의 옛 숫자로 목록에 들어가므로, 이번 통계가 실제로 있는 조합 수도 따로 셈
+  const liveComps = comps.filter((c) => stats[c.id]).length;
+  if (!totalGames || comps.length < MIN_COMPS || liveComps < MIN_COMPS)
+    throw new Error(`자료가 비어 보임 (판 수 ${totalGames}, 조합 ${comps.length}개 중 이번 통계 있는 것 ${liveComps}개 — 최소 ${MIN_COMPS}개 필요) – 저장하지 않고 멈춤`);
+
   const date = RUN_DATE;
   const out = {
-    meta: { date, time: RUN_TIME, set, patch: String(patchName || ""), games: totalGames, days: +DAYS, rank: RANK_LABEL, ranks: Object.fromEntries([[RANK_LABEL, totalGames], ...Object.entries(rankStats).map(([r, v]) => [r, v.tg])]), updated: compsData.updated },
+    // reused: 이번에 못 받아 직전 발행본에서 이어 쓴 칸 (없으면 칸 없음)
+    meta: { date, time: RUN_TIME, set, patch: String(patchName || ""), games: totalGames, days: +DAYS, rank: RANK_LABEL, ranks: Object.fromEntries([[RANK_LABEL, totalGames], ...Object.entries(rankStats).map(([r, v]) => [r, v.tg])]), updated: compsData.updated, ...(reused.size ? { reused: [...reused] } : {}) },
     // 새 세트(세트 파일 없이 이어 씀)일 때만: from = 이어 쓴 세트 파일 번호, hidden = 숨긴 기능 이름, sys = 지난 세트에 없던 것 개수
     season: { set: SET, features: seasonFeats, ...(S.carried ? { from: S.from, hidden: carry.hidden.map((h) => h.name), sys: (ONCE.newSeason?.systems || []).length } : {}) },
     units: unitsOut, traits: traitsOut, items: itemsOut, augs: augsOut, uL, tL, comps, ...seasonOut, itemTier: itemTierOut, augTier: augTierOut, unitInfo,
@@ -888,7 +944,9 @@ async function main(DAYS, overlay = false) {
   // ---------- 랭크별 통계 (ranks.json): 앱이 고른 랭크끼리 더해 평균 등수·순방·승률·선택률을 다시 계산 ----------
   // 랭크마다 { g: 전체 판 수, gi: 아이템 통계의 판 수, c: 조합별 1~8등 횟수, i: 아이템별, u: 유닛별, f: 시즌 기능별 }
   const RANKS_FILE = overlay ? path.join(PERIOD_DIR, `ranks-${DAYS}d.json`) : path.join(ASSETS, "ranks.json");
-  if (Object.keys(perRank).length) {
+  // 열 개 랭크가 다 있을 때만 씀. 일부만 있으면 앱이 빠진 랭크를 0판으로 더해 숫자가 틀어짐 → 아예 안 씀
+  //  (지난 판 ranks 파일은 날짜가 달라 앱이 어차피 안 쓰므로 남기지 않음. publish 는 ranks:false 로 올리고, 앱은 랭크 하나 방식으로 동작)
+  if (TIERS.every((t) => perRank[t])) {
     const compIds = new Set(comps.map((c) => c.id)), itemIds = new Set(itemTierOut.map((x) => x.i)), unitIds = new Set(Object.keys(unitInfo));
     // 기간별 파일에는 시각도 적음 (기본 ranks.json 은 예전 모양 그대로)
     const ranksOut = overlay ? { date, time: RUN_TIME, set, days: +DAYS, ranks: {} } : { date, set, days: +DAYS, ranks: {} };
@@ -920,7 +978,7 @@ async function main(DAYS, overlay = false) {
       }
       console.log(`  검산 (${base.length}개 랭크 합 vs ${RANK_LABEL} 한 번에): 판 수 ${tg} vs ${totalGames} (차이 ${tg - totalGames}), 조합 평균 등수 최대 차이 ${maxAvg.toFixed(4)} (조합 ${worst}), 순방 최대 차이 ${(maxT4 * 100).toFixed(3)}%p`);
     }
-  } else if (fs.existsSync(RANKS_FILE)) fs.rmSync(RANKS_FILE); // 이번에 못 받았으면 예전 날짜 파일을 남기지 않음 (앱은 랭크 하나 방식으로 동작)
+  } else if (fs.existsSync(RANKS_FILE)) fs.rmSync(RANKS_FILE); // 이번에 다 못 받았으면 예전 날짜 파일을 남기지 않음 (앱은 랭크 하나 방식으로 동작)
 
   // ---------- 아이콘 ----------
   if (SKIP_ICONS) { console.log("[4/5] 아이콘 건너뜀"); }
@@ -940,7 +998,7 @@ async function main(DAYS, overlay = false) {
         const f = path.join(ICONS, dir, name + ".webp");
         if (fs.existsSync(f) && fs.statSync(f).size > 0) { skip++; continue; }
         try {
-          const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "image/webp,image/*" } });
+          const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "image/webp,image/*" }, signal: AbortSignal.timeout(20e3) });
           if (!r.ok) throw new Error(r.status);
           fs.mkdirSync(path.dirname(f), { recursive: true });
           fs.writeFileSync(f, Buffer.from(await r.arrayBuffer()));
@@ -956,7 +1014,7 @@ async function main(DAYS, overlay = false) {
 
 /**
  * 라이브 세트 알아내기: 조합 통계(지금 패치 실제 판)와 조합 정의의 세트 표시가 같고 판 수가 있을 때만 그 세트 (registry.mjs 의 liveSetFrom)
- * 게임 자료·예고(PBE) 파일은 보지 않음. 정하지 못하면 직전 배포본(data 가지)의 세트, 그것도 없으면 config.mjs 의 기본 세트
+ * 게임 자료·예고(PBE) 파일은 보지 않음. 정하지 못하면 멈춤(exit 1) — 직전 세트로 이어 받으면 빈 자료가 올라갈 수 있어 지난 판을 그대로 둠
  * 받은 응답은 main 이 그대로 다시 씀 (요청이 늘지 않음)
  */
 async function detectLive(days) {
@@ -966,10 +1024,8 @@ async function detectLive(days) {
   ]);
   const r = liveSetFrom({ compsData, compsStats });
   if (r.set) { console.log(`라이브 세트 ${r.set} (조합 통계·조합 정의 세트 표시 일치, 판 수 ${r.games.toLocaleString()})`); return r; }
-  const prev = setNum((await prevData())[0]?.meta?.set);
-  const set = prev || SEASON.set;
-  console.warn(`라이브 세트를 정하지 못함 (${r.why}) – ${prev ? "직전 배포본" : "기본"} 세트 ${set} 로 계속`);
-  return { ...r, set, fallback: true };
+  const prev = setNum((await prevData())[0]?.meta?.set) || SEASON.set;
+  throw new Error(`라이브 세트를 정하지 못함 (${r.why}, 직전 세트 ${prev}) – 저장·발행하지 않고 멈춤 (지난 판 그대로)`);
 }
 
 (async () => {

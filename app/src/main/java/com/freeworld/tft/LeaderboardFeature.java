@@ -93,6 +93,7 @@ final class LeaderboardFeature {
         List<JSONObject> games;       // 내 참가 정보 + 게임 정보 (queueId, gameCreatedAt, gameLength)
         boolean notFound, scanned, loading, gamesLoading;
         String err, gamesErr;
+        long errAt, gamesErrAt;       // 오류가 난 시각 — 「내 아이디」 카드가 잠시 뒤 다시 받게 (12-28 사용자)
         long at, gamesAt;
         int gamesPage, gamesTotal = -1; boolean gamesEnd, moreLoading; String moreErr;   // 「더 보기」 쪽 넘김
         JSONObject ov; boolean ovLoading; String ovErr; long ovAt;                      // 최근 20판 랭크 통계 (overviews last20)
@@ -272,17 +273,27 @@ final class LeaderboardFeature {
         if (!q.isEmpty()) searchBox(q);
         else mineCards();
         Res r = current(k);
+        boolean stale = false;
         if (r == null) {
-            if (k.equals(errKey) && !errMore) errorBox(errMsg, () -> { errKey = null; ensure(false); draw(); });
-            else loadingBox("불러오는 중…");
-            return;
+            // 5분이 지나 다시 받는 동안(또는 그게 실패했을 때)은 옛 목록을 그대로 보여 줌 —
+            // 예전엔 「불러오는 중」 상자만 그려 상세에서 돌아온 자리(backY)가 맨 위로 튐 (12-28 사용자)
+            Res old = cache.get(k);
+            boolean firstErr = k.equals(errKey) && !errMore;
+            if (old != null && !old.rows.isEmpty() && (k.equals(loadingKey) || firstErr)) {
+                r = old; stale = true;
+                if (firstErr) errorBox(errMsg, () -> { errKey = null; ensure(false); draw(); });
+            } else {
+                if (firstErr) errorBox(errMsg, () -> { errKey = null; ensure(false); draw(); });
+                else loadingBox("불러오는 중…");
+                return;
+            }
         }
 
-        if (!q.isEmpty()) { filtered(r, q); return; }
+        if (!q.isEmpty()) { filtered(r, q, stale); return; }
 
         // 컷 카드
         String when = r.updatedAt > 0 ? DeckFinderFeature.ago(r.updatedAt) + " 갱신" : null;
-        LinearLayout cc = p.card(box, "티어 컷", regionName(k) + " 서버" + (when == null ? "" : " · " + when));
+        LinearLayout cc = p.card(box, "티어 컷", regionName(k) + " 서버" + (when == null ? "" : " · " + when) + (stale && k.equals(loadingKey) ? " · 새로 받는 중…" : ""));
         cc.addView(p.statStrip(new String[][]{{lp(r.chal), "챌린저 컷"}, {lp(r.gm), "그랜드마스터 컷"}},
                 new int[]{tierColor("CHALLENGER"), tierColor("GRANDMASTER")}));
         TextView n = p.note("lolchess.gg 순위표의 컷과 같은 값 · 5분마다 다시 받음");
@@ -304,27 +315,68 @@ final class LeaderboardFeature {
             return;
         }
         for (int i = 0; i < r.rows.size(); i++) {
-            if (i > 0) {
-                View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN);
-                lc.addView(sep, Ui.lp(-1, Math.max(1, Ui.dp(0.5f))));
-            }
-            lc.addView(row(i + 1, r.rows.get(i)));
+            if (i > 0) lc.addView(sep(), Ui.lp(-1, Math.max(1, Ui.dp(0.5f))));
+            lc.addView(cachedRow(r, i + 1, r.rows.get(i))); // 받아 둔 줄은 다시 만들지 않고 붙이기만 (12-28 사용자)
         }
-        if (r.rows.size() < r.total) {
-            if (k.equals(loadingKey)) loadingBox("더 불러오는 중…");
-            else if (k.equals(errKey)) errorBox(errMsg, () -> { errKey = null; ensure(true); draw(); });
-            else {
-                TextView more = Ui.button(p.ctx, "더 보기 (" + r.rows.size() + " / " + r.total + ")");
-                more.setOnClickListener(x -> { ensure(true); draw(); });
-                box.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 4));
-            }
+        if (!stale) moreArea(r, k); // 옛 목록을 보이는 중엔 「더 보기」 없음 (첫 쪽부터 다시 받는 중)
+    }
+
+    /** 구분선 한 줄 */
+    private View sep() {
+        View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN);
+        return sep;
+    }
+
+    /** 목록 맨 아래: 더 불러오는 중 / 「더 보기」 오류 / 「더 보기」 단추 (순위표·검색 결과 같이 씀) */
+    private void moreArea(Res r, String k) {
+        if (r.rows.size() >= r.total) return;
+        if (k.equals(loadingKey)) loadingBox("더 불러오는 중…");
+        else if (k.equals(errKey)) errorBox(errMsg, () -> { errKey = null; ensure(true); draw(); });
+        else {
+            TextView more = Ui.button(p.ctx, "더 보기 (" + r.rows.size() + " / " + r.total + ")");
+            more.setOnClickListener(x -> {
+                ensure(true);
+                // 전체를 다시 그리지 않고 단추 자리(맨 아래)만 「더 불러오는 중…」으로 — 다 받으면 그때 한 번만 그림 (12-28 사용자)
+                if (k.equals(loadingKey) && more.getParent() == box) { box.removeView(more); loadingBox("더 불러오는 중…"); }
+                else draw();
+            });
+            box.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 4));
         }
+    }
+
+    /** 순위 줄 재사용: 지역마다 (받은 순위표, 줄 자료 → 줄 View). 순위표를 새로 받거나 화면 모양(테마·글자 크기)이 바뀌면 버림 (12-28 사용자) */
+    private static final class RowCache {
+        Res res;
+        final Map<JSONObject, View> views = new java.util.IdentityHashMap<>();
+    }
+    private final Map<String, RowCache> rowCache = new HashMap<>();
+    private String rowSig;
+
+    /** 같은 줄 자료면 전에 만든 View 를 떼어 와 다시 씀 (줄당 뷰 약 13개를 매번 새로 만들던 것) (12-28 사용자) */
+    private View cachedRow(Res r, int no, JSONObject o) {
+        String sig = Ui.scale + "/" + Ui.dp(100) + "/" + Ui.TX + "/" + Ui.TX2 + "/" + Ui.TX3 + "/" + Ui.AC + "/" + Ui.STAR + "/" + Ui.BAD;
+        if (!sig.equals(rowSig)) { rowCache.clear(); rowSig = sig; }
+        RowCache c = rowCache.get(region);
+        if (c == null || c.res != r) {
+            if (c == null && rowCache.size() >= 3) rowCache.clear(); // 지역을 여럿 돌아도 메모리가 늘지 않게
+            c = new RowCache(); c.res = r;
+            rowCache.put(region, c);
+        }
+        View v = c.views.get(o);
+        if (v == null) { v = row(no, o); c.views.put(o, v); }
+        else if (v.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) v.getParent()).removeView(v);
+        return v;
     }
 
     /** 순위표 새로고침: 지금 지역의 받아 둔 순위표를 버리고 첫 쪽부터 다시 받음 */
     private void refreshBoard() {
         if (region.equals(loadingKey)) { p.toast("불러오는 중입니다"); return; }
         cache.remove(region); errKey = null; errMsg = null; errMore = false;
+        // 「내 아이디」 카드도 오류를 지워 다시 받게 (12-28 사용자)
+        for (RankerMine.Id me : RankerMine.mines(p.ctx)) {
+            Who w = people.get(Who.key(me.r, me.n, me.t));
+            if (w != null) { w.err = null; w.gamesErr = null; }
+        }
         p.toast("순위표를 새로 불러옵니다");
         if (listSv != null) listSv.scrollTo(0, 0);
         draw();
@@ -542,7 +594,7 @@ final class LeaderboardFeature {
                     if (fb != null) { w.boardRow = fb; w.boardRank = fr; w.puuid = fb.optString("puuid", w.puuid); w.showName = fb.optString("gameName"); w.showTag = fb.optString("tagLine"); }
                     else w.notFound = true;
                     w.scanned = true; w.at = System.currentTimeMillis();
-                } else w.err = fe;
+                } else { w.err = fe; w.errAt = System.currentTimeMillis(); }
                 refresh();
             });
         }, "fw-ranker").start();
@@ -678,10 +730,10 @@ final class LeaderboardFeature {
         return out;
     }
 
-    /** 최근 10판 받기 (lolchess 「최근 게임」과 같은 자료). 「더 보기」로 더 받았으면 5분이 지나도 첫 쪽으로 되돌리지 않음 */
+    /** 최근 10판 받기 (lolchess 「최근 게임」과 같은 자료). 5분이 지나면 「더 보기」로 몇 쪽을 받았든 첫 쪽부터 다시 (12-28 사용자) */
     private void loadGames(Who w) {
-        if (w.gamesLoading || w.gamesErr != null || w.notFound) return;
-        if (w.games != null && (w.gamesPage > 1 || System.currentTimeMillis() - w.gamesAt < CACHE_MS)) return;
+        if (w.gamesLoading || w.moreLoading || w.gamesErr != null || w.notFound) return; // 「더 보기」 받는 중이면 끝난 뒤에
+        if (w.games != null && System.currentTimeMillis() - w.gamesAt < CACHE_MS) return;
         w.gamesLoading = true;
         new Thread(() -> {
             List<JSONObject> out = null; String err = null; String[] pu = {w.puuid}; int[] res = new int[2];
@@ -695,7 +747,7 @@ final class LeaderboardFeature {
                     w.gamesEnd = res[1] < 10 || (res[0] >= 0 && res[0] <= 10); w.moreErr = null;
                     if (w.puuid == null) w.puuid = fp;
                 }
-                else w.gamesErr = fe;
+                else { w.gamesErr = fe; w.gamesErrAt = System.currentTimeMillis(); }
                 refresh();
             });
         }, "fw-ranker-games").start();
@@ -713,6 +765,8 @@ final class LeaderboardFeature {
             final List<JSONObject> fo = out; final String fe = err;
             main.post(() -> {
                 w.moreLoading = false;
+                // 받는 사이 새 판 확인·새로 받기로 첫 쪽부터 다시 받게 됐으면 이 쪽은 버림 (12-28 사용자)
+                if (w.games == null || w.gamesPage != page - 1) { refresh(); return; }
                 if (fo != null) {
                     java.util.Set<Long> have = new java.util.HashSet<>();
                     for (JSONObject g : w.games) have.add(g.optLong("matchId"));
@@ -985,7 +1039,7 @@ final class LeaderboardFeature {
     }
 
     /** 검색어가 있을 때 순위표: 맞는 줄만 (원래 순위 그대로) */
-    private void filtered(Res r, String q) {
+    private void filtered(Res r, String q, boolean stale) {
         String[] nt = parse(q);
         String k = region;
         List<Integer> hit = new ArrayList<>();
@@ -993,22 +1047,11 @@ final class LeaderboardFeature {
         LinearLayout lc = p.card(box, "순위표에서", "받은 " + String.format(Locale.ROOT, "%,d", r.rows.size()) + "명 중 " + hit.size() + "명");
         if (hit.isEmpty()) lc.addView(p.note("받은 순위표에 없습니다." + (r.rows.size() < r.total ? " 아래 「더 보기」로 더 받거나 위 「찾기」로 찾으세요." : "")));
         for (int j = 0; j < hit.size() && j < 100; j++) {
-            if (j > 0) {
-                View sep = new View(p.ctx); sep.setBackgroundColor(Ui.LN);
-                lc.addView(sep, Ui.lp(-1, Math.max(1, Ui.dp(0.5f))));
-            }
-            lc.addView(row(hit.get(j) + 1, r.rows.get(hit.get(j))));
+            if (j > 0) lc.addView(sep(), Ui.lp(-1, Math.max(1, Ui.dp(0.5f))));
+            lc.addView(cachedRow(r, hit.get(j) + 1, r.rows.get(hit.get(j)))); // 글자를 칠 때마다 줄을 새로 만들지 않음 (12-28 사용자)
         }
         if (hit.size() > 100) lc.addView(p.note("앞 100명만 보임 · 더 자세히 쓰세요"));
-        if (r.rows.size() < r.total) {
-            if (k.equals(loadingKey)) loadingBox("더 불러오는 중…");
-            else if (k.equals(errKey)) errorBox(errMsg, () -> { errKey = null; ensure(true); draw(); });
-            else {
-                TextView more = Ui.button(p.ctx, "더 보기 (" + r.rows.size() + " / " + r.total + ")");
-                more.setOnClickListener(x -> { ensure(true); draw(); });
-                box.addView(more, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 4));
-            }
-        }
+        if (!stale) moreArea(r, k);
     }
 
     // ================= 상세 (최근 10판) =================
@@ -1582,7 +1625,8 @@ final class LeaderboardFeature {
     void onNewGames(List<String> keys) {
         for (String k : keys) {
             Who w = people.get(k);
-            if (w != null) { w.at = 0; w.gamesAt = 0; w.gamesPage = Math.min(w.gamesPage, 1); w.ovAt = 0; w.logsAt = 0; }
+            // 새 판을 찾았다 = 인터넷이 됨: 예전 오류도 지워 다시 받게 (예전엔 err 가 남아 「불러오지 못함」 그대로) (12-28 사용자)
+            if (w != null) { w.at = 0; w.gamesAt = 0; w.gamesPage = Math.min(w.gamesPage, 1); w.ovAt = 0; w.logsAt = 0; w.err = null; w.gamesErr = null; }
             RankerMine.dropTend(k);
         }
         if (alive()) { RankerMine.badge = false; draw(); }
@@ -1618,8 +1662,24 @@ final class LeaderboardFeature {
         }
     }
 
+    /** 오류 뒤 다시 받기까지 기다리는 시간 — 그릴 때마다 무한히 다시 부르지 않게 (12-28 사용자) */
+    private static final long RETRY_MS = 30 * 1000L;
+    private boolean retryPosted;
+
+    /** 오류가 난 지 RETRY_MS 가 지났으면 오류를 지워 다시 받게 함. 아직이면 그때 한 번 다시 그리도록 예약 (12-28 사용자) */
+    private void clearOldErr(Who w) {
+        long now = System.currentTimeMillis();
+        if (w.err != null && now - w.errAt >= RETRY_MS) w.err = null;
+        if (w.gamesErr != null && now - w.gamesErrAt >= RETRY_MS) w.gamesErr = null;
+        if ((w.err != null || w.gamesErr != null) && !retryPosted) {
+            retryPosted = true;
+            main.postDelayed(() -> { retryPosted = false; if (alive()) draw(); }, RETRY_MS);
+        }
+    }
+
     private void mineCard(RankerMine.Id me) {
         Who w = whoOf(me);
+        clearOldErr(w); // 인터넷이 한 번 끊겨도 「불러오지 못함」에 머물지 않게 (12-28 사용자)
         loadProfile(w);
         loadGames(w); // matches 1쪽 size=10
         LinearLayout c = p.card(box, "내 아이디", regionName(me.r) + " 서버 · 누르면 상세");

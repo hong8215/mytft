@@ -61,7 +61,7 @@ export async function loadPrev() {
 const REPO = () => process.env.GITHUB_REPOSITORY || "hong8215/mytft";
 const ghHead = () => ({ Accept: "application/vnd.github+json", "User-Agent": "mytft-collect", ...(process.env.GH_TOKEN ? { Authorization: "Bearer " + process.env.GH_TOKEN } : {}) });
 async function rawJson(ref) {
-  const r = await fetch(`https://raw.githubusercontent.com/${REPO()}/${ref}/data.json?t=${Date.now()}`, { headers: { "Cache-Control": "no-cache" } });
+  const r = await fetch(`https://raw.githubusercontent.com/${REPO()}/${ref}/data.json?t=${Date.now()}`, { headers: { "Cache-Control": "no-cache" }, signal: AbortSignal.timeout(30e3) });
   if (!r.ok) throw new Error("직전 데이터(" + ref.slice(0, 7) + ") HTTP " + r.status);
   return await r.json();
 }
@@ -78,7 +78,7 @@ export async function loadPrevs(max = 2) {
   for (let i = 0; i < max && sha; i++) {
     let next = "";
     try {
-      const r = await fetch(`https://api.github.com/repos/${REPO()}/commits/${sha}`, { headers: ghHead() });
+      const r = await fetch(`https://api.github.com/repos/${REPO()}/commits/${sha}`, { headers: ghHead(), signal: AbortSignal.timeout(30e3) });
       if (!r.ok) throw new Error("커밋 조회 HTTP " + r.status);
       const c = await r.json();
       list.push(await rawJson(c.sha));

@@ -10,14 +10,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** 페이지 HTML 받기 (실패하면 예외). 매번 조금 쉬어 몰리지 않게 */
 export async function lcPage(pathAndQuery) {
   await sleep(350);
-  const r = await fetch(LOLCHESS + pathAndQuery, { headers: { "User-Agent": UA, "Accept-Language": "ko" } });
+  const r = await fetch(LOLCHESS + pathAndQuery, { headers: { "User-Agent": UA, "Accept-Language": "ko" }, signal: AbortSignal.timeout(30e3) });
   if (!r.ok) throw new Error(`lolchess ${pathAndQuery} -> HTTP ${r.status}`);
   return r.text();
 }
 
 /** 자료 서버 JSON 받기 */
 export async function dakJson(pathAndQuery) {
-  const r = await fetch(DAKGG_API + pathAndQuery, { headers: { "User-Agent": UA, Origin: LOLCHESS, Referer: LOLCHESS + "/", Accept: "application/json" } });
+  const r = await fetch(DAKGG_API + pathAndQuery, { headers: { "User-Agent": UA, Origin: LOLCHESS, Referer: LOLCHESS + "/", Accept: "application/json" }, signal: AbortSignal.timeout(30e3) });
   if (!r.ok) throw new Error(`dakgg ${pathAndQuery} -> HTTP ${r.status}`);
   return r.json();
 }

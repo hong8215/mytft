@@ -17,6 +17,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ASSETS = path.join(ROOT, "app", "src", "main", "assets");
 const OUT = path.join(ROOT, "out");
 const data = JSON.parse(fs.readFileSync(path.join(ASSETS, "data.json"), "utf8"));
+// 빈 자료 막기 (collect.mjs 가 먼저 막지만 한 번 더): 판 수 0 이거나 조합이 너무 적으면 out/ 을 만들지 않고 멈춤 → 지난 판 그대로
+const MIN_COMPS = 10;
+if (!data.meta?.games || (data.comps || []).length < MIN_COMPS) {
+  console.error(`배포 중단: 자료가 비어 보임 (판 수 ${data.meta?.games || 0}, 조합 ${(data.comps || []).length}개 — 최소 ${MIN_COMPS}개 필요)`);
+  process.exit(1);
+}
+if (data.meta.reused?.length) console.warn(`경고: 이번 판은 일부 칸을 직전 발행본에서 이어 씀 (${data.meta.reused.join(", ")})`);
 
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });

@@ -153,7 +153,21 @@ final class RewardsFeature {
      * 알약을 누름: 예전엔 패널 전체(머리줄·탭·알약 줄)를 다시 만듦 → 알약 두 개 모양만 바꾸고 본문만 다시 그림.
      * 그려 둔 화면이 아니면(다른 화면으로 갔다 옴 등) 예전처럼 전체 (12-28 사용자)
      */
-    private void showPage(String id) {
+    /** 증강 상세 「보상표 보기」로 온 뒤 알약으로 옮겨 다닌 항목들: 뒤로 가기 = 앞 항목, 다 돌아가면 증강 상세 (12-28 사용자) */
+    static final java.util.ArrayList<String> backPages = new java.util.ArrayList<>();
+
+    /** 뒤로 가기: 앞에 본 항목이 있으면 그리로 (Panel.back) */
+    boolean backPage() {
+        if (backPages.isEmpty() || !ItemAugFeature.listBackHere()) { backPages.clear(); return false; }
+        showPage(backPages.remove(backPages.size() - 1), false);
+        return true;
+    }
+
+    private void showPage(String id) { showPage(id, true); }
+
+    private void showPage(String id, boolean record) {
+        String prev = Prefs.rewardTab;
+        if (record && ItemAugFeature.listBackHere() && prev != null && !prev.equals(id)) { backPages.add(prev); if (backPages.size() > 30) backPages.remove(0); }
         Prefs.rewardTab = id;
         JSONObject pg = shownPages.get(id);
         if (pg == null || shownBody == null || shownSv == null || !shownBody.isAttachedToWindow() || !RewardsFeature.ID.equals(Prefs.mode)) { p.render(); return; }

@@ -47,7 +47,7 @@ final class ItemAugFeature {
     private static String listBack;
 
     /** 목록으로 돌아갔으면 쌓인 것을 비움 (Panel.render 에서 부름) */
-    static void clearStack() { stack.clear(); listBack = null; }
+    static void clearStack() { stack.clear(); listBack = null; RewardsFeature.backPages.clear(); }
 
     /** 목록 화면이지만 상세에서 건너뛰어 온 탭이라 쌓인 것을 지켜야 하는지 (12-28 사용자) */
     static boolean listBackHere() { return listBack != null && listBack.equals(Prefs.mode) && !stack.isEmpty(); }
@@ -56,6 +56,7 @@ final class ItemAugFeature {
     void openRewardPage(String pageId) {
         if (pageId == null || pageId.isEmpty()) return;
         push();
+        RewardsFeature.backPages.clear();
         Prefs.mode = RewardsFeature.ID; Prefs.rewardSide = "augment"; Prefs.rewardTab = pageId; Prefs.screen = "list";
         listBack = RewardsFeature.ID;
         p.render();

@@ -341,7 +341,7 @@ final class Panel {
     private void back() {
         if (focusable) { hideKeyboard(); return; }
         if ("list".equals(Prefs.screen)) {
-            if (ItemAugFeature.listBackHere()) { itemAug.goBack(); return; } // 증강 상세 「보상표 보기」로 왔으면 증강 상세로 (12-28 사용자)
+            if (ItemAugFeature.listBackHere()) { if (RewardsFeature.ID.equals(Prefs.mode) && rewards.backPage()) return; itemAug.goBack(); return; } // 증강 상세 「보상표 보기」로 왔으면 증강 상세로 (12-28 사용자)
             svc.closePanel(); return;
         }
         if (NotesFeature.isScreen(Prefs.screen)) { Prefs.screen = NotesFeature.backTo(); render(); return; } // 업데이트 노트·주요 기능: 화면 ‹ 와 같은 곳(설정 또는 목록)으로 (12-28 사용자)
@@ -1850,7 +1850,7 @@ final class Panel {
     private void renderItemTiers(LinearLayout v) {
         LinearLayout top = Ui.col(ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
-        // 검색칸 옆 「상징 덱」: 상징 1~9개를 모두 단 덱 찾기 (DeckFinderFeature, 뒤로 가기로 이 탭에 돌아옴)
+        // 검색칸 옆 「상징 덱」: 상징 1~3개를 모두 단 덱 찾기 (DeckFinderFeature, 뒤로 가기로 이 탭에 돌아옴)
         if (DeckFinderFeature.available(data)) {
             LinearLayout sr = Ui.row(ctx);
             sr.addView(nameFilter("아이템 이름 검색"), Ui.lpw(0, -2, 1));

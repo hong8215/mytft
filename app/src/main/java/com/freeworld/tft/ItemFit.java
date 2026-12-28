@@ -280,7 +280,8 @@ final class ItemFit {
         Data.Comp c = f.c;
         java.util.Set<String> on = new java.util.HashSet<>();
         if (c.traitApi != null && c.traitLv != null) for (int i = 0; i < c.traitApi.length && i < c.traitLv.length; i++) if (c.traitLv[i] > 0) on.add(c.traitApi[i]);
-        for (String e : es) { String t = BuilderFeature.emblemTrait(d, e); if (t != null && on.contains(t)) s += NATURAL; }
+        // 같은 상징 2개여도 한 번만 (12-28 사용자: ×2 로 고르면 두 번 더해져 순서가 틀어졌음)
+        for (String e : new java.util.LinkedHashSet<>(es)) { String t = BuilderFeature.emblemTrait(d, e); if (t != null && on.contains(t)) s += NATURAL; }
         int ti = c.tier == null ? -1 : "SABC".indexOf(c.tier);
         if (ti >= 0) s += TIER_BONUS[ti];
         return s;

@@ -1043,8 +1043,7 @@ final class LeaderboardFeature {
         sub.setPadding(0, Ui.dp(3), 0, 0);
         nc.addView(sub);
         h.addView(nc, Ui.lpw(0, -2, 1));
-        // 새로고침: 방금 끝난 판까지 보이게 이 사람 자료(전적·티어·통계·LP 기록·조합 성향)를 지금 다시 받음 (12-23 사용자)
-        h.addView(p.circleBtn("↻", x -> reload(w)), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 6, 0));
+        // 새로고침 버튼은 뺌 — 그림이 「<」로 나와 뒤로 가기와 헷갈리고 잘 안 먹힘 (12-28 사용자)
         h.addView(p.circleBtn("✕", x -> p.svc.closePanel()));
         v.addView(h);
 

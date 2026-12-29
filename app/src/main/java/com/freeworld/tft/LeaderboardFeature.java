@@ -1193,6 +1193,11 @@ final class LeaderboardFeature {
             int sum = 0, wins = 0, tops = 0;
             for (JSONObject g : w.games) { int pl = g.optInt("placement"); sum += pl; if (pl == 1) wins++; if (pl <= 4) tops++; }
             float avg = sum / (float) w.games.size();
+            // 최근 10판 등수 동그라미 (순위표 맨 위 「내 아이디」 카드와 같은 모양, 최근 것이 왼쪽) — 사람 상세에도 (12-29 사용자)
+            LinearLayout dots = Ui.row(p.ctx);
+            dots.setGravity(Gravity.CENTER_VERTICAL);
+            for (int i = 0; i < Math.min(10, w.games.size()); i++) dots.addView(placeDot(w.games.get(i).optInt("placement")), Ui.margins(Ui.lp(Ui.dp(22), Ui.dp(22)), i == 0 ? 0 : 4, 0, 0, 0));
+            gc.addView(dots, Ui.margins(Ui.lp(-2, -2), 0, 0, 0, 8));
             gc.addView(p.statStrip(new String[][]{{Ui.f2(avg), "평균 등수"}, {wins + "번", "1등"}, {tops + "번", "순방 (4등 안)"}},
                     new int[]{avgPlaceColor(avg), placeColor(1), placeColor(4)}));
             for (JSONObject g : w.games) {
@@ -1754,16 +1759,7 @@ final class LeaderboardFeature {
             for (int row = 0; row * 5 < cnt; row++) {
                 LinearLayout dr = Ui.row(p.ctx);
                 dr.setGravity(Gravity.CENTER_VERTICAL);
-                for (int i = row * 5; i < cnt && i < row * 5 + 5; i++) {
-                    int pl = w.games.get(i).optInt("placement");
-                    TextView d = Ui.line(p.ctx, String.valueOf(pl), 11, placeColor(pl), true);
-                    d.setGravity(Gravity.CENTER);
-                    d.setIncludeFontPadding(false); // 글자 위아래 여백 때문에 아래가 잘리던 것 (12-22)
-                    d.setPadding(0, 0, 0, 0);
-                    int ds = Ui.dp(22);
-                    d.setBackground(Ui.roundStroke(Ui.BG2, placeColor(pl), 11));
-                    dr.addView(d, Ui.margins(Ui.lp(ds, ds), 3, 0, 0, 0));
-                }
+                for (int i = row * 5; i < cnt && i < row * 5 + 5; i++) dr.addView(placeDot(w.games.get(i).optInt("placement")), Ui.margins(Ui.lp(Ui.dp(22), Ui.dp(22)), 3, 0, 0, 0));
                 // 줄 사이 간격은 줄(dr)에 줌 — 동그라미에 위 여백 + 세로 가운데 맞춤이 겹치면 아래가 잘림 (12-22)
                 dots.addView(dr, Ui.margins(Ui.lp(-2, -2), 0, row == 0 ? 0 : 4, 0, 0));
             }
@@ -1774,6 +1770,16 @@ final class LeaderboardFeature {
         r.addView(Ui.line(p.ctx, "  ›", 16, Ui.TX3, false));
         r.setOnClickListener(x -> open(w));
         c.addView(r);
+    }
+
+    /** 등수 동그라미 하나 (내 아이디 카드·사람 상세 「최근 n판」 같이 씀): 1등 초록 · 2~4등 파랑 · 5~8등 회색 */
+    private TextView placeDot(int pl) {
+        TextView d = Ui.line(p.ctx, String.valueOf(pl), 11, placeColor(pl), true);
+        d.setGravity(Gravity.CENTER);
+        d.setIncludeFontPadding(false); // 글자 위아래 여백 때문에 아래가 잘리던 것 (12-22)
+        d.setPadding(0, 0, 0, 0);
+        d.setBackground(Ui.roundStroke(Ui.BG2, placeColor(pl), 11));
+        return d;
     }
 
     /** 사람 상세 맨 위 단추: ☆ 즐겨찾기 · (즐겨찾기면) 새 판 알림 · 내 아이디로 */

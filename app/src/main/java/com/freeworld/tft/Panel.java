@@ -2113,6 +2113,44 @@ final class Panel {
 
     // ================= 콜라보 =================
 
+    /** 유닛 상세 삼신기 정렬 (앱을 켜 둔 동안 유지): 판 수 순 · 평균 등수 순 (12-29 사용자) */
+    static String buildSort = "n";
+    static final String[][] BUILD_SORTS = {{"n", "판 수 순"}, {"avg", "평균 등수 순"}};
+
+    private void fillBuilds(LinearLayout list, List<Data.Build> src) {
+        List<Data.Build> ubs = new ArrayList<>(src);
+        if ("avg".equals(buildSort)) ubs.sort((x, y) -> Float.compare(x.avg, y.avg));
+        else ubs.sort((x, y) -> Integer.compare(y.n, x.n));
+        list.removeAllViews();
+        for (int i = 0; i < ubs.size(); i++) {
+            Data.Build bd = ubs.get(i);
+            LinearLayout r = Ui.row(ctx);
+            r.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(6), Ui.dp(5));
+            if (i == 0) r.setBackground(Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 8));
+            // 아이콘 + 아래에 아이템 이름 전체 (아이콘 밑 이름은 잘려서 한 줄로 따로 표시)
+            LinearLayout lc = Ui.col(ctx);
+            Widgets.IconRow ir = new Widgets.IconRow(ctx, 30, false);
+            StringBuilder names = new StringBuilder();
+            for (String it : bd.items) { ir.es.add(Widgets.itemEntry(data, it, null)); names.append(names.length() > 0 ? " · " : "").append(itemName(it)); }
+            ir.tap = itemAug.nav;
+            lc.addView(ir);
+            TextView nm = Ui.text(ctx, names, 11, Ui.TX2, false);
+            nm.setPadding(0, Ui.dp(3), 0, 0);
+            lc.addView(nm);
+            r.addView(lc, Ui.lpw(0, -2, 1));
+            LinearLayout st = Ui.col(ctx);
+            st.setGravity(Gravity.END);
+            TextView a1 = Ui.line(ctx, Ui.f2(bd.avg), 16, Ui.avgColor(bd.avg), true);
+            a1.setGravity(Gravity.END);
+            st.addView(a1);
+            TextView a2 = Ui.line(ctx, String.format(Locale.ROOT, "%,d판", bd.n), 10.5f, Ui.TX3, false);
+            a2.setGravity(Gravity.END);
+            st.addView(a2);
+            r.addView(st);
+            list.addView(r, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4));
+        }
+    }
+
     // ================= 유닛 (챔피언별 삼신기·덱) =================
 
     /** 유닛 탭 순서 (코스트 → 이름). 예전엔 검색 글자·코스트 칩마다 다시 정렬 → 데이터가 같으면 한 번만 */
@@ -2150,11 +2188,22 @@ final class Panel {
         return ic;
     }
 
+    /** 코스트 칩: 데이터에 있는 코스트만 (7코 등 시즌마다 다름 — 예전엔 1~5코만 있었음, 유닛 탭·빌더 같이 씀, 12-29 사용자) */
+    static String[][] costChips(Data data) {
+        java.util.TreeSet<Integer> cs = new java.util.TreeSet<>();
+        for (Data.Unit du : data.units.values()) if (du.cost > 0) cs.add(du.cost);
+        String[][] costs = new String[cs.size() + 1][];
+        costs[0] = new String[]{"0", "전체"};
+        int i = 1;
+        for (int c : cs) costs[i++] = new String[]{String.valueOf(c), c + "코"};
+        return costs;
+    }
+
     private void renderUnits(LinearLayout v) {
         LinearLayout top = Ui.col(ctx);
         top.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(4));
         top.addView(nameFilter("챔피언 이름 검색"));
-        String[][] costs = {{"0", "전체"}, {"1", "1코"}, {"2", "2코"}, {"3", "3코"}, {"4", "4코"}, {"5", "5코"}};
+        String[][] costs = costChips(data);
         top.addView(hscroll(chipRowQuick(costs, String.valueOf(Prefs.unitCost), i -> Prefs.unitCost = Integer.parseInt(costs[i][0]))), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         v.addView(top);
         ScrollView sv = new ScrollView(ctx);
@@ -2219,36 +2268,29 @@ final class Panel {
             b.addView(statStrip(new String[][]{{Ui.f2(ui.avg), "평균 등수"}, {Ui.pct(ui.pick), "게임당 등장"}, {String.format(Locale.ROOT, "%,d", ui.n), "분석 판수"}},
                     new int[]{Ui.avgColor(ui.avg), Ui.TX, Ui.TX}), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, data.multiRank() ? 2 : 8));
             if (data.multiRank()) b.addView(note(data.selLabel() + " 기준 · 삼신기·아이템은 전체 랭크 통계"), Ui.margins(Ui.lp(-1, -2), 4, 0, 0, 8));
-            LinearLayout bc = card(b, "삼신기", "많이 쓰는 아이템 3개 조합 · 오른쪽 = 평균 등수");
+            LinearLayout bc = card(b, "삼신기", "아이템 3개 조합 · 오른쪽 = 평균 등수");
             List<Data.Build> ubs = new ArrayList<>();
             for (Data.Build bd : ui.builds) if (!Data.hasComponent(bd.items)) ubs.add(bd); // 재료가 섞인 벌은 뺌 (12-22)
             if (ubs.isEmpty()) bc.addView(note("아이템 3개 조합 통계가 아직 부족합니다."));
-            for (int i = 0; i < ubs.size(); i++) {
-                Data.Build bd = ubs.get(i);
-                LinearLayout r = Ui.row(ctx);
-                r.setPadding(Ui.dp(6), Ui.dp(5), Ui.dp(6), Ui.dp(5));
-                if (i == 0) r.setBackground(Ui.roundStroke(Ui.AC_SOFT, Ui.AC, 8));
-                // 아이콘 + 아래에 아이템 이름 전체 (아이콘 밑 이름은 잘려서 한 줄로 따로 표시)
-                LinearLayout lc = Ui.col(ctx);
-                Widgets.IconRow ir = new Widgets.IconRow(ctx, 30, false);
-                StringBuilder names = new StringBuilder();
-                for (String it : bd.items) { ir.es.add(Widgets.itemEntry(data, it, null)); names.append(names.length() > 0 ? " · " : "").append(itemName(it)); }
-                ir.tap = itemAug.nav;
-                lc.addView(ir);
-                TextView nm = Ui.text(ctx, names, 11, Ui.TX2, false);
-                nm.setPadding(0, Ui.dp(3), 0, 0);
-                lc.addView(nm);
-                r.addView(lc, Ui.lpw(0, -2, 1));
-                LinearLayout st = Ui.col(ctx);
-                st.setGravity(Gravity.END);
-                TextView a1 = Ui.line(ctx, Ui.f2(bd.avg), 16, Ui.avgColor(bd.avg), true);
-                a1.setGravity(Gravity.END);
-                st.addView(a1);
-                TextView a2 = Ui.line(ctx, String.format(Locale.ROOT, "%,d판", bd.n), 10.5f, Ui.TX3, false);
-                a2.setGravity(Gravity.END);
-                st.addView(a2);
-                r.addView(st);
-                bc.addView(r, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4));
+            else {
+                // 정렬 칩: 판 수 순 · 평균 등수 순 — 누르면 아래 줄만 다시 (12-29 사용자)
+                LinearLayout sortRow = Ui.row(ctx);
+                LinearLayout buildList = Ui.col(ctx);
+                List<TextView> chips = new ArrayList<>();
+                for (String[] so : BUILD_SORTS) {
+                    TextView ch = Ui.chip(ctx, so[1], so[0].equals(buildSort));
+                    ch.setOnClickListener(x -> {
+                        if (so[0].equals(buildSort)) return;
+                        buildSort = so[0];
+                        for (int i = 0; i < chips.size(); i++) Ui.chipStyle(chips.get(i), BUILD_SORTS[i][1], BUILD_SORTS[i][0].equals(buildSort));
+                        fillBuilds(buildList, ubs);
+                    });
+                    chips.add(ch);
+                    sortRow.addView(ch, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
+                }
+                bc.addView(sortRow, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+                bc.addView(buildList, Ui.lp(-1, -2));
+                fillBuilds(buildList, ubs);
             }
             if (ui.niN != null) {
                 long tot = 0;

@@ -211,7 +211,10 @@ final class BuilderFeature {
     }
 
     /** 켜진 것으로 보여 줄지: 1명 단계(하트스틸 1 등)는 기존 특성 칩처럼 켜진 것으로 치지 않음 */
-    private static boolean on(TraitRow r) { return r.lv >= 1 && r.t.st.length >= r.lv && r.t.bp[r.lv - 1] > 1; }
+    /**
+     * 켜졌는지: 1명짜리 고유 특성(단계가 1 하나뿐)만 뺌. 하트스틸·R&B 처럼 1명부터 켜지고 단계가 더 있는 특성은 1명이어도 켜진 색 (12-29 사용자)
+     */
+    private static boolean on(TraitRow r) { return r.lv >= 1 && r.t.st.length >= r.lv && (r.t.bp[r.lv - 1] > 1 || r.t.bp.length > 1); }
 
     // ================= 화면 =================
 
@@ -810,7 +813,7 @@ final class BuilderFeature {
         Data data = p.data;
         LinearLayout c = p.card(lower, "챔피언 고르기", "누르면 판의 빈 칸에 놓임 · 같은 챔피언 여러 번 가능");
         c.addView(p.nameFilter("챔피언 이름 검색"));
-        String[][] costs = {{"0", "전체"}, {"1", "1코"}, {"2", "2코"}, {"3", "3코"}, {"4", "4코"}, {"5", "5코"}};
+        String[][] costs = Panel.costChips(data);
         // 가격 칩: 칩 모양과 고르기 목록만 다시 (예전엔 빌더 전체 — 판·특성·비슷한 조합까지). 스크롤은 예전처럼 그 자리
         c.addView(p.hscroll(p.chipRowQuick(costs, String.valueOf(poolCost), i -> poolCost = Integer.parseInt(costs[i][0]), false)), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         LinearLayout list = Ui.col(ctx);

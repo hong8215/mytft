@@ -589,7 +589,7 @@ final class Panel {
         ms.add(new String[]{"augs", "증강"});
         if (ChangesFeature.available(data)) ms.add(new String[]{ChangesFeature.ID, ChangesFeature.LABEL}); // 어제 대비 변화 (data.json 에 delta 가 있을 때만)
         if (RewardsFeature.available(data)) ms.add(new String[]{RewardsFeature.ID, RewardsFeature.LABEL}); // 시즌 기능: 데이터에 있을 때만
-        if (InfoFeature.available(data)) ms.add(new String[]{InfoFeature.ID, InfoFeature.LABEL}); // data.json 에 info 가 있을 때만
+        if (InfoFeature.available(data)) ms.add(new String[]{InfoFeature.ID, InfoFeature.LABEL}); // 늘 보임 (피해량·라운드·단축키는 앱 안 고정값, 나머지 묶음은 info 가 있을 때만 — 12-29 사용자)
         ms.add(new String[]{LeaderboardFeature.ID, RankerMine.tabLabel()}); // 인터넷으로 받는 순위표 (늘 보임, 내 아이디·즐겨찾기 새 판이 있으면 「순위 ●」)
         return ms;
     }

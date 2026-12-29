@@ -15,7 +15,7 @@ import java.util.Locale;
 
 /**
  * 「정보」 탭: 레벨별 상점 확률, 기물 개수, 레벨업 경험치, 골드(라운드·이자·연승/연패), 증강 등급 확률, (있으면) 증강별 라운드 성적.
- * data.json 의 info 칸이 있을 때만 탭이 보입니다 (옛 데이터는 탭 없음).
+ * 위 묶음들은 data.json 의 info 칸이 있을 때만 보이고, 피해량·라운드·단축키는 앱 안 상수라 늘 보입니다 (12-29 사용자).
  * 모양은 기존 화면 것을 그대로: 위 고르기 = 아이템 탭의 chipRow, 묶음 = 상세 화면의 card(제목 막대), 개수 = statStrip, 설명 = note.
  * 게임 고정 수치라 랭크 선택의 영향을 받지 않습니다.
  */
@@ -27,21 +27,30 @@ final class InfoFeature {
 
     InfoFeature(Panel p) { this.p = p; }
 
+    /** 피해량·라운드·단축키 묶음은 앱 안 상수라 자료(info)가 없어도 늘 보임 → 자료만 받았으면 탭을 보임 (12-29 사용자) */
     static boolean available(Data d) {
-        if (d == null || d.info == null) return false;
-        for (String k : new String[]{"shop", "xp", "pool", "gold", "aug", "augRound"}) if (d.info.has(k)) return true;
-        return false;
+        return d != null;
     }
 
-    /** 위 고르기: 자료가 있는 묶음만 */
+    /** 위 고르기: 자료가 있는 묶음 + 늘 있는 고정 묶음(피해량·라운드·단축키) (12-29 사용자) */
     private List<String[]> tabs(JSONObject in) {
         List<String[]> t = new ArrayList<>();
-        if (in.has("shop") || in.has("pool")) t.add(new String[]{"shop", "상점 확률"});
-        if (in.has("xp")) t.add(new String[]{"xp", "경험치"});
-        if (in.has("gold")) t.add(new String[]{"gold", "골드"});
-        if (in.has("aug")) t.add(new String[]{"aug", "증강 등급"});
-        if (in.has("augRound")) t.add(new String[]{"augRound", "증강 라운드"});
+        if (in != null) {
+            if (in.has("shop") || in.has("pool")) t.add(new String[]{"shop", "상점 확률"});
+            if (in.has("xp")) t.add(new String[]{"xp", "경험치"});
+            if (in.has("gold")) t.add(new String[]{"gold", "골드"});
+            if (in.has("aug")) t.add(new String[]{"aug", "증강 등급"});
+            if (in.has("augRound")) t.add(new String[]{"augRound", "증강 라운드"});
+        }
+        t.add(new String[]{"dmg", "피해량"});
+        t.add(new String[]{"rounds", "라운드"});
+        t.add(new String[]{"keys", "단축키"});
         return t;
+    }
+
+    /** 앱 안 상수로 넣은 묶음인지 (자료 info 와 무관) (12-29 사용자) */
+    private static boolean fixedTab(String cur) {
+        return "dmg".equals(cur) || "rounds".equals(cur) || "keys".equals(cur);
     }
 
     void renderList(LinearLayout v) {
@@ -56,7 +65,7 @@ final class InfoFeature {
         top.addView(p.hscroll(p.chipRow(opts, cur, i -> Prefs.infoTab = opts[i][0])));
         TextView hint = Ui.line(p.ctx, "게임 고정 수치라 랭크 선택과 무관합니다", 11, Ui.TX3, false);
         hint.setPadding(Ui.dp(2), Ui.dp(6), 0, 0);
-        if (!"augRound".equals(cur)) top.addView(hint);
+        if (!"augRound".equals(cur) && !"keys".equals(cur)) top.addView(hint); // 단축키는 수치가 아니라 안내 줄 뺌 (12-29 사용자)
         v.addView(top);
 
         ScrollView sv = new ScrollView(p.ctx);
@@ -70,13 +79,25 @@ final class InfoFeature {
             case "gold": gold(body, in); break;
             case "aug": aug(body, in); break;
             case "augRound": augRound(body, in); break;
+            case "dmg": damage(body); break;
+            case "rounds": rounds(body); break;
+            case "keys": hotkeys(body); break;
         }
-        JSONObject src = in.optJSONObject("src");
-        String s = src == null ? "" : srcLine(src, cur);
-        if (!s.isEmpty()) {
-            TextView n = p.note("출처: " + s);
+        if (fixedTab(cur)) {
+            // 고정 묶음: 맨 아래 기준 세트 한 줄 + 출처 (지금 자료가 다른 세트면 같이 알려 줌) (12-29 사용자)
+            int ds = p.data.seasonSet;
+            String base = "세트 " + FIXED_SET + " 기준" + (ds > 0 && ds != FIXED_SET ? " (지금 자료는 세트 " + ds + ")" : "") + " · 패치로 바뀔 수 있음";
+            TextView n = p.note(base + "\n출처: " + FIXED_SRC);
             n.setPadding(Ui.dp(4), Ui.dp(2), 0, 0);
             body.addView(n);
+        } else {
+            JSONObject src = in.optJSONObject("src");
+            String s = src == null ? "" : srcLine(src, cur);
+            if (!s.isEmpty()) {
+                TextView n = p.note("출처: " + s);
+                n.setPadding(Ui.dp(4), Ui.dp(2), 0, 0);
+                body.addView(n);
+            }
         }
         v.addView(sv, Ui.lpw(-1, 0, 1));
         p.setContent(v);
@@ -281,6 +302,118 @@ final class InfoFeature {
                 }
             }
             body.addView(r, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4));
+        }
+    }
+
+    // ---------------- 고정 묶음: 피해량 · 라운드 · 단축키 (12-29 사용자) ----------------
+    // 사람이 가이드 페이지를 읽고 옮겨 적은 상수 (자동 수집 아님). 세트가 바뀌면 손으로 고침 (12-29 사용자)
+
+    private static final int FIXED_SET = 19;
+    private static final String FIXED_SRC = "공식 패치 노트 · lolchess.gg · op.gg 가이드";
+
+    /** 스테이지별 기본 피해 {스테이지, 피해}. 8 이상은 150 (12-29 사용자) */
+    private static final int[][] STAGE_DMG = {{1, 0}, {2, 2}, {3, 6}, {4, 7}, {5, 10}, {6, 12}, {7, 17}, {8, 150}};
+
+    private void damage(LinearLayout body) {
+        LinearLayout c0 = p.card(body, "피해량 공식", "전투에서 졌을 때 받는 피해");
+        TextView f = Ui.line(p.ctx, "스테이지 기본 피해 + 살아남은 적 유닛 수 × 1", 13, Ui.TX, true);
+        f.setPadding(0, Ui.dp(2), 0, Ui.dp(6));
+        c0.addView(f);
+        c0.addView(p.statStrip(new String[][]{{"1", "적 유닛 1기당"}, {"무관", "별·코스트"}}, new int[]{Ui.AC, Ui.TX2}));
+        TextView n0 = p.note("살아남은 유닛은 별·코스트와 상관없이 1기당 1씩 더해짐 (14.8 패치부터)");
+        n0.setPadding(0, Ui.dp(6), 0, 0);
+        c0.addView(n0);
+
+        LinearLayout c = p.card(body, "스테이지별 기본 피해", "적이 3기·6기 남았을 때 예시");
+        c.addView(tableRow("스테이지", new String[]{"기본", "+3기", "+6기"}, null, true));
+        for (int i = 0; i < STAGE_DMG.length; i++) {
+            int st = STAGE_DMG[i][0], b = STAGE_DMG[i][1];
+            if (i > 0) c.addView(Ui.divider(p.ctx));
+            String name = st >= 8 ? st + "~" : String.valueOf(st);
+            c.addView(tableRow(name, new String[]{String.valueOf(b), String.valueOf(b + 3), String.valueOf(b + 6)},
+                    new int[]{Ui.TX, Ui.TX2, Ui.TX2}, false));
+        }
+    }
+
+    /** 라운드 칸 종류: 조우 · 미니언(PvE) · PvP · 증강(고른 뒤 PvP) · 공동 선택 · 몬스터(PvE) (12-29 사용자) */
+    private static final String R_ENC = "조우", R_MIN = "미니언", R_PVP = "PvP", R_AUG = "증강", R_CAR = "초밥", R_MON = "PvE";
+
+    /** 스테이지마다 1~7 라운드 종류 (1 스테이지는 4라운드까지) (12-29 사용자) */
+    private static String[] roundsOf(int stage) {
+        if (stage == 1) return new String[]{R_ENC, R_MIN, R_MIN, R_MIN, "", "", ""};
+        String[] r = {R_PVP, R_PVP, R_PVP, R_CAR, R_PVP, R_PVP, R_MON};
+        if (stage == 2) r[0] = R_AUG;
+        if (stage == 3 || stage == 4) r[1] = R_AUG;
+        return r;
+    }
+
+    private int roundColor(String k) {
+        if (R_AUG.equals(k)) return Ui.AC;
+        if (R_CAR.equals(k)) return Ui.MID;
+        if (R_MON.equals(k) || R_MIN.equals(k) || R_ENC.equals(k)) return Ui.GOOD;
+        return Ui.TX2;
+    }
+
+    private void rounds(LinearLayout body) {
+        LinearLayout c0 = p.card(body, "주요 라운드", null);
+        c0.addView(p.statStrip(new String[][]{{"2-1", "첫 증강"}, {"3-2", "둘째 증강"}, {"4-2", "셋째 증강"}},
+                new int[]{Ui.AC, Ui.AC, Ui.AC}));
+        View gap = new View(p.ctx);
+        c0.addView(gap, Ui.lp(-1, Ui.dp(6)));
+        c0.addView(p.statStrip(new String[][]{{"X-4", "공동 선택 (2~)"}, {"X-7", "몬스터 PvE (2~)"}},
+                new int[]{Ui.MID, Ui.GOOD}));
+
+        LinearLayout c = p.card(body, "스테이지-라운드 표", "가로 = 라운드 번호");
+        c.addView(tableRow("스테이지", new String[]{"1", "2", "3", "4", "5", "6", "7"}, null, true));
+        for (int st = 1; st <= 7; st++) {
+            String[] cells = roundsOf(st);
+            int[] cc = new int[cells.length];
+            for (int k = 0; k < cells.length; k++) cc[k] = roundColor(cells[k]);
+            if (st > 1) c.addView(Ui.divider(p.ctx));
+            c.addView(tableRow(String.valueOf(st), cells, cc, false));
+        }
+        TextView n = p.note("조우 = 1-1 시작 조우 · 미니언 = 1-2~1-4 PvE · 초밥 = 공동 선택(회전 초밥)\n증강 = 증강을 고른 뒤 그 라운드는 PvP 전투 · PvE = 몬스터 전투\n8 스테이지 이후도 같은 순서로 이어짐");
+        n.setPadding(0, Ui.dp(6), 0, 0);
+        c.addView(n);
+    }
+
+    /** 단축키 {키들(「,」로 나눔), 하는 일} — PC 기본값 (12-29 사용자) */
+    private static final String[][] KEYS_MAIN = {
+            {"D", "상점 새로고침"},
+            {"F", "경험치 구매"},
+            {"E", "마우스를 올린 챔피언 판매"},
+            {"W", "필드에 배치 / 대기석으로 되돌림"},
+            {"1,Q", "다른 플레이어 보기 (시계 방향)"},
+            {"3,R", "다른 플레이어 보기 (반시계 방향)"},
+            {"2,Space", "내 꼬마 전설이로 화면 이동"},
+    };
+    private static final String[][] KEYS_ETC = {
+            {"Tab", "정보창 켜기 / 끄기"},
+            {"A", "상대 정보창 켜기 / 끄기"},
+            {".", "정보 탭 바꾸기"},
+    };
+
+    private void hotkeys(LinearLayout body) {
+        keyCard(body, "기본 단축키", "PC 롤토체스 기본값", KEYS_MAIN);
+        keyCard(body, "그 밖의 키", null, KEYS_ETC);
+    }
+
+    private void keyCard(LinearLayout body, String title, String hint, String[][] rows) {
+        LinearLayout c = p.card(body, title, hint);
+        for (int i = 0; i < rows.length; i++) {
+            if (i > 0) c.addView(Ui.divider(p.ctx));
+            LinearLayout line = Ui.row(p.ctx);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setPadding(0, Ui.dp(5), 0, Ui.dp(5));
+            LinearLayout tags = Ui.row(p.ctx);
+            for (String k : rows[i][0].split(",")) {
+                TextView t = Ui.tag(p.ctx, k, Ui.AC);
+                t.setGravity(Gravity.CENTER);
+                tags.addView(t, Ui.margins(Ui.lp(Ui.dp(k.length() > 1 ? 52 : 30), -2), 0, 0, 3, 0));
+            }
+            line.addView(tags, Ui.lp(Ui.dp(92), -2));
+            line.addView(Ui.line(p.ctx, rows[i][1], 12.5f, Ui.TX, false), Ui.lpw(0, -2, 1));
+            c.addView(line);
         }
     }
 }

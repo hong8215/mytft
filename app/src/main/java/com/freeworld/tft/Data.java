@@ -505,6 +505,15 @@ final class Data {
         for (int i = 0; i < r.length; i++) r[i] = a.optString(i);
         return r;
     }
+    /** 게임에서 영어로 쓰는 특성 이름 — 자료는 한글로 옮겨 와서 게임과 다름 (상징 아이템 이름에도 들어감, 12-29 사용자) */
+    static final String[][] GAME_NAMES = {{"하트스틸", "HEARTSTEEL"}, {"트루 데미지", "TRUE DAMAGE"}};
+
+    static String gameName(String n) {
+        if (n == null) return null;
+        for (String[] g : GAME_NAMES) if (n.contains(g[0])) n = n.replace(g[0], g[1]);
+        return n;
+    }
+
 
     private static int[] ints(JSONArray a) {
         if (a == null) return new int[0];
@@ -571,13 +580,13 @@ final class Data {
         JSONObject t = root.getJSONObject("traits");
         for (Iterator<String> it = t.keys(); it.hasNext(); ) {
             String k = it.next(); JSONObject o = t.getJSONObject(k);
-            Trait x = new Trait(); x.api = k; x.name = o.optString("n"); x.bp = ints(o.optJSONArray("bp")); x.st = ints(o.optJSONArray("st"));
+            Trait x = new Trait(); x.api = k; x.name = gameName(o.optString("n")); x.bp = ints(o.optJSONArray("bp")); x.st = ints(o.optJSONArray("st"));
             d.traits.put(k, x);
         }
         JSONObject im = root.getJSONObject("items");
         for (Iterator<String> it = im.keys(); it.hasNext(); ) {
             String k = it.next(); JSONObject o = im.getJSONObject(k);
-            Item x = new Item(); x.api = k; x.name = o.optString("n"); x.cp = strs(o.optJSONArray("cp")); x.emblem = o.optInt("e") == 1;
+            Item x = new Item(); x.api = k; x.name = gameName(o.optString("n")); x.cp = strs(o.optJSONArray("cp")); x.emblem = o.optInt("e") == 1;
             x.desc = o.optString("d"); x.stat = o.optString("s");
             d.items.put(k, x);
         }

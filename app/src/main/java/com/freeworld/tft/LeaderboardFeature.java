@@ -98,6 +98,7 @@ final class LeaderboardFeature {
         int gamesPage, gamesTotal = -1; boolean gamesEnd, moreLoading; String moreErr;   // 「더 보기」 쪽 넘김
         JSONObject ov; boolean ovLoading; String ovErr; long ovAt;                      // 최근 20판 랭크 통계 (overviews last20)
         JSONArray logs; boolean logsLoading; String logsErr; long logsAt; int graphSel = -1; // 티어 그래프 (league-logs, 최근 판부터)
+        List<Integer> rank20; boolean rank20Loading; String rank20Err; long rank20At, rank20ErrAt; // 최근 20판 등수 (랭크만, 최근 것부터) (12-29 사용자)
         static String key(String r, String n, String t) { return r + "/" + (n + "-" + t).replace(" ", "").toLowerCase(Locale.ROOT); }
     }
     private static final Map<String, Who> people = new HashMap<>();
@@ -845,6 +846,62 @@ final class LeaderboardFeature {
         }, "fw-ranker-lp").start();
     }
 
+    private boolean rank20RetryPosted;
+
+    /** 최근 20판 등수 (랭크): matches?size=20 을 쪽 넘겨 랭크(1100) 판의 내 등수만 모음 (RankerMine.loadTend 와 같은 방식).
+     *  많아야 3쪽, 20판 모이면 멈춤. 첫 랭크 판과 시즌이 다른 판이 나오면 거기서 끊음 (= 이번 시즌만).
+     *  오류는 RETRY_MS 뒤에 지우고 다시 받음 (clearOldErr 와 같은 방식) (12-29 사용자) */
+    private void loadRank20(Who w) {
+        if (w.rank20Loading || w.notFound) return;
+        long now = System.currentTimeMillis();
+        if (w.rank20Err != null) {
+            if (now - w.rank20ErrAt >= RETRY_MS) w.rank20Err = null;
+            else {
+                if (!rank20RetryPosted) {
+                    rank20RetryPosted = true;
+                    main.postDelayed(() -> { rank20RetryPosted = false; if (aliveDetail() && pickMatch == null) drawDetail(); }, RETRY_MS - (now - w.rank20ErrAt) + 50);
+                }
+                return;
+            }
+        }
+        if (w.rank20 != null && now - w.rank20At < CACHE_MS) return;
+        w.rank20Loading = true;
+        String path = SUM + w.region + "/" + enc(w.name + "-" + w.tag);
+        String known = w.puuid;
+        new Thread(() -> {
+            List<Integer> got = new ArrayList<>(); String err = null; String pu = known;
+            try {
+                String season = null; boolean stop = false;
+                for (int page = 1; page <= 3 && got.size() < 20 && !stop; page++) {
+                    JSONObject g = get(path + "/matches?hl=ko&page=" + page + "&size=20");
+                    if (pu == null) pu = RankerMine.puuidOf(g, w.name, w.tag);
+                    JSONArray ms = g.optJSONArray("matches");
+                    if (ms == null) throw new org.json.JSONException("matches");
+                    for (int i = 0; i < ms.length() && got.size() < 20; i++) {
+                        JSONObject m = ms.optJSONObject(i);
+                        if (m == null || m.optInt("queueId") != 1100) continue;
+                        String se = m.optString("season");
+                        if (season == null) season = se;
+                        else if (!se.isEmpty() && !season.isEmpty() && !se.equals(season)) { stop = true; break; }
+                        JSONArray ps = m.optJSONArray("participants");
+                        if (ps != null && pu != null) for (int k = 0; k < ps.length(); k++) {
+                            JSONObject x = ps.optJSONObject(k);
+                            if (x != null && pu.equals(x.optString("puuid"))) { int pl = x.optInt("placement"); if (pl >= 1 && pl <= 8) got.add(pl); break; }
+                        }
+                    }
+                    if (ms.length() < 20) break;
+                }
+            } catch (Exception e) { err = is404(e) ? "lolchess 에 없는 이름입니다." : errText(e); }
+            final String fe = err; final String fp = pu;
+            main.post(() -> {
+                w.rank20Loading = false;
+                if (fe != null) { w.rank20Err = fe; w.rank20ErrAt = System.currentTimeMillis(); }
+                else { w.rank20 = got; w.rank20At = System.currentTimeMillis(); if (w.puuid == null && fp != null) w.puuid = fp; }
+                refresh();
+            });
+        }, "fw-ranker-rank20").start();
+    }
+
     /** 판 상세 받기 */
     private void loadMatch(Match m) {
         if (m.loading || m.err != null || m.data != null) return;
@@ -1123,17 +1180,18 @@ final class LeaderboardFeature {
     private void reload(Who w) {
         if (w.loading || w.gamesLoading || w.ovLoading || w.logsLoading) { p.toast("불러오는 중입니다"); return; }
         w.at = 0; w.err = null; w.gamesAt = 0; w.gamesPage = Math.min(w.gamesPage, 1); w.gamesErr = null; w.ovAt = 0; w.ovErr = null; w.logsAt = 0; w.logsErr = null;
+        w.rank20At = 0; w.rank20Err = null; // 최근 20판 등수도 새로 (12-29 사용자)
         RankerMine.dropTend(Who.key(w.region, w.name, w.tag));
         p.toast("새로 불러옵니다");
         drawDetail();
     }
 
     /**
-     * 상세 카드별 칸 (즐겨찾기 줄 · 시즌 종합 · 티어 변화 · 다른 모드 · 통계 · 조합 성향 · 최근 판)과 각 칸을 마지막으로 그린 조건.
+     * 상세 카드별 칸 (즐겨찾기 줄 · 시즌 종합 · 티어 변화 · 최근 20판 등수 · 다른 모드 · 통계 · 조합 성향 · 최근 판)과 각 칸을 마지막으로 그린 조건.
      * 예전엔 프로필·게임·종합·티어 기록 응답이 하나 올 때마다 상세 전체를 지우고 다시 그림 → 조건이 바뀐 칸만 다시 그림.
      * 조건 글자에는 그 카드가 읽는 값(받은 자료 객체·받는 중·오류·고른 칩)을 모두 넣음 — 빠뜨리면 그 칸이 안 바뀌니 카드를 고치면 여기도 (12-28 사용자)
      */
-    private static final int SLOT_N = 7;
+    private static final int SLOT_N = 8;
     private final LinearLayout[] slots = new LinearLayout[SLOT_N];
     private final String[] slotSig = new String[SLOT_N];
     private LinearLayout slotsFor;
@@ -1164,6 +1222,7 @@ final class LeaderboardFeature {
         loadGames(w);
         loadOverview(w);
         loadLogs(w);
+        loadRank20(w);
         // 조합 성향: 카드를 그릴 때 받기를 시작하던 것 — 칸을 다시 안 그려도 받기는 시작되게 먼저 (조건에 받는 중이 들어감) (12-28 사용자)
         RankerMine.Tend tt = p.data == null || w.notFound ? null : RankerMine.tend(w);
         boolean me = RankerMine.isMe(p.ctx, w);
@@ -1175,12 +1234,14 @@ final class LeaderboardFeature {
         // 시즌 종합: 랭크 게임 카드 + 지표 6칸 → 티어 그래프 → 다른 모드
         slot(1, nf + "|" + id(w.profile) + "|" + id(w.boardRow) + "|" + w.boardRank + "|" + w.loading + "|" + w.err, () -> seasonCard(w));
         slot(2, nf + "|" + graphN + "|" + id(w.logs) + "|" + w.logsLoading + "|" + w.logsErr + "|" + w.loading + "|" + (w.profile == null) + "|" + (w.boardRow == null) + "|" + (w.err == null), () -> graphCard(w));
-        slot(3, id(w.profile), () -> otherModes(w));
-        slot(4, nf + "|" + id(w.ov) + "|" + w.ovLoading + "|" + w.ovErr + "|" + (w.ovAt > 0) + "|" + statTab + "|" + statAll, () -> statsCard(w));
-        slot(5, tt == null ? nf + "|" + id(p.data) : nf + "|" + id(p.data) + "|" + id(tt) + "|" + tt.at + "|" + tt.loading + "|" + tt.err + "|" + tt.games.size()
+        // 최근 20판 등수 (랭크) — 티어 그래프 다음 (12-29 사용자)
+        slot(3, nf + "|" + id(w.rank20) + "|" + w.rank20Loading + "|" + w.rank20Err, () -> rank20Card(w));
+        slot(4, id(w.profile), () -> otherModes(w));
+        slot(5, nf + "|" + id(w.ov) + "|" + w.ovLoading + "|" + w.ovErr + "|" + (w.ovAt > 0) + "|" + statTab + "|" + statAll, () -> statsCard(w));
+        slot(6, tt == null ? nf + "|" + id(p.data) : nf + "|" + id(p.data) + "|" + id(tt) + "|" + tt.at + "|" + tt.loading + "|" + tt.err + "|" + tt.games.size()
                 + "|" + RankerMine.tendN + "|" + RankerMine.tendAll + "|" + me + "|" + (fav != null), () -> tendCard(w));
         // 최근 n판 (「더 보기」로 10판씩 더)
-        slot(6, nf + "|" + id(w.games) + "|" + (w.games == null ? 0 : w.games.size()) + "|" + w.gamesLoading + "|" + w.gamesErr + "|" + w.moreLoading + "|" + w.moreErr
+        slot(7, nf + "|" + id(w.games) + "|" + (w.games == null ? 0 : w.games.size()) + "|" + w.gamesLoading + "|" + w.gamesErr + "|" + w.moreLoading + "|" + w.moreErr
                 + "|" + w.gamesEnd + "|" + w.gamesTotal, () -> gamesCard(w));
     }
 
@@ -1193,11 +1254,7 @@ final class LeaderboardFeature {
             int sum = 0, wins = 0, tops = 0;
             for (JSONObject g : w.games) { int pl = g.optInt("placement"); sum += pl; if (pl == 1) wins++; if (pl <= 4) tops++; }
             float avg = sum / (float) w.games.size();
-            // 최근 10판 등수 동그라미 (순위표 맨 위 「내 아이디」 카드와 같은 모양, 최근 것이 왼쪽) — 사람 상세에도 (12-29 사용자)
-            LinearLayout dots = Ui.row(p.ctx);
-            dots.setGravity(Gravity.CENTER_VERTICAL);
-            for (int i = 0; i < Math.min(10, w.games.size()); i++) dots.addView(placeDot(w.games.get(i).optInt("placement")), Ui.margins(Ui.lp(Ui.dp(22), Ui.dp(22)), i == 0 ? 0 : 4, 0, 0, 0));
-            gc.addView(dots, Ui.margins(Ui.lp(-2, -2), 0, 0, 0, 8));
+            // 최근 10판 등수 동그라미 줄은 뺌 — 위 「최근 20판 등수 (랭크)」 카드와 겹침 (12-29 사용자)
             gc.addView(p.statStrip(new String[][]{{Ui.f2(avg), "평균 등수"}, {wins + "번", "1등"}, {tops + "번", "순방 (4등 안)"}},
                     new int[]{avgPlaceColor(avg), placeColor(1), placeColor(4)}));
             for (JSONObject g : w.games) {
@@ -1219,6 +1276,99 @@ final class LeaderboardFeature {
         } else if (w.gamesLoading) loadingBox(gc, "최근 게임 불러오는 중…");
         else if (w.gamesErr != null) errorBox(gc, w.gamesErr, () -> { w.gamesErr = null; drawDetail(); });
         else if (w.notFound) gc.addView(p.note("자료가 없습니다."));
+    }
+
+    /** 최근 20판 등수 (랭크) 카드 — lolchess 프로필의 같은 이름 카드처럼:
+     *  평균 등수·1등·순방 → 등수 네모 20칸 (10개씩 두 줄, 최근 것이 왼쪽 위) → #1~#8 등수별 막대그래프 (12-29 사용자) */
+    private void rank20Card(Who w) {
+        if (w.notFound) return;
+        List<Integer> r = w.rank20;
+        LinearLayout c = p.card(dbox, "최근 20판 등수 (랭크)", r != null && !r.isEmpty() && r.size() < 20 ? "랭크 " + r.size() + "판" : null);
+        if (r == null) {
+            if (w.rank20Err != null) errorBox(c, w.rank20Err, () -> { w.rank20Err = null; drawDetail(); });
+            else loadingBox(c, "최근 랭크 판 불러오는 중…");
+            return;
+        }
+        if (r.isEmpty()) { c.addView(p.note("이번 시즌 랭크 게임이 없습니다.")); return; }
+        int sum = 0, wins = 0, tops = 0;
+        int[] cnt = new int[9];
+        for (int pl : r) { sum += pl; if (pl == 1) wins++; if (pl <= 4) tops++; cnt[pl]++; }
+        float avg = sum / (float) r.size();
+        c.addView(p.statStrip(new String[][]{{Ui.f2(avg), "평균 등수"}, {wins + "번", "1등"}, {tops + "번", "순방 (TOP4)"}},
+                new int[]{avgPlaceColor(avg), placeColor(1), placeColor(4)}));
+        // 등수 네모: 10개씩 두 줄 (줄 사이 간격은 줄에 — 내 아이디 카드 동그라미와 같은 까닭)
+        for (int row = 0; row * 10 < r.size(); row++) {
+            LinearLayout rr = Ui.row(p.ctx);
+            rr.setGravity(Gravity.CENTER_VERTICAL);
+            for (int i = row * 10; i < r.size() && i < row * 10 + 10; i++)
+                rr.addView(placeBox(r.get(i)), Ui.margins(Ui.lp(Ui.dp(22), Ui.dp(22)), i == row * 10 ? 0 : 3, 0, 0, 0));
+            c.addView(rr, Ui.margins(Ui.lp(-2, -2), 0, row == 0 ? 10 : 3, 0, 0));
+        }
+        // 등수별 막대그래프 — 폭이 좁아 표 아래 전체 폭으로
+        c.addView(new PlaceBars(p.ctx, cnt), Ui.margins(Ui.lp(-1, Ui.dp(110)), 0, 12, 0, 0));
+    }
+
+    /** 등수 칸 채움색: 1등 초록 · 2~4등 파랑 · 5~8등 회색 (네모·막대·판 줄 띠 같이 씀) (12-29 사용자) */
+    static int placeFill(int pl) { return pl == 1 ? Ui.GOOD : pl >= 2 && pl <= 4 ? Ui.AC : PLACE_GRAY; }
+    private static final int PLACE_GRAY = 0xFFB7BCC5;
+
+    /** 채움색 위 글자색: 흰색이 기본, 밝은 채움(회색 칸·회색 테마의 연한 초록 등)은 어두운 글자 (12-29 사용자) */
+    static int onFill(int fill) {
+        int r = (fill >> 16) & 0xFF, g = (fill >> 8) & 0xFF, b = fill & 0xFF;
+        return (0.299f * r + 0.587f * g + 0.114f * b) > 170 ? 0xFF1E2228 : 0xFFFFFFFF;
+    }
+
+    /** 등수 네모 하나: 채운 둥근 네모(4dp) + 등수 숫자 (12-29 사용자) */
+    private TextView placeBox(int pl) {
+        int f = placeFill(pl);
+        TextView d = Ui.line(p.ctx, String.valueOf(pl), 11, onFill(f), true);
+        d.setGravity(Gravity.CENTER);
+        d.setIncludeFontPadding(false);
+        d.setPadding(0, 0, 0, 0);
+        d.setBackground(Ui.round(f, 4));
+        return d;
+    }
+
+    /** #1~#8 등수별 세로 막대: 높이 = 그 등수 횟수, 막대 위 횟수 · 아래 「#n」 (12-29 사용자) */
+    private static final class PlaceBars extends View {
+        private final int[] cnt;
+        private final android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint txt = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rc = new android.graphics.RectF();
+
+        PlaceBars(Context c, int[] cnt) {
+            super(c);
+            this.cnt = cnt;
+            txt.setTextAlign(android.graphics.Paint.Align.CENTER);
+            txt.setTextSize(Ui.dp(10.5f));
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas cv) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            int max = 1;
+            for (int i = 1; i <= 8; i++) max = Math.max(max, cnt[i]);
+            float labelH = Ui.dp(16), numH = Ui.dp(14);
+            float base = h - labelH, top = numH, colW = w / 8f, barW = Math.min(colW * 0.56f, Ui.dp(26));
+            android.graphics.Paint.FontMetrics fm = txt.getFontMetrics();
+            fill.setColor(Ui.LN);
+            cv.drawRect(0, base, w, base + Math.max(1, Ui.dp(1)), fill); // 바닥 선
+            for (int i = 1; i <= 8; i++) {
+                float cx = colW * (i - 0.5f);
+                float bh = cnt[i] == 0 ? 0 : Math.max(Ui.dp(3), (base - top) * cnt[i] / max);
+                if (bh > 0) {
+                    fill.setColor(placeFill(i));
+                    rc.set(cx - barW / 2, base - bh, cx + barW / 2, base);
+                    cv.drawRoundRect(rc, Ui.dp(3), Ui.dp(3), fill);
+                }
+                txt.setFakeBoldText(true);
+                txt.setColor(cnt[i] == 0 ? Ui.TX3 : Ui.TX);
+                cv.drawText(String.valueOf(cnt[i]), cx, base - bh - Ui.dp(3) - fm.descent, txt);
+                txt.setFakeBoldText(false);
+                txt.setColor(Ui.TX2);
+                cv.drawText("#" + i, cx, base + Ui.dp(3) - fm.ascent, txt);
+            }
+        }
     }
 
     private static String queueName(int q) {
@@ -1254,7 +1404,14 @@ final class LeaderboardFeature {
         c.addView(df.traitChips(board.optJSONArray("traits")), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
         c.addView(df.units(board), Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
         augRow(c, g);
-        return c;
+        // 왼쪽 등수 색 띠 (판 줄 높이 전체): 1등 초록 · 2~4등 파랑 · 5~8등 회색 — lolchess 「최근 게임」처럼 한눈에 (12-29 사용자)
+        LinearLayout o = Ui.row(p.ctx);
+        View band = new View(p.ctx);
+        band.setBackground(Ui.round(placeFill(pl), 2));
+        LinearLayout.LayoutParams bl = Ui.margins(Ui.lp(Ui.dp(4), -1), 0, 8, 8, 2); // 위아래는 판 줄 안쪽 여백(8·2)에 맞춤
+        o.addView(band, bl);
+        o.addView(c, Ui.lpw(0, -2, 1));
+        return o;
     }
 
     /** 참가 정보 → 상징 덱 카드의 보드 모양 (같은 칩·초상 줄을 쓰려고) */
@@ -1675,7 +1832,7 @@ final class LeaderboardFeature {
         for (String k : keys) {
             Who w = people.get(k);
             // 새 판을 찾았다 = 인터넷이 됨: 예전 오류도 지워 다시 받게 (예전엔 err 가 남아 「불러오지 못함」 그대로) (12-28 사용자)
-            if (w != null) { w.at = 0; w.gamesAt = 0; w.gamesPage = Math.min(w.gamesPage, 1); w.ovAt = 0; w.logsAt = 0; w.err = null; w.gamesErr = null; }
+            if (w != null) { w.at = 0; w.gamesAt = 0; w.gamesPage = Math.min(w.gamesPage, 1); w.ovAt = 0; w.logsAt = 0; w.err = null; w.gamesErr = null; w.rank20At = 0; w.rank20Err = null; } // 최근 20판 등수도 (12-29 사용자)
             RankerMine.dropTend(k);
         }
         if (alive()) { RankerMine.badge = false; draw(); }
@@ -1772,7 +1929,7 @@ final class LeaderboardFeature {
         c.addView(r);
     }
 
-    /** 등수 동그라미 하나 (내 아이디 카드·사람 상세 「최근 n판」 같이 씀): 1등 초록 · 2~4등 파랑 · 5~8등 회색 */
+    /** 등수 동그라미 하나 (내 아이디 카드 — 사람 상세는 「최근 20판 등수」 네모로 바뀜 (12-29 사용자)): 1등 초록 · 2~4등 파랑 · 5~8등 회색 */
     private TextView placeDot(int pl) {
         TextView d = Ui.line(p.ctx, String.valueOf(pl), 11, placeColor(pl), true);
         d.setGravity(Gravity.CENTER);
@@ -2039,18 +2196,31 @@ final class LeaderboardFeature {
 
         JSONObject s = m.sum.get(pu);
         String gn = s == null ? "" : s.optString("gameName"), tl = s == null ? "" : s.optString("tagLine");
+        // 한 줄: [티어 배지] 이름 #태그 레벨 n — 예전엔 「D4 · 레벨 10」이 이름 아래 따로 한 줄 (12-29 사용자)
+        // 이름이 길면 이름만 줄임표로 줄고 배지·태그·레벨은 다 보이게: 이름은 폭 wrap + 무게 1 (넘칠 때만 이름이 줄어듦), 줄(nr)도 wrap
         LinearLayout nc = Ui.col(p.ctx);
+        nc.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout nr = Ui.row(p.ctx);
-        nr.addView(Ui.line(p.ctx, gn.isEmpty() ? "(이름 없음)" : gn, 13, Ui.TX, true));
-        if (!tl.isEmpty()) nr.addView(Ui.line(p.ctx, " #" + tl, 10.5f, Ui.TX3, false));
-        nc.addView(nr);
-        LinearLayout sr = Ui.row(p.ctx);
+        nr.setGravity(Gravity.CENTER_VERTICAL);
         JSONObject lg = m.lg.get(pu);
         String ts = lg == null ? "" : tierShort(lg.optString("tier"), lg.optString("rank"));
-        if (!ts.isEmpty()) sr.addView(Ui.line(p.ctx, ts + "  ", 11, tierColor(lg.optString("tier")), true));
-        if (pt.optInt("level") > 0) sr.addView(Ui.line(p.ctx, "레벨 " + pt.optInt("level"), 11, Ui.TX2, false));
-        sr.setPadding(0, Ui.dp(2), 0, 0);
-        nc.addView(sr);
+        if (!ts.isEmpty()) { // 티어 배지: 티어 색 채운 둥근 네모 + 흰 글자 (lolchess 판 상세처럼) (12-29 사용자)
+            TextView tb = Ui.line(p.ctx, ts, 10, 0xFFFFFFFF, true);
+            tb.setSingleLine(true);
+            tb.setIncludeFontPadding(false);
+            tb.setGravity(Gravity.CENTER);
+            tb.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(2));
+            tb.setBackground(Ui.round(tierColor(lg.optString("tier")), 4));
+            nr.addView(tb, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        }
+        TextView nv = Ui.line(p.ctx, gn.isEmpty() ? "(이름 없음)" : gn, 13, Ui.TX, true);
+        nv.setSingleLine(true);
+        nv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nr.addView(nv, Ui.lpw(-2, -2, 1));
+        if (!tl.isEmpty()) { TextView tv = Ui.line(p.ctx, " #" + tl, 10.5f, Ui.TX3, false); tv.setSingleLine(true); nr.addView(tv); }
+        // 레벨: 꼬마 전설이 초상이 아직 없으니 이름 줄 끝에 글자로 (초상이 생기면 초상 오른쪽 아래 동그라미로) (12-29 사용자)
+        if (pt.optInt("level") > 0) { TextView lv = Ui.line(p.ctx, "레벨 " + pt.optInt("level"), 11, Ui.TX2, false); lv.setSingleLine(true); nr.addView(lv, Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0)); }
+        nc.addView(nr, Ui.lp(-2, -2));
         if (!gn.isEmpty() && !me) nc.setOnClickListener(x -> {
             Who w = who(m.region, gn, tl);
             if (w.puuid == null) w.puuid = pu;

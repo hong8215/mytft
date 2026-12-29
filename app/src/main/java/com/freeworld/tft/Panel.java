@@ -545,6 +545,7 @@ final class Panel {
     private Widgets.Board boardView(String[] units, Map<String, int[]> pos, Set<String> stars) {
         Widgets.Board b = new Widgets.Board(ctx);
         b.set(data, units, pos, stars);
+        b.onUnit = u -> itemAug.openUnit(u); // 배치판 챔피언 누르면 챔피언 정보 (위 챔피언 줄과 같음, 12-29 사용자)
         return b;
     }
 

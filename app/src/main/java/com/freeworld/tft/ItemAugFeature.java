@@ -217,7 +217,7 @@ final class ItemAugFeature {
         }
         // 챔피언별 성적 (평균 등수 순)
         Data.ItemUnit[] us = d.itemUnits.get(api);
-        String hint = us == null ? null : "평균 등수 순 · 누르면 챔피언 · " + basis(d.itemUnitsRank, d.itemUnitsDays);
+        String hint = us == null ? null : "누르면 챔피언 · " + basis(d.itemUnitsRank, d.itemUnitsDays);
         if (di.cp.length > 0) {
             // 재료: 누르면 그 재료의 상세
             LinearLayout rc = p.card(b, "재료", "누르면 그 아이템");
@@ -234,7 +234,6 @@ final class ItemAugFeature {
                 uc.addView(p.note("챔피언별 성적은 고른 랭크·기간과 상관없이 " + basis(d.itemUnitsRank, d.itemUnitsDays) + " 기준입니다."), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
             uc.addView(p.note("등급: 이 챔피언이 이 아이템을 들면 평균 등수가 얼마나 좋아지는지 · 비중: 이 아이템을 든 판 중 이 챔피언"), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 6));
             List<Data.ItemUnit> rows = new ArrayList<>(Arrays.asList(us));
-            rows.sort((x, y) -> Float.compare(x.avg, y.avg));
             // 숫자 색: 조합 목록과 같은 규칙 — 이 아이템의 챔피언들 가운데 위 1/3 초록 · 중간 노랑 · 아래 1/3 빨강
             cuts = new float[3][];
             int n = rows.size();
@@ -244,12 +243,24 @@ final class ItemAugFeature {
                 Arrays.sort(vs);
                 cuts[k] = n < 3 ? null : new float[]{vs[n / 3], vs[(2 * n) / 3]};
             }
-            for (Data.ItemUnit u : rows) {
-                if (!d.units.containsKey(u.unit)) continue;
-                View ur = unitRow(u);
-                ur.setOnClickListener(x -> openUnit(u.unit));
-                uc.addView(ur, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 5));
+            // 정렬 칩: 평균 등수 · 등급 높은 순 · 판 수 — 누르면 아래 줄만 다시 (12-29 사용자)
+            LinearLayout sortRow = Ui.row(p.ctx);
+            LinearLayout list = Ui.col(p.ctx);
+            List<TextView> chips = new ArrayList<>();
+            for (String[] so : UNIT_SORTS) {
+                TextView ch = Ui.chip(p.ctx, so[1], so[0].equals(unitSort));
+                ch.setOnClickListener(x -> {
+                    if (so[0].equals(unitSort)) return;
+                    unitSort = so[0];
+                    for (int i = 0; i < chips.size(); i++) Ui.chipStyle(chips.get(i), UNIT_SORTS[i][1], UNIT_SORTS[i][0].equals(unitSort));
+                    fillUnitRows(list, rows);
+                });
+                chips.add(ch);
+                sortRow.addView(ch, Ui.margins(Ui.lp(-2, -2), 0, 0, 6, 0));
             }
+            uc.addView(sortRow, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+            uc.addView(list, Ui.lp(-1, -2));
+            fillUnitRows(list, rows);
         }
         ScrollView sv = new ScrollView(p.ctx);
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -259,6 +270,26 @@ final class ItemAugFeature {
     }
 
     private float[][] cuts = new float[3][];
+
+    /** 챔피언별 성적 정렬 (앱을 켜 둔 동안 유지) (12-29 사용자) */
+    static String unitSort = "avg";
+    static final String[][] UNIT_SORTS = {{"avg", "평균 등수"}, {"tier", "등급 높은 순"}, {"n", "판 수"}};
+
+    private static int tierRank(String t) { int i = t == null ? -1 : "SABCD".indexOf(t); return i < 0 ? 9 : i; }
+
+    private void fillUnitRows(LinearLayout list, List<Data.ItemUnit> rows) {
+        List<Data.ItemUnit> rs = new ArrayList<>(rows);
+        if ("tier".equals(unitSort)) rs.sort((x, y) -> tierRank(x.tier) != tierRank(y.tier) ? Integer.compare(tierRank(x.tier), tierRank(y.tier)) : Float.compare(x.avg, y.avg));
+        else if ("n".equals(unitSort)) rs.sort((x, y) -> Integer.compare(y.n, x.n));
+        else rs.sort((x, y) -> Float.compare(x.avg, y.avg));
+        list.removeAllViews();
+        for (Data.ItemUnit u : rs) {
+            if (!p.data.units.containsKey(u.unit)) continue;
+            View ur = unitRow(u);
+            ur.setOnClickListener(x -> openUnit(u.unit));
+            list.addView(ur, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 5));
+        }
+    }
 
     private int statColor(int k, float v) {
         float[] cut = cuts[k];

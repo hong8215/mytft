@@ -295,28 +295,11 @@ final class ChampSkill {
         }
         c.addView(h, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
 
-        // 설명: 3줄 넘으면 「더 보기」
+        // 설명: 처음부터 전부 (예전 3줄 + 「더 보기」는 뺌 — 12-29 사용자)
         if (!s.desc.isEmpty()) {
             TextView d = Ui.text(ctx, rich(s.desc), 12.5f, Ui.TX, false);
             d.setLineSpacing(0, 1.25f);
-            d.setMaxLines(3);
-            d.setEllipsize(TextUtils.TruncateAt.END);
             c.addView(d, Ui.lp(-1, -2));
-            TextView more = Ui.line(ctx, "더 보기", 11.5f, Ui.AC, true);
-            more.setPadding(0, Ui.dp(5), Ui.dp(12), Ui.dp(2));
-            more.setVisibility(View.GONE);
-            boolean[] open = {false};
-            more.setOnClickListener(x -> {
-                open[0] = !open[0];
-                d.setMaxLines(open[0] ? Integer.MAX_VALUE : 3);
-                d.setEllipsize(open[0] ? null : TextUtils.TruncateAt.END);
-                more.setText(open[0] ? "접기" : "더 보기");
-            });
-            c.addView(more, Ui.lp(-2, -2));
-            d.post(() -> {
-                android.text.Layout l = d.getLayout();
-                if (l != null && l.getLineCount() > 0 && l.getEllipsisCount(l.getLineCount() - 1) > 0) more.setVisibility(View.VISIBLE);
-            });
         }
 
         // 구분선 + 변수 표

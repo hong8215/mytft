@@ -250,7 +250,29 @@ final class Widgets {
         private final Rect src = new Rect();
         private final RectF r = new RectF();
 
+        /** 챔피언을 누르면 부를 것 (null 이면 누르기 없음) — 조합 상세 배치판에서 챔피언 정보로 (12-29 사용자) */
+        java.util.function.Consumer<String> onUnit;
+        /** 마지막으로 그린 칸(표시 칸 0~27) → 유닛 */
+        private final Map<Integer, String> shownAt = new HashMap<>();
+
         Board(Context c) { super(c); }
+
+        @Override public boolean onTouchEvent(android.view.MotionEvent e) {
+            if (onUnit == null) return super.onTouchEvent(e);
+            int a = e.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN) return unitAt(e.getX(), e.getY()) != null;
+            if (a == android.view.MotionEvent.ACTION_UP) {
+                String u = unitAt(e.getX(), e.getY());
+                if (u != null) { playSoundEffect(android.view.SoundEffectConstants.CLICK); onUnit.accept(u); }
+                return true;
+            }
+            return true;
+        }
+
+        private String unitAt(float x, float y) {
+            for (int i = 0; i < 28; i++) if (box[i] != null && box[i].contains(x, y) && shownAt.containsKey(i)) return shownAt.get(i);
+            return null;
+        }
 
         void set(Data d, String[] u, Map<String, int[]> p, Set<String> s) {
             data = d; units = u == null ? new String[0] : u; pos = p; stars = s;
@@ -300,11 +322,13 @@ final class Widgets {
                 if (cells == null) continue;
                 for (int cl : cells) if (!at.containsKey(cl)) { at.put(cl, u); break; }
             }
+            shownAt.clear();
             for (int y = 0; y < 28; y++) {
                 String u = at.get(cellOf(y));
                 fill.setColor(Ui.BG3);
                 c.drawPath(hex[y], fill);
                 if (u == null) continue;
+                shownAt.put(y, u);
                 Data.Unit du = data == null ? null : data.units.get(u);
                 Bitmap b = Icons.get('u', u);
                 c.save();

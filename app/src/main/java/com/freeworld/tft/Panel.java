@@ -163,8 +163,10 @@ final class Panel {
         else {
             setContent(Ui.text(ctx, "  데이터 불러오는 중...", 13, Ui.TX2, false));
             new Thread(() -> {
+                OverlayService.boostPreload(); // (12-29 사용자: 켤 때 느림) 미리 읽기가 낮은 우선순위로 같은 데이터를 읽는 중이면 올려 줌
                 Data d = Data.get(ctx.getApplicationContext());
                 main.post(() -> { if (root != null) { data = d; render(); } });
+                Icons.warm(d); // 아이콘도 이 스레드에서 미리 풂 (내린 뒤 다시 읽을 때 화면 스레드가 초상화를 하나씩 풀지 않게, 이미 풀었으면 바로 끝)
             }).start();
         }
     }
@@ -204,8 +206,10 @@ final class Panel {
         if (cur == null) { // 새 데이터를 받았거나 기간을 바꿔 데이터를 내렸음: 다시 읽음
             setContent(Ui.text(ctx, "  데이터 불러오는 중...", 13, Ui.TX2, false));
             new Thread(() -> {
+                OverlayService.boostPreload(); // (12-29 사용자: 켤 때 느림)
                 Data d = Data.get(ctx.getApplicationContext());
                 main.post(() -> { if (root != null) { data = d; dict = null; render(); } });
+                Icons.warm(d); // (12-29 사용자: 켤 때 느림) 내린 뒤 다시 읽을 때 아이콘도 백그라운드에서
             }).start();
         } else if (cur != data) { data = cur; dict = null; render(); }
         else if (Math.abs(old - widthDp) > 20 || oldShort != shortH() || !drawKey().equals(drawnKey)) render();

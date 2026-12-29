@@ -328,7 +328,6 @@ final class RankerMine {
         // 쪽 한도(maxPage)에 닿은 것은 「끝」이 아님: 20판 → 50판으로 바꾸면 한도가 늘어 더 받음 (예전엔 20판 한도에서 끝으로 표시돼 50판을 눌러도 안 받음)
         if (t.end || t.games.size() >= n || t.page >= maxPage) return;
         t.loading = true;
-        String path = LeaderboardFeature.SUM + w.region + "/" + LeaderboardFeature.enc(w.name + "-" + w.tag);
         String known = w.puuid;
         new Thread(() -> {
             List<JSONObject> got = new ArrayList<>(); String err = null; int page = t.page; boolean end = false; String pu = known;
@@ -336,7 +335,7 @@ final class RankerMine {
             try {
                 while (have + got.size() < n && page < maxPage) {
                     page++;
-                    JSONObject g = LeaderboardFeature.get(path + "/matches?hl=ko&page=" + page + "&size=20");
+                    JSONObject g = LeaderboardFeature.matches20(w.region, w.name, w.tag, page); // 「최근 20판 등수」와 같은 쪽을 같이 씀 (12-29 사용자: 켤 때 느림)
                     if (pu == null) pu = puuidOf(g, w.name, w.tag);
                     JSONArray ms = g.optJSONArray("matches");
                     if (ms == null) throw new org.json.JSONException("matches");

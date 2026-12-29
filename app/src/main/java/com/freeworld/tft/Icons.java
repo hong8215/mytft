@@ -145,7 +145,11 @@ final class Icons {
     private static int[] rgb(int c) { return new int[]{(c >> 16) & 255, (c >> 8) & 255, c & 255}; }
 
     /** 메모리 캐시와 「없는 아이콘」 목록을 비움 (데이터를 내리거나 바꿀 때 — 새로 받은 아이콘을 다시 찾게) */
-    static void trim() { cache.evictAll(); missing.clear(); }
+    // (12-29 사용자: 켤 때 느림) 비울 때 「미리 풀어 둠」 표시도 되돌림 — 예전엔 비운 뒤 다시 읽어도 warm 이 건너뛰어 화면 스레드가 초상화를 하나씩 풀었음
+    static void trim() { cache.evictAll(); missing.clear(); unwarm(); }
+
+    /** 다음 warm 이 다시 풀게 함 (데이터를 다시 읽을 때 — 새로 받은 아이콘도 다시 찾게 「없는 아이콘」 목록도 비움) (12-29 사용자: 켤 때 느림) */
+    static void unwarm() { synchronized (Icons.class) { warmed = false; } missing.clear(); }
 
     private static boolean warmed;
 

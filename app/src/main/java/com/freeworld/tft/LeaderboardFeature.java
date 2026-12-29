@@ -112,7 +112,7 @@ final class LeaderboardFeature {
     private static final Map<String, Names> names = new HashMap<>();
 
     /** 데이터를 내릴 때 (OverlayService.releaseData): 찾아 둔 사람·이름 검색 결과를 버림. 상세 화면에 띄운 사람(pick)은 남김 */
-    static void dropCache() { people.clear(); names.clear(); keepPick(); }
+    static void dropCache() { people.clear(); names.clear(); keepPick(); dropPages20(""); } // 보관한 matches 쪽도 (12-29 사용자: 켤 때 느림)
 
     /** 상세에 띄운 사람은 목록에 다시 넣음: 빠져 있으면 새 판 확인(onNewGames)이 못 찾아 새 판이 반영 안 됐음 (12-28 사용자) */
     private static void keepPick() { if (pick != null) people.put(Who.key(pick.region, pick.name, pick.tag), pick); }
@@ -215,7 +215,9 @@ final class LeaderboardFeature {
         }, "fw-leaderboard").start();
     }
 
-    static JSONObject get(String url) throws Exception {
+    static JSONObject get(String url) throws Exception { return new JSONObject(getText(url)); }
+
+    private static String getText(String url) throws Exception {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         try {
             h.setConnectTimeout(10000);
@@ -229,9 +231,49 @@ final class LeaderboardFeature {
                 ByteArrayOutputStream bo = new ByteArrayOutputStream();
                 byte[] buf = new byte[16384];
                 for (int n; (n = in.read(buf)) > 0; ) bo.write(buf, 0, n);
-                return new JSONObject(bo.toString("UTF-8"));
+                return bo.toString("UTF-8");
             }
         } finally { h.disconnect(); }
+    }
+
+    // ---- matches?size=20 한 쪽 공유 (12-29 사용자: 켤 때 느림) ----
+    // 「최근 20판 등수」(loadRank20)와 「조합 성향」(RankerMine.loadTend)이 같은 사람의 같은 쪽을 따로 두 번 받았음
+    // → 받은 글자를 5분 보관해 같이 쓰고, 받는 중인 쪽은 끝날 때까지 기다려 같은 결과를 씀. 고치는 쪽이 있어 부르는 쪽마다 새로 읽은 JSON 을 줌
+    private static final class Page20 { String body; Exception err; boolean done; long at; }
+    private static final Map<String, Page20> pages20 = new HashMap<>();
+
+    /** 사람(지역·이름·태그)의 matches?page=N&size=20 */
+    static JSONObject matches20(String region, String name, String tag, int page) throws Exception {
+        String k = Who.key(region, name, tag) + "#" + page;
+        Page20 pg; boolean mine = false;
+        synchronized (pages20) {
+            pg = pages20.get(k);
+            if (pg != null && pg.done && System.currentTimeMillis() - pg.at >= CACHE_MS) pg = null;
+            if (pg == null) {
+                if (pages20.size() > 12) { java.util.Iterator<Page20> it = pages20.values().iterator(); while (it.hasNext()) if (it.next().done) it.remove(); } // 한 쪽이 수십~백 KB 라 몇 사람 몫만
+                pg = new Page20(); pages20.put(k, pg); mine = true;
+            }
+        }
+        if (mine) {
+            String body = null; Exception ex = null;
+            try { body = getText(SUM + region + "/" + enc(name + "-" + tag) + "/matches?hl=ko&page=" + page + "&size=20"); }
+            catch (Exception e) { ex = e; }
+            synchronized (pages20) {
+                pg.body = body; pg.err = ex; pg.done = true; pg.at = System.currentTimeMillis();
+                if (ex != null && pages20.get(k) == pg) pages20.remove(k); // 오류는 보관하지 않음 (다음에 다시 받음)
+                pages20.notifyAll();
+            }
+        } else synchronized (pages20) { while (!pg.done) pages20.wait(); }
+        if (pg.err != null) throw pg.err;
+        return new JSONObject(pg.body);
+    }
+
+    /** 새 판이 생긴 사람: 보관한 쪽을 버림 (열쇠 = Who.key, 빈 글자면 모두) */
+    static void dropPages20(String whoKey) {
+        synchronized (pages20) {
+            java.util.Iterator<Map.Entry<String, Page20>> it = pages20.entrySet().iterator();
+            while (it.hasNext()) { Map.Entry<String, Page20> e = it.next(); if (e.getValue().done && (whoKey.isEmpty() || e.getKey().startsWith(whoKey + "#"))) it.remove(); }
+        }
     }
 
     private boolean alive() {
@@ -258,9 +300,10 @@ final class LeaderboardFeature {
 
         ScrollView sv = new ScrollView(p.ctx);
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        box = Ui.col(p.ctx);
-        box.setPadding(Ui.dp(8), Ui.dp(2), Ui.dp(8), Ui.dp(8));
-        sv.addView(box);
+        listRoot = Ui.col(p.ctx);
+        listRoot.setPadding(Ui.dp(8), Ui.dp(2), Ui.dp(8), Ui.dp(8));
+        sv.addView(listRoot);
+        box = listRoot; topSlot = null; // 칸은 draw 가 새로 만듦 (12-29 사용자: 켤 때 느림)
         p.tierScroller = sv; // 지역을 바꾸면 예전처럼 맨 위로
         listSv = sv;
         if (backY > 0) { int y = backY; backY = 0; sv.post(() -> sv.scrollTo(0, y)); } // 상세에서 돌아오면 보던 자리로 (12-23 사용자)
@@ -269,13 +312,67 @@ final class LeaderboardFeature {
         draw();
     }
 
+    // (12-29 사용자: 켤 때 느림) 응답(내 아이디 프로필·최근 판 등)이 올 때마다 목록 전체(순위표 100줄+)를 지우고 다시 붙였음
+    // → 위 칸(내 아이디·검색)과 순위표 칸을 나눠 바뀐 칸만 다시 그림 (상세 화면의 slot 방식). 그리는 동안 box = 그 칸
+    private LinearLayout listRoot, topSlot, boardSlot;
+    private String topSig, boardSig;
+
     private void draw() {
-        box.removeAllViews();
+        if (topSlot == null || topSlot.getParent() != listRoot) {
+            listRoot.removeAllViews();
+            topSlot = Ui.col(p.ctx); boardSlot = Ui.col(p.ctx);
+            listRoot.addView(topSlot, Ui.lp(-1, -2));
+            listRoot.addView(boardSlot, Ui.lp(-1, -2));
+            topSig = null; boardSig = null;
+        }
         ensure(false);
         String k = region;
         String q = Prefs.tierQuery.trim();
-        if (!q.isEmpty()) searchBox(q);
-        else mineCards();
+        String ts = q.isEmpty() ? mineSig() : null; // 검색 칸은 몇 줄뿐이라 매번 다시
+        if (ts == null || !ts.equals(topSig)) {
+            topSig = ts; box = topSlot;
+            topSlot.removeAllViews();
+            if (!q.isEmpty()) searchBox(q);
+            else mineCards();
+        }
+        box = boardSlot;
+        String bs = boardSig(k, q);
+        if (bs.equals(boardSig)) return; // 순위표 자료·상태가 같음: 그대로 둠
+        boardSig = bs;
+        boardSlot.removeAllViews();
+        drawBoard(k, q);
+    }
+
+    /** 화면 모양(글자 크기·테마 색) — 바뀌면 줄·칸을 다시 만듦 */
+    private static String uiSig() {
+        return Ui.scale + "/" + Ui.dp(100) + "/" + Ui.TX + "/" + Ui.TX2 + "/" + Ui.TX3 + "/" + Ui.AC + "/" + Ui.STAR + "/" + Ui.BAD + "/" + Ui.LN + "/" + Ui.BG2;
+    }
+
+    /** 내 아이디 카드·즐겨찾기 칩에 보이는 것 — 같으면 위 칸을 다시 그리지 않음. 받기 시작(오류 지우기·프로필·최근 판)은 매번 그대로 (12-29 사용자: 켤 때 느림) */
+    private String mineSig() {
+        StringBuilder sb = new StringBuilder(uiSig());
+        for (RankerMine.Id me : RankerMine.mines(p.ctx)) {
+            Who w = whoOf(me);
+            clearOldErr(w); loadProfile(w); loadGames(w);
+            sb.append('|').append(me.r).append('/').append(me.n).append('#').append(me.t).append(' ')
+              .append(id(w.profile)).append(id(w.boardRow)).append(w.boardRank).append(w.loading).append(w.notFound).append(w.err != null)
+              .append(id(w.games)).append(w.games == null ? 0 : w.games.size()).append(w.gamesLoading);
+        }
+        sb.append("|fav");
+        for (RankerMine.Id f : RankerMine.favs(p.ctx)) sb.append('|').append(f.al).append(f.n);
+        return sb.toString();
+    }
+
+    /** 순위표 칸에 보이는 것: 받은 순위표·줄 수·컷·갱신 시각·받는 중/오류·검색어 */
+    private String boardSig(String k, String q) {
+        Res r = current(k), old = cache.get(k);
+        return uiSig() + "|" + k + "|" + q + "|" + id(r) + "|" + id(old)
+                + (old == null ? "" : "|" + old.rows.size() + "|" + old.total + "|" + old.chal + "|" + old.gm + "|" + (old.updatedAt > 0 ? DeckFinderFeature.ago(old.updatedAt) : ""))
+                + "|" + k.equals(loadingKey) + "|" + loadingMore + "|" + k.equals(errKey) + "|" + errMore + "|" + errMsg;
+    }
+
+    /** 순위표 칸 (예전 draw 의 아래쪽 그대로) */
+    private void drawBoard(String k, String q) {
         Res r = current(k);
         boolean stale = false;
         if (r == null) {
@@ -358,7 +455,7 @@ final class LeaderboardFeature {
 
     /** 같은 줄 자료면 전에 만든 View 를 떼어 와 다시 씀 (줄당 뷰 약 13개를 매번 새로 만들던 것) (12-28 사용자) */
     private View cachedRow(Res r, int no, JSONObject o) {
-        String sig = Ui.scale + "/" + Ui.dp(100) + "/" + Ui.TX + "/" + Ui.TX2 + "/" + Ui.TX3 + "/" + Ui.AC + "/" + Ui.STAR + "/" + Ui.BAD;
+        String sig = uiSig();
         if (!sig.equals(rowSig)) { rowCache.clear(); rowSig = sig; }
         RowCache c = rowCache.get(region);
         if (c == null || c.res != r) {
@@ -591,7 +688,7 @@ final class LeaderboardFeature {
             final JSONObject fg = got; final boolean fnf = nf; final String fe = err; final JSONObject fb = brow; final int fr = brank; final Res ff = full; final boolean fs = scanned;
             main.post(() -> {
                 w.loading = false;
-                if (ff != null) { Res cur = cache.get(w.region); if (cur == null || cur.rows.size() < ff.rows.size()) cache.put(w.region, ff); }
+                if (ff != null) keepFirstPage(w.region, ff); // 2,000줄을 화면 순위표에 넣지 않음 (12-29 사용자: 켤 때 느림)
                 if (fg != null) {
                     w.profile = fg; w.notFound = false; w.at = System.currentTimeMillis();
                     JSONObject sm = fg.optJSONObject("summoner");
@@ -605,6 +702,17 @@ final class LeaderboardFeature {
                 refresh();
             });
         }, "fw-ranker").start();
+    }
+
+    /** 찾기용으로 받은 순위표 2000위(scanBoard)는 화면 순위표에 다 넣지 않음: 받아 둔 게 없거나 5분이 지났을 때만 첫 쪽(100명)을 넣어
+     *  「더 보기」는 예전처럼 쪽 단위로 — 예전엔 2,000줄이 들어가 순위 탭을 열면 2,000줄을 한 번에 그렸음 (12-29 사용자: 켤 때 느림) */
+    private static void keepFirstPage(String region, Res full) {
+        if (current(region) != null || region.equals(loadingKey) || full.rows.isEmpty()) return;
+        Res r = new Res();
+        r.chal = full.chal; r.gm = full.gm; r.updatedAt = full.updatedAt; r.at = full.at;
+        r.total = Math.max(full.total, full.rows.size());
+        r.rows.addAll(full.rows.subList(0, Math.min(100, full.rows.size())));
+        cache.put(region, r);
     }
 
     /** 순위표 2000위(20쪽)를 모두 받음 (자료 서버 프로필·검색이 안 될 때만) */
@@ -676,7 +784,7 @@ final class LeaderboardFeature {
             final List<JSONObject> fh = hits; final int ft = total; final boolean fb = board; final String fe = err; final Res ff = full;
             main.post(() -> {
                 ns.loading = false;
-                if (ff != null) { Res cur = cache.get(region); if (cur == null || cur.rows.size() < ff.rows.size()) cache.put(region, ff); }
+                if (ff != null) keepFirstPage(region, ff); // 2,000줄을 화면 순위표에 넣지 않음 (12-29 사용자: 켤 때 느림)
                 if (fe != null) ns.err = fe;
                 else {
                     ns.hits.addAll(fh); ns.total = ft; ns.board = fb; ns.at = System.currentTimeMillis();
@@ -866,14 +974,13 @@ final class LeaderboardFeature {
         }
         if (w.rank20 != null && now - w.rank20At < CACHE_MS) return;
         w.rank20Loading = true;
-        String path = SUM + w.region + "/" + enc(w.name + "-" + w.tag);
         String known = w.puuid;
         new Thread(() -> {
             List<Integer> got = new ArrayList<>(); String err = null; String pu = known;
             try {
                 String season = null; boolean stop = false;
                 for (int page = 1; page <= 3 && got.size() < 20 && !stop; page++) {
-                    JSONObject g = get(path + "/matches?hl=ko&page=" + page + "&size=20");
+                    JSONObject g = matches20(w.region, w.name, w.tag, page); // 조합 성향과 같은 쪽을 같이 씀 (12-29 사용자: 켤 때 느림)
                     if (pu == null) pu = RankerMine.puuidOf(g, w.name, w.tag);
                     JSONArray ms = g.optJSONArray("matches");
                     if (ms == null) throw new org.json.JSONException("matches");
@@ -1834,6 +1941,7 @@ final class LeaderboardFeature {
             // 새 판을 찾았다 = 인터넷이 됨: 예전 오류도 지워 다시 받게 (예전엔 err 가 남아 「불러오지 못함」 그대로) (12-28 사용자)
             if (w != null) { w.at = 0; w.gamesAt = 0; w.gamesPage = Math.min(w.gamesPage, 1); w.ovAt = 0; w.logsAt = 0; w.err = null; w.gamesErr = null; w.rank20At = 0; w.rank20Err = null; } // 최근 20판 등수도 (12-29 사용자)
             RankerMine.dropTend(k);
+            dropPages20(k); // 보관한 matches 쪽도 버려 새 판이 보이게 (12-29 사용자: 켤 때 느림)
         }
         if (alive()) { RankerMine.badge = false; draw(); }
         else if (aliveDetail() && pickMatch == null) drawDetail();

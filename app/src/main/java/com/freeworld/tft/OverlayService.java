@@ -63,13 +63,17 @@ public class OverlayService extends Service {
         } catch (Exception e) { android.util.Log.w("FWInstall", "screen receiver fail " + e); }
         // 데이터와 조합 목록 첫 화면 아이콘을 미리 백그라운드에서 읽어 두면 첫 펼침이 빠릅니다 (한 번만, 이후 작업 없음)
         // 아이콘 풀기는 가장 낮은 우선순위로 (게임과 CPU 를 다투지 않게)
-        new Thread(() -> { Data d = Data.get(getApplicationContext()); Icons.warm(d); }, "fw-data").start();
+        // (12-29 사용자: 켤 때 느림) 켜자마자 큰 파일 읽기가 버블·시작 화면과 CPU 를 다퉜음 → 3초 뒤, 처음부터 낮은 우선순위로
+        ui.postDelayed(preload, PRELOAD_DELAY_MS);
         ui.postDelayed(releaseData, RELEASE_AFTER_MS); // 켜 놓고 패널을 안 열면 미리 읽은 데이터도 내림
         // 최신 데이터 확인 (앱을 켤 때. 1시간에 한 번까지). 패널을 열 때는 checkApp 이 새 데이터가 있을 때만 받음
         autoUpdate();
         // 내 아이디·즐겨찾기 새 판 확인: 패널을 열지 않아도 화면이 켜져 있는 동안 15분마다
         RankerMine.start(this);
     }
+
+    /** 데이터를 내렸음(dropAll) — 패널을 다시 열 때까지 미리 읽지 않음 (12-29 사용자: 켤 때 느림) */
+    private boolean released;
 
     /** 새 데이터를 받은 뒤: 토스트·띠·알림 문구·열린 패널 다시 그리기 */
     private final Updater.Done onData = (msg, changed) -> {
@@ -78,7 +82,36 @@ public class OverlayService extends Service {
         Prefs.banner = msg;
         startAsForeground(); // 알림 문구에 새 데이터 날짜 표시
         if (panel != null) panel.reloadData();
+        // (12-29 사용자: 켤 때 느림) 닫혀 있으면 새 데이터를 지금 낮은 우선순위로 미리 읽고 아이콘도 다시 풀어 둠 — 예전엔 다음에 열 때 화면이 기다림.
+        // 데이터를 이미 내렸으면(released) 읽지 않음: 내림 예약이 없어 메모리를 계속 붙잡게 됨
+        else if (!released) { Icons.unwarm(); preloadData("fw-data-update"); }
     };
+
+    // ---- 데이터 미리 읽기 (12-29 사용자: 켤 때 느림) ----
+    private static final long PRELOAD_DELAY_MS = 3000;
+    private final Runnable preload = () -> preloadData("fw-data");
+    /** 미리 읽는 스레드 id (0 = 없음) — 패널이 먼저 열려 같은 데이터를 기다리면 우선순위를 올려 줌 (boostPreload) */
+    private static volatile int preloadTid;
+
+    /** 데이터와 첫 화면 아이콘을 백그라운드에서 낮은 우선순위로 읽어 둠 */
+    private void preloadData(String name) {
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            preloadTid = android.os.Process.myTid();
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            Data d;
+            try { d = Data.get(app); } finally { preloadTid = 0; }
+            Icons.warm(d); // 아이콘 풀기는 가장 낮은 우선순위로 (warm 이 스스로 낮춤)
+            // 읽는 사이 데이터를 내렸으면(15분·메모리 부족) 방금 읽은 것도 다시 내림 — 내림 예약이 이미 지나 계속 붙잡지 않게
+            ui.post(() -> { if (released && panel == null) { Data.reset(); Icons.trim(); } });
+        }, name).start();
+    }
+
+    /** 패널이 데이터를 기다릴 때 부름: 미리 읽는 스레드가 같은 잠금(Data.get)을 쥐고 낮은 우선순위로 읽는 중이면 보통으로 올림 */
+    static void boostPreload() {
+        int t = preloadTid;
+        if (t != 0) try { android.os.Process.setThreadPriority(t, android.os.Process.THREAD_PRIORITY_DEFAULT); } catch (Exception ignored) {}
+    }
 
     /** 앱을 켤 때마다 호출. 실제 통신은 Updater가 1시간에 한 번까지만 함 */
     void autoUpdate() { Updater.check(this, false, onData); }
@@ -123,6 +156,7 @@ public class OverlayService extends Service {
         if (Settings.canDrawOverlays(this)) Updater.sp(this).edit().putBoolean("bubbleOn", false).apply(); // 사용자가 끈 것 (업데이트로 죽을 땐 여기 안 옴)
         closePanel();
         ui.removeCallbacks(autoInstall); // closePanel 이 다시 건 것까지 지움 (끈 뒤엔 자동 설치 안 함)
+        ui.removeCallbacks(preload); // (12-29 사용자: 켤 때 느림) 3초 안에 끄면 미리 읽기도 안 함
         ui.removeCallbacks(releaseData); // 끈 뒤 늦게 돌아 다시 켠 서비스의 데이터를 내리지 않게 (Data·Icons 는 프로세스에 하나)
         RankerMine.stop();
         if (screenRxOn) { try { unregisterReceiver(screenRx); } catch (Exception ignored) {} screenRxOn = false; }
@@ -476,8 +510,9 @@ public class OverlayService extends Service {
     /** 데이터를 내릴 때 같이 버릴 것: 닫아 둔 화면·통계 데이터·아이콘 캐시·순위 탭 참조와 찾아 둔 사람 */
     private void dropAll() {
         dropHidden();
+        released = true; // (12-29 사용자: 켤 때 느림) 다시 열 때까지 새 데이터를 미리 읽지 않음
         Data.reset();
-        Icons.trim();
+        Icons.trim(); // 미리 풀어 둔 표시(warmed)도 같이 되돌림 — 다시 읽을 때 아이콘도 백그라운드에서 다시 풂
         RankerMine.clearLive();
         LeaderboardFeature.dropCache();
     }
@@ -536,6 +571,7 @@ public class OverlayService extends Service {
 
     void openPanel() {
         if (panel != null || bubble == null) return;
+        released = false;
         ui.removeCallbacks(releaseData);
         ui.removeCallbacks(autoInstall);
         lastPanelUseMs = System.currentTimeMillis();

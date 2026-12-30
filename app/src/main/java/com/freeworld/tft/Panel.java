@@ -1292,6 +1292,21 @@ final class Panel {
         countLine.setVisibility(Prefs.chips.isEmpty() ? View.GONE : View.VISIBLE);
         if (!Prefs.chips.isEmpty()) countLine.setText("조건 " + Prefs.chips.size() + "개를 모두 포함하는 조합 " + shown.size() + "개");
         adapter.notifyDataSetChanged();
+        loadAcademyTiers();
+    }
+
+    /** 조합 목록의 「Academy S」 배지용: 받아 둔 게 없으면 뒤에서 받고 끝나면 목록만 다시 그림 (6시간 보관, 1분 안 실패는 다시 안 받음) (12-30 사용자) */
+    private void loadAcademyTiers() {
+        int set = academySet();
+        if (set <= 0 || AcademyComps.cached(set) != null || AcademyComps.loading(set) || AcademyComps.recentlyFailed(set)) return;
+        AcademyComps.load(ctx.getApplicationContext(), set, () -> { if (adapter != null) adapter.notifyDataSetChanged(); });
+    }
+
+    /** 짝인 TFT Academy 가이드의 등급 태그 (받아 둔 게 없거나 짝이 없으면 null) */
+    private View academyTierTag(Data.Comp c) {
+        AcademyComps.Match m = academyMatch(c);
+        if (m == null || m.g.tier == null || !m.g.tier.matches("[SABCD]")) return null; // X 등 등급 밖 가이드는 안 붙임
+        return Ui.tag(ctx, "Academy " + m.g.tier, Ui.tierColor(m.g.tier));
     }
 
     private Set<String> chipUnits() {
@@ -1415,6 +1430,7 @@ final class Panel {
         h.tags.addView(Ui.tag(ctx, Ui.levelling(c.lvl), Ui.AC), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
         h.tags.addView(Ui.tag(ctx, Ui.diff(c.diff), Ui.diffColor(c.diff)), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
         if (data.isNewComp(c)) h.tags.addView(Ui.tag(ctx, "신규", Ui.GOOD), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0)); // 이번 패치에 처음 나타난 조합 — 기준은 Data.isNewComp (12-30 사용자)
+        View at = academyTierTag(c); if (at != null) h.tags.addView(at, Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0)); // TFT Academy 등급 (통계 등급과 나란히, 12-30 사용자)
         while (h.nameRow.getChildCount() > 1) h.nameRow.removeViewAt(0); // 이름은 늘 마지막
         View key = c.situ ? situKey(c, 18, false) : null;
         if (key != null) h.nameRow.addView(key, 0, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
@@ -2595,6 +2611,7 @@ final class Panel {
         tags.addView(Ui.tag(ctx, Ui.levelling(c.lvl), Ui.AC), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
         tags.addView(Ui.tag(ctx, Ui.diff(c.diff), Ui.diffColor(c.diff)), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
         if (data.isNewComp(c)) tags.addView(Ui.tag(ctx, "신규", Ui.GOOD), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0)); // 이번 패치에 처음 나타난 조합 (12-30 사용자)
+        { View at = academyTierTag(c); if (at != null) tags.addView(at, Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0)); } // TFT Academy 등급
         if (c.situ) { View key = situKey(c, 18, true); tags.addView(key != null ? key : Ui.tag(ctx, "상황별", Ui.TX2)); }
         if (shortH()) {
             TextView sm = Ui.line(ctx, "평균 " + Ui.f2(c.avg) + " · 픽률 " + Ui.f2(c.pick) + " · 승률 " + Ui.pct(c.win) + " · 순방률 " + Ui.pct0(c.top4), 11.5f, Ui.TX2, false);

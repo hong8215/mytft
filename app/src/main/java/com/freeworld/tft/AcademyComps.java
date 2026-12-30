@@ -24,7 +24,8 @@ import java.util.Set;
 /**
  * 조합 상세 배치판 「TFT Academy」 탭 자료 (12-30 사용자).
  * - 폰에서 직접 공개 티어리스트 JSON(/api/tierlist/comps?set=N)을 받아 메모리 + 앱 캐시 폴더(cacheDir)에만 둠.
- *   ★저장소·data.json·수집기에는 넣지 않음. 6시간 지나면 새로 받고, 못 받은 응답은 저장하지 않음.
+ *   ★가이드 자료는 저장소·data.json 에 넣지 않음. 6시간 지나면 새로 받고, 못 받은 응답은 저장하지 않음.
+ *   (영어 글의 한글 번역 표만 수집기가 하루 한 번 data.json 의 academyKo 칸에 넣음 → Panel.acadKo, 표에 없는 새 글은 영어 그대로)
  * - 받기는 탭을 처음 누를 때만 (백그라운드 스레드). 실패하면 1분 동안은 저절로 다시 받지 않음(눌러서 다시는 됨).
  * - finalComp 의 boardIndex(0~27) = 행*7+열, 0행이 맨 앞줄(상대 쪽)·0열이 왼쪽 → 배치판 표시 칸 번호와 같은 꼴이라
  *   Widgets.Board.cellOf(boardIndex) 로 데이터 칸(1~28)이 됨.
@@ -41,9 +42,11 @@ final class AcademyComps {
     static final class Unit { String api; int cell; String[] items; int stars; }
     static final class Guide {
         String title, slug, tier;
+        /** 스타일(예: 2-Cost Reroll)·난이도(EASY/MEDIUM/HARD) — 없으면 빈 글자 */
+        String style = "", difficulty = "";
         final List<Unit> units = new ArrayList<>();
         // 아래는 가이드 화면용 (12-30 사용자) — 칸이 없으면 빈 목록·빈 글자
-        /** 추천 증강 (disabled 뺌) · 증강 종류 순서(ITEMS/ECON/COMBAT/…) · 증강 팁(영어 원문) */
+        /** 추천 증강 (disabled 뺌) · 증강 종류 순서(ITEMS/ECON/COMBAT/…) · 증강 팁(영어 원문 — 화면에서 Panel.acadKo 로 한글) */
         final List<String> augs = new ArrayList<>(), augTypes = new ArrayList<>();
         String augTip = "";
         /** 초반 유닛(Early Units) · 대체 빌드(Alt Builds) — cell 은 쓰지 않음 */
@@ -52,7 +55,7 @@ final class AcademyComps {
         final List<String> itemPrio = new ArrayList<>();
         /** 유연 유닛(Flex Units) = 응답의 maxCap 칸 */
         final List<Flex> flex = new ArrayList<>();
-        /** 공략 팁 {단계, 글} (영어 원문, 태그 뺌) */
+        /** 공략 팁 {단계, 글} (영어 원문, 태그 뺌 — 화면에서 Panel.acadKo 로 한글) */
         final List<String[]> tips = new ArrayList<>();
     }
     /** 유연 유닛: preds = 이 유닛이 대신 들어가는 유닛 (비면 그냥 추가) */
@@ -236,6 +239,8 @@ final class AcademyComps {
         } catch (Exception ignored) {}
         try { for (String t : strs(arr(o, "augmentTypes"), 8)) g.augTypes.add(t); } catch (Exception ignored) {}
         g.augTip = plain(o.optString("augmentsTip", ""));
+        g.style = plain(o.optString("style", ""));
+        g.difficulty = o.optString("difficulty", "").trim();
         try { units(arr(o, "earlyComp"), g.early); } catch (Exception ignored) {}
         try { units(arr(o, "altBuilds"), g.alts); } catch (Exception ignored) {}
         try {

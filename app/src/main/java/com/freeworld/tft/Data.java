@@ -232,6 +232,8 @@ final class Data {
     final Set<String> locked = new HashSet<>();
     /** 해금 유닛 → 해금 조건 글 (보상표 자료 unlock 의 d, 예: 「하이퍼팝 열광 900개 수집」) */
     final Map<String, String> unlockCond = new HashMap<>();
+    /** TFT Academy 글 번역 {영어 원문(태그 뺀 글) 또는 증강 api 이름: 한글} (수집기 academyKo 칸). 옛 데이터는 빈 표 → 영어 그대로 */
+    final Map<String, String> academyKo = new HashMap<>();
     boolean hasFeature(String f) { return seasonFeatures.contains(f); }
 
     /** 조합 통계를 고른 티어 것으로 바꿈 (없는 조합은 기본 통계) */
@@ -811,6 +813,8 @@ final class Data {
         }
         try { d.delta = readDelta(root.optJSONObject("delta")); } catch (Exception e) { d.delta = null; } // 옛 데이터는 칸 없음
         try { d.patchNotes = readPatchNotes(root.optJSONObject("patchNotes")); } catch (Exception e) { d.patchNotes = null; } // 옛 데이터는 칸 없음
+        JSONObject ako = root.optJSONObject("academyKo"); // 옛 데이터는 칸 없음
+        if (ako != null) for (java.util.Iterator<String> it = ako.keys(); it.hasNext(); ) { String k = it.next(); String v = ako.optString(k, ""); if (!v.isEmpty()) d.academyKo.put(k, v); }
         root = null;
         d.loadRanks(c);
         d.takeDetail(); // 기간만 바꿨으면 조합 상세는 앞 데이터에서 (12-28 사용자)

@@ -1,5 +1,6 @@
 // MyTFT - 통계 데이터 수집기 (원본: FreeWorld TFT)
 // 사용법: node tools/collect.mjs [--periods 3,1,7 | --days 3] [--rank EMERALD+] [--skip-icons] [--no-rank-split]
+//        node tools/collect.mjs --academy-ko  → TFT Academy 글 번역만 (통계 출처에 요청 없음, 앱 assets data.json 의 academyKo 칸만 바꿈)
 // 결과: app/src/main/assets/data.json(가벼운 본 파일) · comps_detail.json(조합 상세), app/src/main/assets/ranks.json(랭크별 통계), app/src/main/assets/icons/*, app/data.properties
 //  + 기간별 통계: tools/raw/periods/data-<N>d.json · ranks-<N>d.json (첫 기간 말고 나머지. 앱에 넣지 않고 publish.mjs 가 올림)
 //  - 기본은 3일(data.json·ranks.json, 예전 앱과 같은 모양) → 1일 → 7일 순서로 차례로 받음 (요청이 몰리지 않게)
@@ -55,10 +56,11 @@ const QUEUE = "1100";
 //  - GitHub Actions: 저장소 Secrets의 FW_SOURCE
 //  - 내 PC: tools/source.local (git에 올리지 않음) 한 줄에 도메인만 적어 둠
 const SRC = (process.env.FW_SOURCE || (fs.existsSync(new URL("./source.local", import.meta.url)) ? fs.readFileSync(new URL("./source.local", import.meta.url), "utf8") : "")).trim();
-if (!SRC) { console.error("FW_SOURCE(데이터 도메인)가 없습니다. 환경 변수나 tools/source.local에 적어 주세요."); process.exit(1); }
+const ACAD_ONLY = args.includes("--academy-ko");
+if (!SRC && !ACAD_ONLY) { console.error("FW_SOURCE(데이터 도메인)가 없습니다. 환경 변수나 tools/source.local에 적어 주세요."); process.exit(1); }
 const SRC_NAME = SRC.split(".")[0];
 // 출력에 출처 주소가 찍히지 않게 가림
-const hide = (m) => String(m).split(SRC).join("(출처)");
+const hide = (m) => (SRC ? String(m).split(SRC).join("(출처)") : String(m));
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const HEAD = { "User-Agent": UA, Origin: `https://www.${SRC}`, Referer: `https://www.${SRC}/`, Accept: "application/json" };
@@ -102,29 +104,72 @@ const koName = (n) => { let r = n || ""; for (const [e, k] of Object.entries(KO_
 const TR_FILE = path.join(ROOT, "tools", "translations.json");
 const trCache = fs.existsSync(TR_FILE) ? JSON.parse(fs.readFileSync(TR_FILE, "utf8")) : {};
 // 영어 게임 용어 → 공식 한글 이름 (번역 전에 바꿔서 챔피언/특성 이름이 정확히 나오게)
-let GAME_TERMS = [];
+let GAME_TERMS = [], SHORT_TERMS = [];
 function setGameTerms(lookup) {
-  const m = new Map();
+  const m = new Map(), sh = new Map();
   for (const arr of [lookup.units, lookup.traits, lookup.items, lookup.augments])
-    for (const x of arr || []) if (x.en_name && x.name && /[가-힣]/.test(x.name) && x.en_name.length >= 3) m.set(x.en_name.toLowerCase(), koName(x.name));
+    // 한국 클라에서도 영어로 나오는 이름(True Damage 등)은 koName 으로 한글 표기가 된 것만 씀
+    //  같은 영어 이름이면 앞의 것(유닛 > 특성 > 아이템 > 증강)을 씀 — 예: Ionic Spark 는 특성 「이온 스파크」(아이템 「이온 충격기」 아님)
+    for (const x of arr || []) {
+      if (!x.en_name || !x.name || !/[가-힣]/.test(koName(x.name))) continue;
+      if (x.en_name.length >= 3) { if (!m.has(x.en_name.toLowerCase())) m.set(x.en_name.toLowerCase(), koName(x.name)); }
+      else if (arr === lookup.units && /^[A-Z][a-z]$/.test(x.en_name)) sh.set(x.en_name, koName(x.name)); // 두 글자 유닛(Vi 등)은 대소문자까지 같을 때만
+    }
   GAME_TERMS = [...m.entries()].sort((a, b) => b[0].length - a[0].length);
+  SHORT_TERMS = [...sh.entries()];
 }
+// 번역 전에 영어 그대로 고쳐 쓰는 말 (번역기가 문장 짜임을 맞추도록 자리표시 대신 쉬운 영어로)
+const PRE_EN = [
+  [/\bslamm(?:ed|ing)\b/gi, "built"], [/\bslams?\b/gi, "build"], [/\bitemiz(?:e|ing)\b/gi, "give items to"], [/\bitemized\b/gi, "given items"],
+  [/\becon(?:omy)? up\b/gi, "save gold"], [/\bhigh[- ]cap\b/gi, "high ceiling"], [/(?<!max[- ]?)\bcaps\b/gi, "completes"], [/(?<!max[- ]?)\bcapped\b/gi, "completed"], [/(?<![Mm]ax[- ]?)\bCap\b(?! [A-Z])/g, "Complete"], [/(?<!max[- ]?)\bcap\b/gi, "complete"],
+  [/\bpush(?:ing)? (?:your )?levels?\b/gi, "level up"], [/\bpush (?:to )?(\d)\b/gi, "level up to $1"], [/\bLevel to (\d)\b/gi, "Reach level $1"],
+  [/\bthe lobby spikes\b/gi, "the lobby gets stronger"],
+];
+// 줄임말·다른 표기 → 게임 자료의 영어 이름 (뒤에서 공식 한글로 바뀜)
+const ALIAS = [
+  [/\bJuggs?\b/g, "Juggernaut"], [/\bVlad(?:dies)?\b/g, "Vladimir"], [/(?<!Dr\. )\bMundo\b/g, "Dr. Mundo"], [/\bRenata\b(?! Glasc)/g, "Renata Glasc"],
+  [/\bGuinsoo(?:'s)?\b(?! ?'?s? Rageblade)/gi, "Guinsoo's Rageblade"], [/(?<!Guinsoo's )\bRageblade\b/gi, "Guinsoo's Rageblade"], [/\bRed-Buff\b/gi, "Red Buff"], [/\bTF\b/g, "Twisted Fate"],
+];
 const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, (c) => "\\" + c);
 // 번역 전에 게임 용어를 자리표시(ZQ0QZ)로 바꿔 번역기가 건드리지 못하게 하고, 끝나면 한글 이름으로 되돌림
 const RULES = [
   [/\bLvl\.?\s*(\d+)\s*re-?roll(ing)?\b/gi, "$1레벨 리롤"], [/\bLvl\.?\s*(\d+)\s*(push|fast)\b/gi, "빠른 $1레벨"],
-  [/\bLvl\.?\s*(\d+)/gi, "레벨 $1"], [/\bre-?roll(ing|s)?\b/gi, "리롤"], [/\bunlocks?\b/gi, "해금"],
+  [/\bLvl\.?\s*(\d+)/gi, "레벨 $1"], [/\bre-?roll(ing|s)?\b/gi, "리롤"], [/\bunlocks?\b(?=\s*:)/gi, "해금"],
   [/\bitems?\b/gi, "아이템"], [/\bemblems?\b/gi, "상징"], [/\bw\/\s*/gi, "+ "],
+  // TFT Academy 글에 자주 나오는 말 (한국 커뮤니티 표현). 번역 캐시에 있는 옛 문장은 그대로라 다른 번역은 안 바뀜
+  [/\bTRUE\s*DMG\b/gi, "트루 데미지"], [/\bHearsteel\b/gi, "하트스틸"],
+  [/\blose[- ]?streak(?:s|ing)?\b/gi, "연패"], [/\bwin[- ]?streak(?:s|ing)?\b/gi, "연승"],
+  [/\bmax[- ]?cap\b/gi, "최종 완성"], [/\bflex\b(?=\s*$)/gi, "유연 덱"], [/\bflex\b/gi, "유연"], [/\bRE\/ROLL\b/g, "리롤"],
+  [/\b([AB])-side\b/g, "$1안"], [/\b(\d)[- ]?Costs?\b/gi, "$1코스트"], [/\bFast\s*(\d)\b/gi, "빠른 $1레벨"], [/\b(\d)\s*-?star\b/gi, "$1성"],
+  [/\bslow[- ]?roll(?:s|ing|ed)?\b/gi, "천천히 리롤"], [/\broll[- ]?downs?\b/gi, "리롤"], [/\bstats?\b/gi, "스탯"], [/\bBIS\b/g, "최적템"],
+  [/\banti-?heal\b/gi, "치유 감소"], [/\bgold\b/gi, "골드"], [/\baugments?\b/gi, "증강"], [/\bcarousel\b/gi, "공동 선택"],
+  [/\bStage\s*(\d)\b/gi, "스테이지 $1"], [/\b(\d)\*/g, "$1성"], [/\becon\b/gi, "경제"], [/\bHP\b/g, "체력"],
+  [/\broll(?:s|ing|ed)?\b/gi, "리롤"], [/\bfront-?line(?:rs?|s)?\b/gi, "앞라인"], [/\bback-?line(?:rs?|s)?\b/gi, "뒷라인"],
+  [/\bcarr(?:y|ies)\b/gi, "캐리"], [/\btanks?\b/gi, "탱커"], [/\bsac(?:rifice)?(?:s|d|ed|ing)?\b/gi, "체력 내주기"],
 ];
 function protect(text) {
   const keep = [];
   let t = text;
+  for (const [re, to] of PRE_EN) t = t.replace(re, to);
+  for (const [re, to] of ALIAS) t = t.replace(re, to);
   for (const [re, to] of RULES) t = t.replace(re, (...m) => { const v = to.replace(/\$(\d)/g, (_, i) => m[+i] || ""); keep.push(v); return "ZQ" + (keep.length - 1) + "QZ"; });
   for (const [en, k] of GAME_TERMS)
-    t = t.replace(new RegExp("(?<![A-Za-z])" + esc(en) + "(?![A-Za-z])", "gi"), () => { keep.push(k); return "ZQ" + (keep.length - 1) + "QZ"; });
+    t = t.replace(new RegExp("(?<![A-Za-z])" + esc(en) + "s?(?![A-Za-z])", "gi"), () => { keep.push(k); return "ZQ" + (keep.length - 1) + "QZ"; }); // 복수형(Arcanists 등)도
+  for (const [en, k] of SHORT_TERMS)
+    t = t.replace(new RegExp("(?<![A-Za-z])" + esc(en) + "(?![A-Za-z])", "g"), () => { keep.push(k); return "ZQ" + (keep.length - 1) + "QZ"; });
   return { t, keep };
 }
-const restore = (t, keep) => t.replace(/ZQ\s*(\d+)\s*QZ/gi, (_, i) => keep[+i] ?? "");
+// 되돌린 이름 바로 뒤 조사를 받침에 맞게 (번역기는 자리표시 뒤 조사를 짐작으로 붙임: 이블린를 → 이블린을)
+const JOSA = [["을", "를"], ["이", "가"], ["은", "는"], ["과", "와"], ["으로", "로"]];
+function josa(word, j) {
+  const c = word.charCodeAt(word.length - 1);
+  if (!j || c < 0xac00 || c > 0xd7a3) return j || "";
+  const jong = (c - 0xac00) % 28, p = JOSA.find((x) => x.includes(j));
+  if (!p) return j;
+  if (p[0] === "으로") return jong === 0 || jong === 8 ? "로" : "으로";
+  return jong ? p[0] : p[1];
+}
+const restore = (t, keep) => t.replace(/ZQ\s*(\d+)\s*QZ(?:(으로|을|를|이|가|은|는|과|와|로)(?![가-힣]))?/gi, (_, i, j) => { const w = keep[+i] ?? ""; return w + josa(w, j); });
 const POST = [["재굴림", "리롤"], ["잠금 해제", "해금"], ["롤다운", "리롤"]];
 async function ko(text) {
   if (!text || !/[A-Za-z]{3,}/.test(text)) return text;
@@ -140,6 +185,42 @@ async function ko(text) {
     if (out) { trCache[text] = out; return out; }
   } catch (e) { console.warn("  번역 실패:", e.message); }
   return restore(pre, keep);
+}
+// ---------- TFT Academy 글 번역 (앱의 TFT Academy 화면용) ----------
+// 앱은 가이드를 폰에서 직접 받고(AcademyComps.java), 영어 글은 이 표 academyKo {영어 원문: 한글} 로 바꿔 보여 줌 (표에 없는 새 글은 영어 그대로)
+//  - 글은 앱과 똑같이 태그를 뺀 모양(AcademyComps.plain)을 열쇠로 씀
+//  - 번역은 ko() 와 같은 캐시(translations.json)를 써서 새로 생긴 글만 실제로 번역함
+//  - 증강 이름: 우리 자료(augs)에 없는 추천 증강은 게임 자료에서 한글 이름을 찾아 {api 이름: 한글} 로 같이 넣음
+const ACAD_API = "https://tftacademy.com/api/tierlist/comps?set=";
+const acadPlain = (s) => String(s || "").replace(/<br\s*\/?>|<\/p>|<\/li>/gi, "\n").replace(/<[^>]+>/g, "")
+  .split("&nbsp;").join(" ").split("&amp;").join("&").split("&lt;").join("<").split("&gt;").join(">").split("&quot;").join("\"").split("&#39;").join("'")
+  .replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+const acadArr = (v) => { if (Array.isArray(v)) return v; if (typeof v === "string" && v.trim().startsWith("[")) try { return JSON.parse(v); } catch { } return []; };
+/** set: 세트 번호, augName(api): 우리 자료에 없는 증강의 한글 이름(없으면 ""), known(api): 우리 자료에 있는 증강인지 */
+async function buildAcademyKo(set, { augName = () => "", known = () => true, log = console.log } = {}) {
+  const r = await fetch(ACAD_API + set, { headers: { "User-Agent": UA, Accept: "application/json" }, signal: AbortSignal.timeout(30e3) });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const guides = ((await r.json()).guides || []).filter((g) => g && g.isPublic !== false && g.compSlug);
+  const texts = new Set(), augs = new Set();
+  for (const g of guides) {
+    for (const t of [g.title, g.augmentsTip, g.style]) { const p = acadPlain(t); if (p) texts.add(p); }
+    const tips = acadArr(g.tips);
+    if (tips.length) for (const t of tips) { const p = acadPlain(typeof t === "string" ? t : t?.tip); if (p) texts.add(p); }
+    else if (typeof g.tips === "string") { const p = acadPlain(g.tips); if (p) texts.add(p); }
+    for (const a of acadArr(g.augments)) { const api = typeof a === "string" ? a : a?.apiName; if (api && !a?.disabled && !known(api)) augs.add(api); }
+  }
+  const out = {};
+  let fresh = 0, fail = 0;
+  for (const t of texts) {
+    const isNew = !trCache[t];
+    await ko(t);
+    // 번역에 성공해 캐시에 든 것만 (실패해 반쯤 영어인 글은 넣지 않고 다음 수집 때 다시)
+    if (trCache[t] && trCache[t] !== t) out[t] = trCache[t]; else if (/[A-Za-z]{3,}/.test(t)) fail++;
+    if (isNew && trCache[t]) { fresh++; await sleep(400); } // 실제로 번역한 것만 간격을 둠
+  }
+  for (const a of augs) { const n = augName(a); if (n && /[가-힣]/.test(n)) out[a] = n; }
+  log(`  TFT Academy 번역: 가이드 ${guides.length}개 · 글 ${texts.size}개 (새로 번역 ${fresh}개, 못 한 것 ${fail}개) · 우리 자료에 없는 증강 ${augs.size}개 중 이름 찾음 ${Object.keys(out).filter((x) => augs.has(x)).length}개`);
+  return out;
 }
 const r2 = (x) => Math.round(x * 100) / 100;
 const r3 = (x) => Math.round(x * 1000) / 1000;
@@ -897,6 +978,12 @@ async function main(DAYS, overlay = false) {
   if (!totalGames || comps.length < MIN_COMPS || liveComps < MIN_COMPS)
     throw new Error(`자료가 비어 보임 (판 수 ${totalGames}, 조합 ${comps.length}개 중 이번 통계 있는 것 ${liveComps}개 — 최소 ${MIN_COMPS}개 필요) – 저장하지 않고 멈춤`);
 
+  // TFT Academy 글 번역 (기본 기간만). 실패해도 칸 없이 계속
+  let academyKoOut = null;
+  if (!overlay) academyKoOut = await buildAcademyKo(SET, {
+    known: (a) => !!augsOut[a], augName: (a) => (augBy[a] ? koName(augBy[a].name) : ""), log: (m) => console.log(hide(m)),
+  }).catch((e) => { console.warn("  TFT Academy 번역 실패 – 빼고 계속:", hide(e.message)); return null; });
+
   const date = RUN_DATE;
   const out = {
     // reused: 이번에 못 받아 직전 발행본에서 이어 쓴 칸 (없으면 칸 없음)
@@ -910,6 +997,7 @@ async function main(DAYS, overlay = false) {
     ...(unitDistOut ? { unitDist: { rank: RANK_LABEL, days: +DAYS } } : {}),
     ...(earlyOut ? { earlyComps: earlyOut } : {}),
     ...(patchNotesOut ? { patchNotes: patchNotesOut } : {}),
+    ...(academyKoOut && Object.keys(academyKoOut).length ? { academyKo: academyKoOut } : {}),
   };
   fs.writeFileSync(TR_FILE, JSON.stringify(trCache, null, 1));
   const DATA_FILE = overlay ? path.join(PERIOD_DIR, `data-${DAYS}d.json`) : path.join(ASSETS, "data.json");
@@ -1028,7 +1116,33 @@ async function detectLive(days) {
   throw new Error(`라이브 세트를 정하지 못함 (${r.why}, 직전 세트 ${prev}) – 저장·발행하지 않고 멈춤 (지난 판 그대로)`);
 }
 
+/**
+ * --academy-ko: TFT Academy 글 번역만 (통계 출처에는 요청하지 않음). 게임 용어는 지난 수집의 tools/raw/lookup.json,
+ * 세트는 앱 assets data.json 의 meta.set 을 씀. translations.json 을 갱신하고 assets data.json 에 academyKo 칸만 넣음 (나머지 칸·모양 그대로)
+ */
+async function academyOnly() {
+  const DATA_FILE = path.join(ASSETS, "data.json");
+  const raw = fs.readFileSync(DATA_FILE, "utf8");
+  const data = JSON.parse(raw);
+  if (JSON.stringify(data) !== raw.replace(/\r?\n$/, "")) throw new Error("data.json 이 한 줄 모양이 아님 – 모양이 바뀔 수 있어 멈춤");
+  const set = setNum(data.meta?.set);
+  if (!set) throw new Error("data.json 에서 세트를 찾지 못함");
+  KO_NAMES = (await loadSeason(set)).mod.koNames || {};
+  const lookup = JSON.parse(fs.readFileSync(path.join(RAW, "lookup.json"), "utf8"));
+  setGameTerms(lookup);
+  const augBy = Object.fromEntries((lookup.augments || []).map((a) => [a.apiName, a]));
+  const ak = await buildAcademyKo(set, { known: (a) => !!data.augs?.[a], augName: (a) => (augBy[a] ? koName(augBy[a].name) : "") });
+  const crlf = fs.existsSync(TR_FILE) && fs.readFileSync(TR_FILE, "utf8").includes("\r\n"); // 내 PC 파일의 줄 끝 그대로
+  const tr = JSON.stringify(trCache, null, 1);
+  fs.writeFileSync(TR_FILE, crlf ? tr.replace(/\n/g, "\r\n") : tr);
+  delete data.academyKo;
+  if (Object.keys(ak).length) data.academyKo = ak;
+  fs.writeFileSync(DATA_FILE, JSON.stringify(data) + (raw.endsWith("\n") ? "\n" : ""));
+  console.log(`  assets data.json 에 academyKo ${Object.keys(ak).length}개 넣음`);
+}
+
 (async () => {
+  if (ACAD_ONLY) { try { await academyOnly(); } catch (e) { console.error("TFT Academy 번역 실패:", hide(e.message)); process.exit(1); } return; }
   const t0 = Date.now();
   const [base, ...rest] = PERIODS;
   // 지난번 기간별 파일은 먼저 지움 (이번에 못 받은 기간이 옛 날짜로 올라가지 않게)

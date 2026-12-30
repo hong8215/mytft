@@ -1056,7 +1056,7 @@ final class ValueUp {
         hd.addView(Ui.line(ctx, "  캐리·서브캐리 그대로 · 탱커는 탱커로 · 특성 단계 유지", 10.5f, Ui.TX3, false));
         box.addView(hd);
         int shown = 0;
-        for (int i = 0; i < list.size() && i < 4; i++) {
+        for (int i = 0; i < list.size() && shown < 3; i++) { // 상징 3개까지·상징마다 한 줄 (12-30 사용자 「너무 길어」)
             Data.Emb e = list.get(i);
             if (c.emblems != null && Arrays.asList(c.emblems).contains(e.item)) continue; // 조합이 원래 단 상징
             Res r = cardCompute(p.data, c, Collections.singletonList(e.item));
@@ -1076,7 +1076,6 @@ final class ValueUp {
             row.addView(Ui.text(ctx, lineText(p, l, true), 12, Ui.TX, false), Ui.margins(Ui.lpw(0, -2, 1), 6, 0, 0, 0));
             box.addView(row, Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
             shown++;
-            if (!r.levelUp.isEmpty()) { box.addView(levelRow(p, r.levelUp.get(r.levelUp.size() - 1), stars(c), e.item), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0)); shown++; }
         }
         return shown == 0 ? null : box;
     }

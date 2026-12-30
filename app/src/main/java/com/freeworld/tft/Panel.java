@@ -2787,7 +2787,14 @@ final class Panel {
             View sep = new View(ctx); sep.setBackgroundColor(Ui.LN);
             detailTabs.addView(sep, Ui.margins(Ui.lp(Math.max(1, Ui.dp(1)), Ui.dp(20)), 0, 0, 2, 0));
         }
-        if (academyOn(c) != null) return; // Academy 화면에는 아래 탭이 없음
+        if (academyOn(c) != null) {
+            // Academy 화면에는 아래 탭이 없음 — 탭 줄 높이는 통계와 같게(안 보이는 탭 하나), 그래야 배치판이 같은 자리에 (12-30 사용자)
+            TextView ph = Ui.line(ctx, "선택지", 12.5f, Ui.TX2, false);
+            ph.setPadding(Ui.dp(10), Ui.dp(7), Ui.dp(10), Ui.dp(9));
+            ph.setVisibility(View.INVISIBLE);
+            detailTabs.addView(ph);
+            return;
+        }
         for (String[] t : ts) {
             boolean on = t[0].equals(Prefs.tab);
             TextView tv = Ui.line(ctx, t[1], 12.5f, on ? Ui.AC : Ui.TX2, on);
@@ -3193,7 +3200,7 @@ final class Panel {
         // 배치 (고정) — 머리줄은 fillBoard 와 같은 모양, 누르면 원문
         LinearLayout boardBox = Ui.col(ctx);
         boardBox.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView hd = Ui.line(ctx, "배치 · TFT Academy · " + acadKo(g.title) + " · 원문 ↗", 11, Ui.AC, true);
+        TextView hd = Ui.line(ctx, "배치 · TFT Academy · " + g.title + " · 원문 ↗", 11, Ui.AC, true);
         hd.setGravity(Gravity.CENTER);
         hd.setSingleLine(true);
         hd.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -3251,7 +3258,7 @@ final class Panel {
             cd.addView(r, Ui.lp(-1, -2));
         }
         if (!g.flex.isEmpty()) {
-            LinearLayout cd = card(left, "유연 유닛", "상황에 따라 넣거나 바꾸는 유닛");
+            LinearLayout cd = card(left, "교체 유닛", "상황에 따라 바꿔 넣는 유닛");
             for (AcademyComps.Flex fx : g.flex) {
                 if (!data.units.containsKey(fx.api)) continue;
                 LinearLayout r = Ui.row(ctx);
@@ -3413,10 +3420,14 @@ final class Panel {
         top.addView(Ui.badge(ctx, g.tier == null || g.tier.isEmpty() ? "-" : g.tier));
         LinearLayout nc = Ui.col(ctx);
         nc.setPadding(Ui.dp(9), 0, Ui.dp(6), 0);
-        TextView nm = Ui.line(ctx, acadKo(g.title), 15, Ui.TX, true);
+        TextView nm = Ui.line(ctx, g.title, 15, Ui.TX, true);
         nm.setSingleLine(true);
         nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        nc.addView(nm);
+        LinearLayout nr = Ui.row(ctx);
+        nr.setGravity(Gravity.CENTER_VERTICAL);
+        nr.addView(nm, Ui.lpw(0, -2, 1));
+        if (c != null) nr.addView(Ui.tag(ctx, "통계 " + c.tier, Ui.tierColor(c.tier)), Ui.margins(Ui.lp(-2, -2), 6, 0, 0, 0)); // 통계 목록의 「Academy S」와 짝 (12-30 사용자)
+        nc.addView(nr);
         String sty = acadKo(g.style);
         TextView os = Ui.line(ctx, (c != null ? "우리 조합: " + c.name : "TFT Academy 전용") + (sty.isEmpty() ? "" : " · " + sty), 11, Ui.TX3, false);
         os.setSingleLine(true);
@@ -3459,7 +3470,7 @@ final class Panel {
         h.addView(Ui.badge(ctx, g.tier == null || g.tier.isEmpty() ? "-" : g.tier));
         LinearLayout nc = Ui.col(ctx);
         nc.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
-        TextView nm = Ui.line(ctx, acadKo(g.title), 15, Ui.TX, true);
+        TextView nm = Ui.line(ctx, g.title, 15, Ui.TX, true);
         nm.setSingleLine(true);
         nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
         nc.addView(nm);

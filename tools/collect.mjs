@@ -124,6 +124,9 @@ const PRE_EN = [
   [/\becon(?:omy)? up\b/gi, "save gold"], [/\bhigh[- ]cap\b/gi, "high ceiling"], [/(?<!max[- ]?)\bcaps\b/gi, "completes"], [/(?<!max[- ]?)\bcapped\b/gi, "completed"], [/(?<![Mm]ax[- ]?)\bCap\b(?! [A-Z])/g, "Complete"], [/(?<!max[- ]?)\bcap\b/gi, "complete"],
   [/\bpush(?:ing)? (?:your )?levels?\b/gi, "level up"], [/\bpush (?:to )?(\d)\b/gi, "level up to $1"], [/\bLevel to (\d)\b/gi, "Reach level $1"],
   [/\bthe lobby spikes\b/gi, "the lobby gets stronger"],
+  // flex: 「유연」으로 옮기면 어색해서(12-30 사용자) 뜻대로 풀어 씀 — 바꿔 넣기·자유 자리
+  [/\b(is|are) (?:very )?flexible\b/gi, "$1 interchangeable"], [/\bflexibly\b/gi, "freely"], [/\bflex(?:ible)? (spots?|slots?)\b/gi, "free $1"],
+  [/\bflex(?:ing)? in\b/gi, "add in"], [/\bflex unit\b/gi, "swap unit"], [/\bflex\b/gi, "swap in"],
 ];
 // 줄임말·다른 표기 → 게임 자료의 영어 이름 (뒤에서 공식 한글로 바뀜)
 const ALIAS = [
@@ -139,7 +142,7 @@ const RULES = [
   // TFT Academy 글에 자주 나오는 말 (한국 커뮤니티 표현). 번역 캐시에 있는 옛 문장은 그대로라 다른 번역은 안 바뀜
   [/\bTRUE\s*DMG\b/gi, "트루 데미지"], [/\bHearsteel\b/gi, "하트스틸"],
   [/\blose[- ]?streak(?:s|ing)?\b/gi, "연패"], [/\bwin[- ]?streak(?:s|ing)?\b/gi, "연승"],
-  [/\bmax[- ]?cap\b/gi, "최종 완성"], [/\bflex\b(?=\s*$)/gi, "유연 덱"], [/\bflex\b/gi, "유연"], [/\bRE\/ROLL\b/g, "리롤"],
+  [/\bmax[- ]?cap\b/gi, "최종 완성"], [/\bRE\/ROLL\b/g, "리롤"],
   [/\b([AB])-side\b/g, "$1안"], [/\b(\d)[- ]?Costs?\b/gi, "$1코스트"], [/\bFast\s*(\d)\b/gi, "빠른 $1레벨"], [/\b(\d)\s*-?star\b/gi, "$1성"],
   [/\bslow[- ]?roll(?:s|ing|ed)?\b/gi, "천천히 리롤"], [/\broll[- ]?downs?\b/gi, "리롤"], [/\bstats?\b/gi, "스탯"], [/\bBIS\b/g, "최적템"],
   [/\banti-?heal\b/gi, "치유 감소"], [/\bgold\b/gi, "골드"], [/\baugments?\b/gi, "증강"], [/\bcarousel\b/gi, "공동 선택"],
@@ -170,7 +173,7 @@ function josa(word, j) {
   return jong ? p[0] : p[1];
 }
 const restore = (t, keep) => t.replace(/ZQ\s*(\d+)\s*QZ(?:(으로|을|를|이|가|은|는|과|와|로)(?![가-힣]))?/gi, (_, i, j) => { const w = keep[+i] ?? ""; return w + josa(w, j); });
-const POST = [["재굴림", "리롤"], ["잠금 해제", "해금"], ["롤다운", "리롤"]];
+const POST = [["스왑 유닛", "교체 유닛"], ["상호 교환 가능합니다", "바꿔 넣어도 됩니다"], ["상호 교환이 가능하므로", "바꿔 넣어도 되므로"], ["상호 교환이 가능합니다", "바꿔 넣어도 됩니다"], ["재굴림", "리롤"], ["잠금 해제", "해금"], ["롤다운", "리롤"]];
 async function ko(text) {
   if (!text || !/[A-Za-z]{3,}/.test(text)) return text;
   if (trCache[text]) return trCache[text];
@@ -203,7 +206,8 @@ async function buildAcademyKo(set, { augName = () => "", known = () => true, log
   const guides = ((await r.json()).guides || []).filter((g) => g && g.isPublic !== false && g.compSlug);
   const texts = new Set(), augs = new Set();
   for (const g of guides) {
-    for (const t of [g.title, g.augmentsTip, g.style]) { const p = acadPlain(t); if (p) texts.add(p); }
+    // 제목은 영어 그대로 보여 줌(12-30 사용자) — 번역은 팁·스타일만
+    for (const t of [g.augmentsTip, g.style]) { const p = acadPlain(t); if (p) texts.add(p); }
     const tips = acadArr(g.tips);
     if (tips.length) for (const t of tips) { const p = acadPlain(typeof t === "string" ? t : t?.tip); if (p) texts.add(p); }
     else if (typeof g.tips === "string") { const p = acadPlain(g.tips); if (p) texts.add(p); }

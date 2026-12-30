@@ -274,8 +274,19 @@ final class Widgets {
             return null;
         }
 
+        /** 유닛 → 아이템(최대 3개) — 육각형 아래쪽에 작은 아이콘으로 (12-30 사용자, 출처별 탭) */
+        Map<String, String[]> items;
+        /** 정해진 자리(데이터 칸 1~28 → 유닛). 있으면 선호 칸(pos) 대신 이 자리에 그대로 놓음 (TFT Academy 배치) */
+        Map<Integer, String> fixed;
+
         void set(Data d, String[] u, Map<String, int[]> p, Set<String> s) {
-            data = d; units = u == null ? new String[0] : u; pos = p; stars = s;
+            data = d; units = u == null ? new String[0] : u; pos = p; stars = s; fixed = null;
+            invalidate();
+        }
+
+        /** 정해진 자리 그대로 놓기 (cells: 데이터 칸 → 유닛) */
+        void setFixed(Data d, Map<Integer, String> cells, Set<String> s) {
+            data = d; units = new String[0]; pos = null; stars = s; fixed = cells;
             invalidate();
         }
 
@@ -316,8 +327,8 @@ final class Widgets {
         @Override protected void onDraw(Canvas c) {
             if (hex[0] == null) return;
             // 유닛마다 선호 칸 중 비어 있는 첫 칸에 배치
-            Map<Integer, String> at = new HashMap<>();
-            for (String u : units) {
+            Map<Integer, String> at = fixed != null ? fixed : new HashMap<>();
+            if (fixed == null) for (String u : units) {
                 int[] cells = pos == null ? null : pos.get(u);
                 if (cells == null) continue;
                 for (int cl : cells) if (!at.containsKey(cl)) { at.put(cl, u); break; }
@@ -341,13 +352,16 @@ final class Widgets {
                     c.drawBitmap(b, src, r, bmp);
                 }
                 // 이름: 육각형 아래쪽 안에 어두운 띠를 깔고 작게 (육각형 줄이 겹쳐 바깥 아래에는 자리가 없음)
+                // 아이템 아이콘이 있으면 띠를 아이콘 위로 올림
                 if (du != null && du.name != null) {
                     float nh = Math.min(Ui.dp(10), box[y].height() * 0.28f);
+                    float lift = hasItems(u) ? itemSize(y) * 0.6f : 0;
+                    float bot = box[y].bottom - lift;
                     fill.setColor(0xB0101114);
-                    c.drawRect(box[y].left, box[y].bottom - nh * 1.55f, box[y].right, box[y].bottom, fill);
+                    c.drawRect(box[y].left, bot - nh * 1.55f, box[y].right, bot, fill);
                     txt.setColor(0xFFFFFFFF); txt.setTextSize(nh); txt.setTextAlign(Paint.Align.CENTER);
                     CharSequence s = TextUtils.ellipsize(du.name, txt, box[y].width() - Ui.dp(2), TextUtils.TruncateAt.END);
-                    c.drawText(s, 0, s.length(), box[y].centerX(), box[y].bottom - nh * 0.55f, txt);
+                    c.drawText(s, 0, s.length(), box[y].centerX(), bot - nh * 0.55f, txt);
                 }
                 c.restore();
                 stroke.setColor(du == null ? Ui.LN : Ui.costColor(du.cost));
@@ -358,7 +372,29 @@ final class Widgets {
                     c.drawText("★★★", box[y].centerX(), box[y].top + Ui.dp(1), txt);
                 }
             }
+            // 아이템 아이콘: 육각형 아래 끝에 걸쳐 작게 3개 (아랫줄 육각형에 가리지 않게 모든 칸을 그린 뒤 한 번 더)
+            if (items != null) for (Map.Entry<Integer, String> e : shownAt.entrySet()) {
+                String[] its = items.get(e.getValue());
+                if (its == null || its.length == 0) continue;
+                int y = e.getKey();
+                float s = itemSize(y), g = Ui.dp(1);
+                int n = Math.min(3, its.length);
+                float x0 = box[y].centerX() - (n * s + (n - 1) * g) / 2, top = box[y].bottom - s * 0.7f;
+                for (int i = 0; i < n; i++) {
+                    r.set(x0 + i * (s + g), top, x0 + i * (s + g) + s, top + s);
+                    fill.setColor(0xFF101114);
+                    c.drawRect(r.left - g * 0.6f, r.top - g * 0.6f, r.right + g * 0.6f, r.bottom + g * 0.6f, fill); // 얇은 어두운 테두리
+                    Bitmap ib = Icons.get('i', its[i]);
+                    if (ib != null) { src.set(0, 0, ib.getWidth(), ib.getHeight()); c.drawBitmap(ib, src, r, bmp); }
+                    else { fill.setColor(Ui.BG3); c.drawRect(r, fill); }
+                }
+            }
         }
+
+        private boolean hasItems(String u) { String[] its = items == null ? null : items.get(u); return its != null && its.length > 0; }
+
+        /** 아이템 아이콘 한 변: 육각형 폭의 30% (3개가 한 칸 폭에 들어감), 최대 11dp */
+        private float itemSize(int y) { return Math.min(box[y].width() * 0.3f, Ui.dp(11)); }
     }
 
     /** 자식 뷰를 가로로 놓고 넘치면 줄을 바꿉니다 (칩 묶음용). */

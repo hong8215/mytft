@@ -371,6 +371,7 @@ final class Panel {
         if (InfoFeature.ID.equals(Prefs.mode) && !InfoFeature.available(data)) Prefs.mode = "meta"; // info 칸이 없는 옛 데이터
         if (ChangesFeature.ID.equals(Prefs.mode) && !ChangesFeature.available(data)) Prefs.mode = "meta"; // delta 칸이 없는 옛 데이터
         if ("detail".equals(Prefs.screen) && Prefs.compId != null && data.byId.containsKey(Prefs.compId)) renderDetail();
+        else if (ACAD_SCREEN.equals(Prefs.screen) && AcademyComps.bySlug(academySet(), Prefs.compId) != null) renderAcademyGuide(); // 짝 없는 TFT Academy 조합 (12-30 사용자)
         else if (CollabFeature.ID.equals(Prefs.screen) && collab.hasDetail()) collab.renderDetail();
         else if ("unit".equals(Prefs.screen) && Prefs.unitPick != null && data.units.containsKey(Prefs.unitPick)) renderUnit();
         else if (ItemAugFeature.ITEM.equals(Prefs.screen) && itemAug.hasItem()) itemAug.renderItem();
@@ -779,6 +780,7 @@ final class Panel {
         if (InfoFeature.ID.equals(Prefs.mode)) { info.renderList(v); return; }
         if (ChangesFeature.ID.equals(Prefs.mode)) { changes.renderList(v); return; }
         if (LeaderboardFeature.ID.equals(Prefs.mode)) { leaderboard.renderList(v); return; }
+        if (acadMode) { renderAcademyList(v); return; } // 「TFT Academy」를 고른 조합 목록 (12-30 사용자)
 
         // 검색창
         LinearLayout sb = Ui.row(ctx);
@@ -864,6 +866,9 @@ final class Panel {
         boolean earlyMode = "early".equals(Prefs.filter);
         earlyRefresh = null;
         filterChips.clear();
+        fr.addView(srcSwitch(false), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0)); // 「통계 / TFT Academy」 (12-30 사용자)
+        View srcSep = new View(ctx); srcSep.setBackgroundColor(Ui.LN);
+        fr.addView(srcSep, Ui.margins(Ui.lp(Math.max(1, Ui.dp(1)), Ui.dp(20)), 4, 0, 9, 0));
         String[][] fs = earlyOn ? new String[][]{{"all", "전체"}, {"reroll", "리롤"}, {"fast", "빠른 레벨업"}, {"early", "초반"}, {"pinned", "📌 고정됨"}}
                 : new String[][]{{"all", "전체"}, {"reroll", "리롤"}, {"fast", "빠른 레벨업"}, {"pinned", "📌 고정됨"}};
         for (String[] f : fs) {
@@ -1295,12 +1300,24 @@ final class Panel {
         loadAcademyTiers();
     }
 
-    /** 조합 목록의 「Academy S」 배지용: 받아 둔 게 없으면 뒤에서 받고 끝나면 목록만 다시 그림 (6시간 보관, 1분 안 실패는 다시 안 받음) (12-30 사용자) */
+    /** 조합 목록의 「Academy S」 배지용: 받아 둔 게 없으면 뒤에서 받고 끝나면 지금 화면을 고침 (6시간 보관, 1분 안 실패는 다시 안 받음) (12-30 사용자) */
     private void loadAcademyTiers() {
         int set = academySet();
-        if (set <= 0 || AcademyComps.cached(set) != null || AcademyComps.loading(set) || AcademyComps.recentlyFailed(set)) return;
-        AcademyComps.load(ctx.getApplicationContext(), set, () -> { if (adapter != null) adapter.notifyDataSetChanged(); });
+        if (set <= 0 || AcademyComps.cached(set) != null || AcademyComps.recentlyFailed(set)) return;
+        AcademyComps.load(ctx.getApplicationContext(), set, academyDone); // 받는 중이면 끝날 때 같이 불림
     }
+
+    /** TFT Academy 자료를 다 받았을 때(성공·실패): Academy 목록·조합 상세·Academy 상세는 다시 그리고, 통계 목록은 배지만 고침 */
+    private final Runnable academyDone = () -> {
+        if (root == null || data == null) return;
+        boolean listHere = "list".equals(Prefs.screen) && "meta".equals(Prefs.mode);
+        if ((listHere && acadMode) || "detail".equals(Prefs.screen) || ACAD_SCREEN.equals(Prefs.screen)) render();
+        else if (listHere && adapter != null) {
+            adapter.notifyDataSetChanged();
+            TextView ac = this.srcAcadChip; // 필터 줄 「TFT Academy 받는 중…」 단추 글자만 고침 (검색 중일 수 있어 화면은 다시 안 그림)
+            if (ac != null) { int set = academySet(); boolean ok = AcademyComps.cached(set) != null; Ui.chipStyle(ac, ok ? "TFT Academy" : "TFT Academy · 다시", false); ac.setAlpha(1f); if (!ok) ac.setTextColor(Ui.AC); }
+        }
+    };
 
     /** 짝인 TFT Academy 가이드의 등급 태그 (받아 둔 게 없거나 짝이 없으면 null) */
     private View academyTierTag(Data.Comp c) {
@@ -2658,7 +2675,9 @@ final class Panel {
         // 최종 덱 (별·아이템 포함) + 통계
         LinearLayout deck = wide ? Ui.row(ctx) : Ui.col(ctx);
         deck.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(6));
-        Widgets.IconRow dk = Widgets.units(ctx, data, c.units, 30, true, stars, c, null);
+        AcademyComps.Match acad = academyOn(c);
+        // 「TFT Academy」면 그 가이드의 최종 구성(아이템·★3)으로 (12-30 사용자)
+        Widgets.IconRow dk = acad != null ? academyUnitsRow(acad.g.units, 30, true) : Widgets.units(ctx, data, c.units, 30, true, stars, c, null);
         dk.tap = itemAug.nav; // 챔피언 → 유닛 화면, 아래 작은 아이템 → 아이템 상세
         deck.addView(dk, wide ? Ui.lpw(0, -2, 1) : Ui.lp(-1, -2));
         LinearLayout st = Ui.row(ctx);
@@ -2716,7 +2735,8 @@ final class Panel {
 
     /** 머리줄·덱 모양을 바꾸는 것들: 조합·고정 여부·패널 크기·랭크·기간·테마·글자 크기 (drawnKey) · 데이터 */
     private String detailShellKey(Data.Comp c) {
-        return c.id + "|" + Prefs.pins.contains(c.id) + "|" + widthDp + "|" + heightDp + "|" + drawnKey + "|" + System.identityHashCode(data);
+        AcademyComps.Match am = academyOn(c); // 출처(통계 / TFT Academy)가 바뀌면 덱 줄이 바뀜
+        return c.id + "|" + Prefs.pins.contains(c.id) + "|" + widthDp + "|" + heightDp + "|" + drawnKey + "|" + System.identityHashCode(data) + "|" + (am == null ? "-" : am.g.slug);
     }
 
     /** 지금 붙어 있는 조합 상세 틀을 그대로 쓸 수 있으면 탭·내용만 다시 그리고 true */
@@ -2738,6 +2758,16 @@ final class Panel {
         if (!valid) Prefs.tab = "options";
         detailTabs.removeAllViews();
         detailTabSel = null;
+        // 맨 앞 「통계 / TFT Academy」 전환: 짝이 있는 조합에만 (받는 중·실패일 때는 흐린 단추·다시 받기로) (12-30 사용자)
+        loadAcademyTiers();
+        int aset = academySet();
+        boolean noList = AcademyComps.cached(aset) == null;
+        if (academyMatch(c) != null || (aset > 0 && noList && (AcademyComps.loading(aset) || AcademyComps.recentlyFailed(aset)))) {
+            detailTabs.addView(srcSwitch(true), Ui.margins(Ui.lp(-2, -2), 6, 0, 6, 0));
+            View sep = new View(ctx); sep.setBackgroundColor(Ui.LN);
+            detailTabs.addView(sep, Ui.margins(Ui.lp(Math.max(1, Ui.dp(1)), Ui.dp(20)), 0, 0, 2, 0));
+        }
+        if (academyOn(c) != null) return; // Academy 화면에는 아래 탭이 없음
         for (String[] t : ts) {
             boolean on = t[0].equals(Prefs.tab);
             TextView tv = Ui.line(ctx, t[1], 12.5f, on ? Ui.AC : Ui.TX2, on);
@@ -2750,6 +2780,13 @@ final class Panel {
 
     /** 탭 내용. old = 같은 탭을 다시 그릴 때 앞의 내용 (스크롤 위치를 이어 받음 — 예전엔 탭 안에서 고르면 맨 위로 튐) */
     private void drawDetailBody(Data.Comp c, View old) {
+        AcademyComps.Match am = academyOn(c);
+        if (am != null) { // 「TFT Academy」: 탭 대신 Academy 화면 (12-30 사용자)
+            detailBody.removeAllViews();
+            detailBody.addView(academyView(am.g), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            detailBodyTab = "academy";
+            return;
+        }
         View body;
         switch (Prefs.tab) {
             case "items": body = tabItems(c); break;
@@ -2981,40 +3018,17 @@ final class Panel {
         return two;
     }
 
-    // ---- 배치판 출처 탭: 통계 / TFT Academy (12-30 사용자) ----
-    /** 0 = 통계(선호 칸 + 가장 많이 쓴 아이템), 1 = TFT Academy(그 가이드의 최종 배치·아이템·★3). 조합을 바꿔도 유지 */
-    private static int boardSrc = 0;
-
-    /** 배치 칸을 (다시) 채움: 머리줄(「배치」 + 탭) · 출처 줄 한 줄 · 배치판. 탭을 바꿔도 줄 수가 같아 높이가 그대로 */
+    /** 배치 칸을 채움: 머리줄 한 줄 · 배치판 (통계 선호 칸 + 가장 많이 쓴 아이템). 출처 전환은 상세 탭 줄 맨 앞 단추로 (12-30 사용자) */
     private void fillBoard(LinearLayout box, Data.Comp c, String[] units, Set<String> stars) {
         box.removeAllViews();
-        LinearLayout hd = Ui.row(ctx);
+        TextView hd = Ui.line(ctx, "배치 · 통계 선호 칸 · 가장 많이 쓴 아이템", 11, Ui.TX2, true);
         hd.setGravity(Gravity.CENTER);
-        hd.setPadding(0, Ui.dp(6), 0, Ui.dp(2));
-        hd.addView(Ui.line(ctx, "배치", 11.5f, Ui.TX2, true), Ui.margins(Ui.lp(-2, -2), 0, 0, 8, 0));
-        String[] names = {"통계", "TFT Academy"};
-        for (int i = 0; i < names.length; i++) {
-            final int k = i;
-            TextView ch = Ui.chip(ctx, names[i], boardSrc == i);
-            ch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            ch.setPadding(Ui.dp(9), Ui.dp(3), Ui.dp(9), Ui.dp(3));
-            ch.setOnClickListener(x -> { if (boardSrc == k) return; boardSrc = k; fillBoard(box, c, units, stars); });
-            hd.addView(ch, Ui.margins(Ui.lp(-2, -2), 0, 0, i < names.length - 1 ? 5 : 0, 0));
-        }
+        hd.setSingleLine(true);
+        hd.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        hd.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(2));
         box.addView(hd, Ui.lp(-1, -2));
-        TextView sub = Ui.line(ctx, "", 10.5f, Ui.TX3, false);
-        sub.setGravity(Gravity.CENTER);
-        sub.setSingleLine(true);
-        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        sub.setPadding(Ui.dp(6), 0, Ui.dp(6), Ui.dp(1));
         Widgets.Board b = boardView(units, c.pos, stars);
-        if (boardSrc == 0) {
-            sub.setText("통계 배치 · 가장 많이 쓴 아이템");
-            b.items = statItems(c);
-        } else {
-            academyBoard(box, sub, b, c, units, stars);
-        }
-        box.addView(sub, Ui.lp(-1, -2));
+        b.items = statItems(c);
         box.addView(b, Ui.lp(-1, -2));
     }
 
@@ -3044,41 +3058,371 @@ final class Panel {
         return AcademyComps.match(data, c, AcademyComps.cached(academySet()));
     }
 
-    /** TFT Academy 탭: 자료가 없으면 받기 시작(탭을 누른 뒤에만), 받는 중·실패·짝 없음은 출처 줄에 쓰고 판은 비워 둠 */
-    private void academyBoard(LinearLayout box, TextView sub, Widgets.Board b, Data.Comp c, String[] units, Set<String> stars) {
-        b.setFixed(data, new HashMap<>(), null);
+    // ---- 출처 전환: 통계 / TFT Academy (조합 목록·조합 상세 같은 설정, 12-30 사용자) ----
+    /** 짝 없는 TFT Academy 조합 상세 화면 이름 (Prefs.compId 에 그 가이드의 주소 끝부분) */
+    static final String ACAD_SCREEN = "academy";
+    /** false = 통계(예전 화면), true = TFT Academy. 앱을 켜 둔 동안 기억 */
+    private static boolean acadMode = false;
+    private static int acadListY = 0;
+    private static String acadInfoKey = "";
+    private static int acadInfoY = 0;
+    /** 공략 팁 펼침 */
+    private static boolean acadTipsOpen = false;
+    /** 조합 목록 필터 줄의 「TFT Academy」 단추 (다 받으면 글자만 고침) */
+    private TextView srcAcadChip;
+
+    /** 「TFT Academy」를 골랐고 이 조합에 짝이 있으면 그 짝 (아니면 null → 통계 화면) */
+    private AcademyComps.Match academyOn(Data.Comp c) {
+        return acadMode ? academyMatch(c) : null;
+    }
+
+    /** 「통계 / TFT Academy」 단추 둘. 받는 중이면 Academy 흐리게 「받는 중」, 실패면 「다시」(누르면 다시 받음). small = 상세 탭 줄용 작은 단추 */
+    private View srcSwitch(boolean small) {
+        LinearLayout r = Ui.row(ctx);
+        r.setGravity(Gravity.CENTER_VERTICAL);
         int set = academySet();
-        List<AcademyComps.Guide> gs = AcademyComps.cached(set);
-        Runnable reload = () -> { if (box.isAttachedToWindow() && boardSrc == 1) fillBoard(box, c, units, stars); };
-        if (gs == null) {
-            if (set <= 0) { sub.setText("TFT Academy 배치를 불러올 수 없습니다"); return; }
-            if (AcademyComps.recentlyFailed(set) && !AcademyComps.loading(set)) {
-                sub.setText("TFT Academy 배치를 받지 못했습니다 · 눌러서 다시");
-                sub.setTextColor(Ui.AC);
-                sub.setOnClickListener(x -> { AcademyComps.load(ctx.getApplicationContext(), set, reload); sub.setText("TFT Academy 배치 받는 중…"); sub.setTextColor(Ui.TX3); sub.setOnClickListener(null); });
-                return;
+        boolean ready = AcademyComps.cached(set) != null;
+        boolean loading = !ready && AcademyComps.loading(set);
+        boolean failed = !ready && !loading && AcademyComps.recentlyFailed(set);
+        TextView st = Ui.chip(ctx, "통계", !acadMode || !ready);
+        TextView ac = Ui.chip(ctx, loading ? "TFT Academy 받는 중…" : failed ? "TFT Academy · 다시" : "TFT Academy", acadMode && ready);
+        for (TextView t : new TextView[]{st, ac}) if (small) { t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); t.setPadding(Ui.dp(9), Ui.dp(3), Ui.dp(9), Ui.dp(3)); }
+        if (!small) srcAcadChip = ac;
+        if (loading) ac.setAlpha(0.5f);
+        if (failed) ac.setTextColor(Ui.AC);
+        st.setOnClickListener(x -> { if (!acadMode) return; acadMode = false; render(); });
+        ac.setOnClickListener(x -> {
+            if (AcademyComps.loading(set)) return;
+            if (acadMode && AcademyComps.cached(set) != null) return;
+            acadMode = true;
+            if (AcademyComps.cached(set) == null && set > 0) AcademyComps.load(ctx.getApplicationContext(), set, academyDone); // 실패 뒤 누르면 1분 안이라도 다시
+            render();
+        });
+        r.addView(st, Ui.margins(Ui.lp(-2, -2), 0, 0, 5, 0));
+        r.addView(ac, Ui.lp(-2, -2));
+        return r;
+    }
+
+    /** Academy 유닛 목록 → 아이콘 줄 (아이템·★3 포함, 앱 자료에 없는 유닛은 뺌). 누르면 유닛·아이템 화면 */
+    private Widgets.IconRow academyUnitsRow(List<AcademyComps.Unit> us, float size, boolean labels) {
+        Widgets.IconRow row = new Widgets.IconRow(ctx, size, labels);
+        row.oneLine = true;
+        Set<String> three = new HashSet<>();
+        for (AcademyComps.Unit u : us) if (u.stars >= 3) three.add(u.api);
+        for (AcademyComps.Unit u : us) {
+            if (!data.units.containsKey(u.api)) continue;
+            Widgets.IconRow.E e = Widgets.unitEntry(data, u.api, three, null, null);
+            if (u.items != null && u.items.length > 0) {
+                e.items = new Bitmap[u.items.length];
+                for (int k = 0; k < u.items.length; k++) e.items[k] = Icons.get('i', u.items[k]);
+                e.itemApis = u.items;
             }
-            sub.setText("TFT Academy 배치 받는 중…");
-            AcademyComps.load(ctx.getApplicationContext(), set, reload);
-            return;
+            row.es.add(e);
         }
-        AcademyComps.Match m = AcademyComps.match(data, c, gs);
-        if (m == null) { sub.setText("TFT Academy에 비슷한 조합 없음"); return; }
+        row.tap = itemAug.nav;
+        return row;
+    }
+
+    private static String augTypeName(String t) {
+        switch (t == null ? "" : t.toUpperCase(Locale.ROOT)) {
+            case "ITEMS": return "아이템";
+            case "ECON": return "경제";
+            case "COMBAT": return "전투";
+            case "EMBLEM": return "상징";
+            case "HERO": return "영웅";
+            default: return t;
+        }
+    }
+
+    /**
+     * TFT Academy 화면 (조합 상세 「TFT Academy」·짝 없는 Academy 상세 같이 씀).
+     * 위(넓은 화면은 왼쪽)에 배치판을 고정하고, 증강·초반 유닛·아이템 우선순위·유연 유닛·대체 빌드·팁은 그 아래(오른쪽)에서 스크롤.
+     * 배치판은 남은 높이에 맞춰 스스로 작아짐(Widgets.Board.onMeasure) — 선택지 탭의 배치 고정과 같은 짜임
+     */
+    private View academyView(AcademyComps.Guide g) {
+        boolean wide = widthDp >= 460;
+        String url = AcademyComps.PAGE + g.slug;
+
+        // 배치판 (고정)
+        LinearLayout bb = Ui.col(ctx);
+        bb.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        TextView sub = Ui.line(ctx, "TFT Academy 배치 · " + g.title + " · 원문 열기 ↗", 11, Ui.AC, true);
+        sub.setGravity(Gravity.CENTER);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sub.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(2));
+        sub.setOnClickListener(x -> openUrl(url));
+        bb.addView(sub, Ui.lp(-1, -2));
+        Widgets.Board b = boardView(new String[0], null, null);
         Map<Integer, String> cells = new HashMap<>();
         Map<String, String[]> its = new HashMap<>();
         Set<String> st = new HashSet<>();
-        for (AcademyComps.Unit u : m.g.units) {
-            if (!data.units.containsKey(u.api)) continue; // 앱 자료에 없는 것(우상 등 소환물)은 그리지 않음
+        for (AcademyComps.Unit u : g.units) {
+            if (!data.units.containsKey(u.api)) continue; // 앱 자료에 없는 것(소환물 등)은 그리지 않음
             cells.put(u.cell, u.api);
             if (u.items.length > 0) its.put(u.api, u.items);
             if (u.stars >= 3) st.add(u.api);
         }
         b.setFixed(data, cells, st);
         b.items = its;
-        String url = AcademyComps.PAGE + m.g.slug;
-        sub.setText("TFT Academy 배치 · " + m.g.title + " · 원문 열기 ↗");
-        sub.setTextColor(Ui.AC);
-        sub.setOnClickListener(x -> openUrl(url));
+        bb.addView(b, Ui.lp(-1, -2));
+
+        // 정보 (스크롤)
+        LinearLayout info = bodyCol();
+        // ① 추천 증강 (+ 종류 순서)
+        List<String> augs = g.augs;
+        if (!augs.isEmpty() || !g.augTip.isEmpty()) {
+            List<String> tn = new ArrayList<>();
+            for (String t : g.augTypes) tn.add(augTypeName(t));
+            LinearLayout cd = card(info, "추천 증강", tn.isEmpty() ? null : "종류 순서: " + String.join(" → ", tn));
+            if (!augs.isEmpty()) {
+                Widgets.IconRow ar = new Widgets.IconRow(ctx, 28, true);
+                for (String a : augs) {
+                    Data.Aug da = data.augs.get(a);
+                    Widgets.IconRow.E e = new Widgets.IconRow.E();
+                    e.b = augIcon(a);
+                    e.label = da == null ? a.replaceFirst("^[A-Z]+_", "") : da.name; // 앱 자료에 없는 증강은 영어 이름 그대로 (누르기 없음)
+                    e.border = da == null ? Ui.BG3 : rarityColor(da.rarity);
+                    if (da != null) { e.kind = 'a'; e.api = a; }
+                    ar.es.add(e);
+                }
+                ar.tap = itemAug.nav;
+                cd.addView(ar, Ui.lp(-1, -2));
+            }
+            if (!g.augTip.isEmpty()) cd.addView(note(g.augTip), Ui.margins(Ui.lp(-1, -2), 0, 6, 0, 0));
+        }
+        // ② 초반 유닛
+        if (!g.early.isEmpty()) {
+            LinearLayout cd = card(info, "초반 유닛", "아이템 포함");
+            Widgets.IconRow r = academyUnitsRow(g.early, 30, true);
+            r.oneLine = false;
+            cd.addView(r, Ui.lp(-1, -2));
+        }
+        // ③ 아이템 우선순위
+        if (!g.itemPrio.isEmpty()) {
+            LinearLayout cd = card(info, "아이템 우선순위", "먼저 챙길 순서");
+            Widgets.IconRow r = new Widgets.IconRow(ctx, 28, true);
+            for (int i = 0; i < g.itemPrio.size(); i++) r.es.add(Widgets.itemEntry(data, g.itemPrio.get(i), (i + 1) + "순위"));
+            r.tap = itemAug.nav;
+            cd.addView(r, Ui.lp(-1, -2));
+        }
+        // ④ 유연 유닛 (누구 대신 들어가는지)
+        if (!g.flex.isEmpty()) {
+            LinearLayout cd = card(info, "유연 유닛", "상황에 따라 넣거나 바꾸는 유닛");
+            for (AcademyComps.Flex fx : g.flex) {
+                if (!data.units.containsKey(fx.api)) continue;
+                LinearLayout r = Ui.row(ctx);
+                r.setGravity(Gravity.CENTER_VERTICAL);
+                AcademyComps.Unit u = new AcademyComps.Unit();
+                u.api = fx.api; u.items = fx.items; u.stars = 1;
+                r.addView(academyUnitsRow(Collections.singletonList(u), 28, true), Ui.lp(-2, -2));
+                List<String> pn = new ArrayList<>();
+                for (String p : fx.preds) pn.add(unitName(p));
+                String what = pn.isEmpty() ? "자리가 나면 추가" : String.join(" · ", pn) + " 대신";
+                r.addView(Ui.line(ctx, what, 12, Ui.TX2, false), Ui.margins(Ui.lp(-2, -2), 10, 0, 0, 0));
+                cd.addView(r, Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 4));
+            }
+        }
+        // ⑤ 대체 빌드
+        if (!g.alts.isEmpty()) {
+            LinearLayout cd = card(info, "대체 빌드", "유닛에 이 아이템을 줄 때");
+            Widgets.IconRow r = academyUnitsRow(g.alts, 30, true);
+            r.oneLine = false;
+            cd.addView(r, Ui.lp(-1, -2));
+        }
+        // ⑥ 공략 팁 (영어 원문, 길면 접기)
+        if (!g.tips.isEmpty()) {
+            int len = 0;
+            for (String[] t : g.tips) len += t[0].length() + t[1].length();
+            boolean longTips = len > 280 || g.tips.size() > 2;
+            LinearLayout cd = card(info, "공략 팁", "영어 원문");
+            LinearLayout tb = Ui.col(ctx);
+            cd.addView(tb, Ui.lp(-1, -2));
+            TextView more = Ui.line(ctx, "", 12, Ui.AC, true);
+            more.setPadding(0, Ui.dp(6), 0, Ui.dp(2));
+            Runnable fill = new Runnable() {
+                @Override public void run() {
+                    tb.removeAllViews();
+                    boolean open = !longTips || acadTipsOpen;
+                    for (int i = 0; i < g.tips.size() && (open || i < 1); i++) {
+                        String[] t = g.tips.get(i);
+                        if (!t[0].isEmpty()) tb.addView(Ui.line(ctx, t[0], 11.5f, Ui.TX, true), Ui.margins(Ui.lp(-1, -2), 0, i == 0 ? 0 : 6, 0, 2));
+                        TextView tx = note(t[1]);
+                        if (!open) { tx.setMaxLines(3); tx.setEllipsize(android.text.TextUtils.TruncateAt.END); }
+                        tb.addView(tx, Ui.lp(-1, -2));
+                    }
+                    more.setText(open ? "접기 ▴" : "펼치기 ▾ (" + g.tips.size() + "개)");
+                }
+            };
+            fill.run();
+            if (longTips) {
+                more.setOnClickListener(x -> { acadTipsOpen = !acadTipsOpen; fill.run(); });
+                cd.addView(more, Ui.lp(-2, -2));
+            }
+        }
+        TextView go = Ui.button(ctx, "원문 열기 ↗");
+        go.setOnClickListener(x -> openUrl(url));
+        LinearLayout gr = Ui.row(ctx);
+        gr.addView(go);
+        info.addView(gr, Ui.margins(Ui.lp(-1, -2), 0, 2, 0, 8));
+
+        ScrollView sv = new ScrollView(ctx);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(info);
+        if (!g.slug.equals(acadInfoKey)) { acadInfoKey = g.slug; acadInfoY = 0; }
+        int y = acadInfoY;
+        if (y > 0) sv.post(() -> sv.scrollTo(0, y));
+        sv.setOnScrollChangeListener((vv, x, ny, ox, oy) -> acadInfoY = ny);
+
+        if (wide) {
+            LinearLayout two = Ui.row(ctx);
+            two.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), 0);
+            two.addView(bb, Ui.margins(Ui.lpw(0, -1, 1), 0, 0, 8, 0));
+            View d = new View(ctx); d.setBackgroundColor(Ui.LN);
+            two.addView(d, Ui.lp(Math.max(1, Ui.dp(1)), -1));
+            two.addView(sv, Ui.lpw(0, -1, 1));
+            return two;
+        }
+        LinearLayout two = Ui.col(ctx);
+        two.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), 0);
+        two.addView(bb, Ui.lp(-1, -2)); // 좁은 화면: 배치판 위에 고정, 아래만 스크롤
+        two.addView(Ui.divider(ctx), Ui.margins(Ui.lp(-1, Math.max(1, Ui.dp(1))), 0, 4, 0, 0));
+        two.addView(sv, Ui.lpw(-1, 0, 1));
+        return two;
+    }
+
+    /** 조합 목록 「TFT Academy」: Academy 등급(S·A·B·C·D) 묶음 + 등급 밖은 맨 아래 「등급 없음」. 검색·필터 줄은 숨김 */
+    private void renderAcademyList(LinearLayout v) {
+        earlyRefresh = null;
+        LinearLayout sw = Ui.row(ctx);
+        sw.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(6));
+        sw.addView(srcSwitch(false));
+        v.addView(hscroll(sw));
+        int set = academySet();
+        List<AcademyComps.Guide> gs = AcademyComps.cached(set);
+        if (gs == null) {
+            loadAcademyTiers();
+            boolean failed = set <= 0 || (!AcademyComps.loading(set) && AcademyComps.recentlyFailed(set));
+            TextView m = Ui.text(ctx, set <= 0 ? "TFT Academy 조합을 불러올 수 없습니다"
+                    : failed ? "TFT Academy 조합을 받지 못했습니다 · 눌러서 다시" : "TFT Academy 조합 받는 중…", 13, failed ? Ui.AC : Ui.TX2, false);
+            m.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10));
+            if (failed && set > 0) m.setOnClickListener(x -> { AcademyComps.load(ctx.getApplicationContext(), set, academyDone); render(); });
+            v.addView(m);
+            setContent(v);
+            return;
+        }
+        // 가이드마다 짝인 우리 조합: 상세 「TFT Academy」와 같은 기준(그 조합의 가장 비슷한 가이드가 이것)에서 가장 겹치는 것
+        Map<AcademyComps.Guide, Data.Comp> ours = new HashMap<>();
+        Map<AcademyComps.Guide, Float> best = new HashMap<>();
+        for (Data.Comp c : data.comps) {
+            AcademyComps.Match m = AcademyComps.match(data, c, gs);
+            if (m == null) continue;
+            Float b = best.get(m.g);
+            if (b == null || m.score > b) { best.put(m.g, m.score); ours.put(m.g, c); }
+        }
+        String[] order = {"S", "A", "B", "C", "D"};
+        LinearLayout body = Ui.col(ctx);
+        body.setPadding(Ui.dp(8), 0, Ui.dp(8), Ui.dp(8));
+        for (int k = 0; k <= order.length; k++) {
+            List<AcademyComps.Guide> grp = new ArrayList<>();
+            for (AcademyComps.Guide g : gs) {
+                int at = Arrays.asList(order).indexOf(g.tier);
+                if (k < order.length ? at == k : at < 0) grp.add(g);
+            }
+            if (grp.isEmpty()) continue;
+            TextView hd = Ui.line(ctx, k < order.length ? order[k] + " 등급" : "등급 없음", 12, k < order.length ? Ui.tierColor(order[k]) : Ui.TX2, true);
+            hd.setPadding(Ui.dp(4), Ui.dp(8), Ui.dp(4), Ui.dp(6));
+            body.addView(hd);
+            for (AcademyComps.Guide g : grp) body.addView(academyRow(g, ours.get(g)), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
+        }
+        ScrollView sv = new ScrollView(ctx);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sv.addView(body);
+        int y = acadListY;
+        if (y > 0) sv.post(() -> sv.scrollTo(0, y));
+        sv.setOnScrollChangeListener((vv, x, ny, ox, oy) -> acadListY = ny);
+        v.addView(sv, Ui.lpw(-1, 0, 1));
+        setContent(v);
+    }
+
+    /** Academy 목록 한 줄: 등급 · 제목 · (짝인 우리 조합 이름) · 우리 평균 등수(없으면 「통계 없음」) · 최종 유닛 */
+    private View academyRow(AcademyComps.Guide g, Data.Comp c) {
+        LinearLayout cardV = Ui.col(ctx);
+        cardV.setBackground(Ui.round(Ui.CARD, 12));
+        cardV.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(8));
+        LinearLayout top = Ui.row(ctx);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(Ui.badge(ctx, g.tier == null || g.tier.isEmpty() ? "-" : g.tier));
+        LinearLayout nc = Ui.col(ctx);
+        nc.setPadding(Ui.dp(9), 0, Ui.dp(6), 0);
+        TextView nm = Ui.line(ctx, g.title, 15, Ui.TX, true);
+        nm.setSingleLine(true);
+        nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nc.addView(nm);
+        TextView os = Ui.line(ctx, c != null ? "우리 조합: " + c.name : "TFT Academy 전용", 11, Ui.TX3, false);
+        os.setSingleLine(true);
+        os.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        os.setPadding(0, Ui.dp(3), 0, 0);
+        nc.addView(os);
+        top.addView(nc, Ui.lpw(0, -2, 1));
+        LinearLayout stc = Ui.col(ctx);
+        stc.setGravity(Gravity.END);
+        TextView a = c != null ? Ui.line(ctx, Ui.f2(c.avg), 15, Ui.avgColor(c.avg), true) : Ui.line(ctx, "통계 없음", 11, Ui.TX3, false);
+        a.setGravity(Gravity.END);
+        stc.addView(a);
+        if (c != null) { TextView s2 = Ui.line(ctx, "평균 등수", 10, Ui.TX3, false); s2.setGravity(Gravity.END); stc.addView(s2); }
+        top.addView(stc);
+        cardV.addView(top);
+        Widgets.IconRow ur = academyUnitsRow(g.units, 32, false);
+        ur.smallNames = true;
+        ur.tap = null; // 줄 전체 누름 = 상세 열기
+        cardV.addView(ur, Ui.margins(Ui.lp(-1, -2), 0, 8, 0, 0));
+        cardV.setOnClickListener(x -> {
+            if (c != null) { acadMode = true; openComp(c.id); } // 짝이 있으면 우리 조합 상세를 「TFT Academy」로
+            else openAcademyGuide(g.slug);
+        });
+        return cardV;
+    }
+
+    void openAcademyGuide(String slug) {
+        if (!"list".equals(Prefs.screen)) itemAug.push();
+        Prefs.compId = slug;
+        Prefs.screen = ACAD_SCREEN;
+        render();
+    }
+
+    /** 짝 없는 TFT Academy 조합 상세: 머리줄(‹ 등급 제목 ✕) · 최종 구성 줄 · Academy 화면 (「통계」 단추 없음) */
+    private void renderAcademyGuide() {
+        AcademyComps.Guide g = AcademyComps.bySlug(academySet(), Prefs.compId);
+        LinearLayout v = Ui.col(ctx);
+        LinearLayout h = header();
+        h.addView(circleBtn("‹", x -> itemAug.goBack()), Ui.margins(Ui.lp(Ui.dp(34), Ui.dp(34)), 0, 0, 8, 0));
+        h.addView(Ui.badge(ctx, g.tier == null || g.tier.isEmpty() ? "-" : g.tier));
+        LinearLayout nc = Ui.col(ctx);
+        nc.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
+        TextView nm = Ui.line(ctx, g.title, 15, Ui.TX, true);
+        nm.setSingleLine(true);
+        nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nc.addView(nm);
+        LinearLayout tags = Ui.row(ctx);
+        tags.setPadding(0, Ui.dp(3), 0, 0);
+        tags.addView(Ui.tag(ctx, "TFT Academy", Ui.AC), Ui.margins(Ui.lp(-2, -2), 0, 0, 4, 0));
+        tags.addView(Ui.tag(ctx, "우리 통계에 비슷한 조합 없음", Ui.TX2));
+        nc.addView(hscroll(tags));
+        h.addView(nc, Ui.lpw(0, -2, 1));
+        h.addView(circleBtn("✕", x -> svc.closePanel()));
+        v.addView(h);
+        if (!shortH()) { // 낮은 화면: 구성은 배치판에서 보이므로 생략 (조합 상세와 같게)
+            Widgets.IconRow dk = academyUnitsRow(g.units, 30, true);
+            LinearLayout deck = Ui.col(ctx);
+            deck.setPadding(Ui.dp(10), 0, Ui.dp(10), Ui.dp(6));
+            deck.addView(dk, Ui.lp(-1, -2));
+            v.addView(deck);
+        }
+        v.addView(Ui.divider(ctx));
+        v.addView(academyView(g), Ui.lpw(-1, 0, 1));
+        setContent(v);
     }
 
     /** 추천 상징: 이 조합에서 자주 쓰이고(3% 이상) 평균 등수가 좋은 상징 최대 4개. 누르면 사용자 지정 화면에서 그 상징으로 보기 */

@@ -39,7 +39,24 @@ final class AcademyComps {
     static final float MIN_SCORE = 0.6f;
 
     static final class Unit { String api; int cell; String[] items; int stars; }
-    static final class Guide { String title, slug, tier; final List<Unit> units = new ArrayList<>(); }
+    static final class Guide {
+        String title, slug, tier;
+        final List<Unit> units = new ArrayList<>();
+        // 아래는 가이드 화면용 (12-30 사용자) — 칸이 없으면 빈 목록·빈 글자
+        /** 추천 증강 (disabled 뺌) · 증강 종류 순서(ITEMS/ECON/COMBAT/…) · 증강 팁(영어 원문) */
+        final List<String> augs = new ArrayList<>(), augTypes = new ArrayList<>();
+        String augTip = "";
+        /** 초반 유닛(Early Units) · 대체 빌드(Alt Builds) — cell 은 쓰지 않음 */
+        final List<Unit> early = new ArrayList<>(), alts = new ArrayList<>();
+        /** 아이템 우선순위(Item Priority) = 응답의 carousel 칸 (화면과 순서까지 같음 확인) */
+        final List<String> itemPrio = new ArrayList<>();
+        /** 유연 유닛(Flex Units) = 응답의 maxCap 칸 */
+        final List<Flex> flex = new ArrayList<>();
+        /** 공략 팁 {단계, 글} (영어 원문, 태그 뺌) */
+        final List<String[]> tips = new ArrayList<>();
+    }
+    /** 유연 유닛: preds = 이 유닛이 대신 들어가는 유닛 (비면 그냥 추가) */
+    static final class Flex { String api; String[] items; String[] preds; }
     static final class Match { Guide g; float score; }
 
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -49,6 +66,8 @@ final class AcademyComps {
     private static int loadingSet;
     private static int failedSet;
     private static long failedAt;
+    /** 받는 중에 또 부른 곳들의 done (목록에서 받기 시작한 뒤 상세를 열어도 끝나면 상세가 다시 그려지게) */
+    private static final List<Runnable> waiters = new ArrayList<>();
 
     private AcademyComps() {}
 
@@ -64,8 +83,11 @@ final class AcademyComps {
 
     /** 백그라운드에서 받기 (캐시 파일이 6시간 안이면 그것을 읽음). 끝나면 주 스레드에서 done (성공·실패 모두) */
     static void load(Context app, int set, Runnable done) {
-        if (set <= 0 || loadingSet == set) return;
+        if (set <= 0) return;
+        if (loadingSet == set) { if (done != null && !waiters.contains(done)) waiters.add(done); return; }
         loadingSet = set;
+        waiters.clear();
+        if (done != null) waiters.add(done);
         new Thread(() -> {
             List<Guide> got = null;
             long at = System.currentTimeMillis();
@@ -93,9 +115,19 @@ final class AcademyComps {
                 loadingSet = 0;
                 if (fg != null) { guides = Collections.unmodifiableList(fg); loadedSet = set; loadedAt = fat; failedSet = 0; }
                 else { failedSet = set; failedAt = System.currentTimeMillis(); }
-                done.run();
+                List<Runnable> ws = new ArrayList<>(waiters);
+                waiters.clear();
+                for (Runnable r : ws) r.run();
             });
         }, "fw-academy").start();
+    }
+
+    /** 받아 둔 목록에서 주소 끝부분(slug)으로 가이드 찾기 (없으면 null) */
+    static Guide bySlug(int set, String slug) {
+        List<Guide> gs = cached(set);
+        if (gs == null || slug == null) return null;
+        for (Guide g : gs) if (slug.equals(g.slug)) return g;
+        return null;
     }
 
     /** 우리 조합 유닛과 가장 많이 겹치는 가이드 (앱 자료에 있는 챔피언만 셈). MIN_SCORE 미만이면 null */
@@ -149,9 +181,93 @@ final class AcademyComps {
                 x.stars = u.optInt("stars", 1);
                 g.units.add(x);
             }
-            if (!g.units.isEmpty()) out.add(g);
+            if (g.units.isEmpty()) continue;
+            readExtra(o, g);
+            out.add(g);
         }
         return out;
+    }
+
+    /** 배열 또는 JSON 문자열로 온 칸을 배열로 (없거나 못 읽으면 null) */
+    private static JSONArray arr(JSONObject o, String k) {
+        Object v = o.opt(k);
+        if (v instanceof JSONArray) return (JSONArray) v;
+        if (v instanceof String) { String s = ((String) v).trim(); if (s.startsWith("[")) try { return new JSONArray(s); } catch (Exception ignored) {} }
+        return null;
+    }
+
+    /** HTML 태그·엔티티를 뺀 글 */
+    static String plain(String s) {
+        if (s == null) return "";
+        s = s.replaceAll("(?i)<br\\s*/?>|</p>|</li>", "\n").replaceAll("<[^>]+>", "")
+                .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
+        return s.replaceAll("[ \t]+", " ").replaceAll("\\s*\n\\s*", "\n").trim();
+    }
+
+    private static String[] strs(JSONArray a, int max) {
+        List<String> l = new ArrayList<>();
+        if (a != null) for (int j = 0; j < a.length() && l.size() < max; j++) { String s = a.optString(j, ""); if (!s.isEmpty()) l.add(s); }
+        return l.toArray(new String[0]);
+    }
+
+    private static void units(JSONArray a, List<Unit> out) {
+        if (a == null) return;
+        for (int k = 0; k < a.length(); k++) {
+            JSONObject u = a.optJSONObject(k);
+            if (u == null || u.optString("apiName", "").isEmpty()) continue;
+            Unit x = new Unit();
+            x.api = u.optString("apiName", "");
+            x.items = strs(u.optJSONArray("items"), 3);
+            x.stars = u.optInt("stars", 1);
+            out.add(x);
+        }
+    }
+
+    /** 가이드 화면용 칸들 (12-30 사용자). 칸마다 따로 읽어 하나가 이상해도 나머지는 보임 */
+    private static void readExtra(JSONObject o, Guide g) {
+        try {
+            JSONArray a = arr(o, "augments");
+            if (a != null) for (int k = 0; k < a.length(); k++) {
+                JSONObject x = a.optJSONObject(k);
+                String api = x != null ? x.optString("apiName", "") : a.optString(k, "");
+                if (api.isEmpty() || (x != null && x.optBoolean("disabled", false)) || g.augs.contains(api)) continue;
+                g.augs.add(api);
+            }
+        } catch (Exception ignored) {}
+        try { for (String t : strs(arr(o, "augmentTypes"), 8)) g.augTypes.add(t); } catch (Exception ignored) {}
+        g.augTip = plain(o.optString("augmentsTip", ""));
+        try { units(arr(o, "earlyComp"), g.early); } catch (Exception ignored) {}
+        try { units(arr(o, "altBuilds"), g.alts); } catch (Exception ignored) {}
+        try {
+            JSONArray a = arr(o, "carousel");
+            if (a != null) for (int k = 0; k < a.length(); k++) {
+                JSONObject x = a.optJSONObject(k);
+                String api = x != null ? x.optString("apiName", "") : a.optString(k, "");
+                if (!api.isEmpty()) g.itemPrio.add(api);
+            }
+        } catch (Exception ignored) {}
+        try {
+            JSONArray a = arr(o, "maxCap");
+            if (a != null) for (int k = 0; k < a.length(); k++) {
+                JSONObject x = a.optJSONObject(k);
+                if (x == null || x.optString("apiName", "").isEmpty()) continue;
+                Flex f = new Flex();
+                f.api = x.optString("apiName", "");
+                f.items = strs(x.optJSONArray("items"), 3);
+                f.preds = strs(x.optJSONArray("predecessors"), 4);
+                g.flex.add(f);
+            }
+        } catch (Exception ignored) {}
+        try {
+            JSONArray a = arr(o, "tips");
+            if (a != null) for (int k = 0; k < a.length(); k++) {
+                JSONObject x = a.optJSONObject(k);
+                String stage = x != null ? plain(x.optString("stage", "")) : "";
+                String tip = plain(x != null ? x.optString("tip", "") : a.optString(k, ""));
+                if (!tip.isEmpty()) g.tips.add(new String[]{stage, tip});
+            }
+            else { String t = plain(o.optString("tips", "")); if (!t.isEmpty()) g.tips.add(new String[]{"", t}); } // 글 하나로 온 경우
+        } catch (Exception ignored) {}
     }
 
     private static String readFile(File f) throws Exception {

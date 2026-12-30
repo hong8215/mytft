@@ -45,12 +45,13 @@ final class InfoFeature {
         t.add(new String[]{"dmg", "피해량"});
         t.add(new String[]{"rounds", "라운드"});
         t.add(new String[]{"keys", "단축키"});
+        t.add(new String[]{"basics", "운영 기초"}); // (12-30 사용자)
         return t;
     }
 
     /** 앱 안 상수로 넣은 묶음인지 (자료 info 와 무관) (12-29 사용자) */
     private static boolean fixedTab(String cur) {
-        return "dmg".equals(cur) || "rounds".equals(cur) || "keys".equals(cur);
+        return "dmg".equals(cur) || "rounds".equals(cur) || "keys".equals(cur) || "basics".equals(cur); // 운영 기초 (12-30 사용자)
     }
 
     void renderList(LinearLayout v) {
@@ -65,7 +66,7 @@ final class InfoFeature {
         top.addView(p.hscroll(p.chipRow(opts, cur, i -> Prefs.infoTab = opts[i][0])));
         TextView hint = Ui.line(p.ctx, "게임 고정 수치라 랭크 선택과 무관합니다", 11, Ui.TX3, false);
         hint.setPadding(Ui.dp(2), Ui.dp(6), 0, 0);
-        if (!"augRound".equals(cur) && !"keys".equals(cur)) top.addView(hint); // 단축키는 수치가 아니라 안내 줄 뺌 (12-29 사용자)
+        if (!"augRound".equals(cur) && !"keys".equals(cur) && !"basics".equals(cur)) top.addView(hint); // 단축키·운영 기초는 고정 수치가 아니라 안내 줄 뺌 (12-29·12-30 사용자)
         v.addView(top);
 
         ScrollView sv = new ScrollView(p.ctx);
@@ -82,12 +83,13 @@ final class InfoFeature {
             case "dmg": damage(body); break;
             case "rounds": rounds(body); break;
             case "keys": hotkeys(body); break;
+            case "basics": basics(body); break; // (12-30 사용자)
         }
         if (fixedTab(cur)) {
             // 고정 묶음: 맨 아래 기준 세트 한 줄 + 출처 (지금 자료가 다른 세트면 같이 알려 줌) (12-29 사용자)
             int ds = p.data.seasonSet;
             String base = "세트 " + FIXED_SET + " 기준" + (ds > 0 && ds != FIXED_SET ? " (지금 자료는 세트 " + ds + ")" : "") + " · 패치로 바뀔 수 있음";
-            TextView n = p.note(base + "\n출처: " + FIXED_SRC);
+            TextView n = p.note(base + "\n출처: " + ("basics".equals(cur) ? BASICS_SRC : FIXED_SRC)); // 운영 기초는 흔한 기준 정리 (12-30 사용자)
             n.setPadding(Ui.dp(4), Ui.dp(2), 0, 0);
             body.addView(n);
         } else {
@@ -415,5 +417,66 @@ final class InfoFeature {
             line.addView(Ui.line(p.ctx, rows[i][1], 12.5f, Ui.TX, false), Ui.lpw(0, -2, 1));
             c.addView(line);
         }
+    }
+
+    // ---------------- 고정 묶음: 운영 기초 (12-30 사용자) ----------------
+    // 흔히 쓰는 운영 기준을 앱 말로 짧게 정리한 것 (정답 아님, 대략). 판 돌아보기(MatchExtra.review)도 LEVEL_STD 를 같이 씀 (12-30 사용자)
+
+    private static final String BASICS_SRC = "흔히 쓰는 운영 기준을 앱에서 정리 (대략 · 판마다 다름)";
+
+    /** 레벨 흔한 기준 {레벨, 이른 스테이지, 이른 라운드, 늦은 스테이지, 늦은 라운드} — 빠른 8 운영 기준. 8레벨은 4-2~5-1 (12-30 사용자) */
+    static final int[][] LEVEL_STD = {{4, 2, 1, 2, 1}, {5, 2, 5, 2, 5}, {6, 3, 2, 3, 2}, {7, 4, 1, 4, 1}, {8, 4, 2, 5, 1}};
+
+    /** "4-2" → 게임 안 라운드 순번 (1 스테이지는 4라운드, 그 뒤는 7라운드씩). 못 읽으면 -1 (12-30 사용자) */
+    static int roundOrd(String s) {
+        if (s == null) return -1;
+        int k = s.indexOf('-');
+        if (k <= 0) return -1;
+        try { return roundOrd(Integer.parseInt(s.substring(0, k).trim()), Integer.parseInt(s.substring(k + 1).trim())); }
+        catch (NumberFormatException e) { return -1; }
+    }
+
+    static int roundOrd(int stage, int round) { return stage <= 1 ? round - 1 : 4 + (stage - 2) * 7 + (round - 1); }
+
+    /** 레벨 흔한 기준 글자: "4-2~5-1" 또는 "4-1" (12-30 사용자) */
+    static String levelStdText(int[] r) {
+        String a = r[1] + "-" + r[2], b = r[3] + "-" + r[4];
+        return a.equals(b) ? a : a + "~" + b;
+    }
+
+    private void basics(LinearLayout body) {
+        LinearLayout c0 = p.card(body, "레벨 흔한 기준", "빠른 8레벨 운영 · 대략");
+        c0.addView(tableRow("레벨", new String[]{"라운드"}, null, true));
+        for (int i = 0; i < LEVEL_STD.length; i++) {
+            if (i > 0) c0.addView(Ui.divider(p.ctx));
+            c0.addView(tableRow("Lv " + LEVEL_STD[i][0], new String[]{levelStdText(LEVEL_STD[i])}, new int[]{Ui.AC}, false));
+        }
+        TextView n0 = p.note("체력이 넉넉하고 연승 중이면 조금 늦춰도 되고, 체력이 급하면 한 라운드 당겨서 올림. 판 돌아보기의 「레벨」 줄도 이 표로 비교함");
+        n0.setPadding(0, Ui.dp(6), 0, 0);
+        c0.addView(n0);
+
+        LinearLayout c1 = p.card(body, "리롤 덱 (낮은 레벨 리롤)", "주력 코스트에 맞춰 머무는 레벨 · 대략");
+        c1.addView(tableRow("주력", new String[]{"머무는 레벨", "돌리기 시작"}, null, true));
+        String[][] rr = {{"1코", "5레벨", "2-5~3-1"}, {"2코", "6레벨", "3-1~3-2"}, {"3코", "7레벨", "3-5~4-1"}};
+        for (int i = 0; i < rr.length; i++) {
+            if (i > 0) c1.addView(Ui.divider(p.ctx));
+            c1.addView(tableRow(rr[i][0], new String[]{rr[i][1], rr[i][2]}, new int[]{Ui.costColor(i + 1), Ui.TX}, false));
+        }
+        TextView n1 = p.note("그 레벨에서 그 코스트가 가장 잘 나와서 머묾. 50골드 위로 남는 만큼만 돌리면(슬로우 롤) 이자는 지키면서 찾을 수 있음. 3성이 다 되면 레벨을 올려 덱을 마무리");
+        n1.setPadding(0, Ui.dp(6), 0, 0);
+        c1.addView(n1);
+
+        LinearLayout c2 = p.card(body, "빠른 8레벨", "4코스트 주력 덱의 흔한 흐름 · 대략");
+        c2.addView(p.statStrip(new String[][]{{"4-1", "7레벨 · 버티기"}, {"4-2", "8레벨 · 크게 리롤"}}, new int[]{Ui.AC, Ui.AC}));
+        TextView n2 = p.note("2~3 스테이지는 이자를 모으며 레벨만 맞춤 → 4-1 7레벨에서 약하면 조금 돌려 버팀 → 4-2 8레벨에서 크게 돌려 주력 4코를 찾음. 체력이 넉넉하면 5-1 에 8레벨로 미루기도 함");
+        n2.setPadding(0, Ui.dp(6), 0, 0);
+        c2.addView(n2);
+
+        LinearLayout c3 = p.card(body, "이자 · 연승/연패", null);
+        c3.addView(p.statStrip(new String[][]{{"10골드당 1", "이자"}, {"최대 5", "50골드부터"}}, new int[]{Ui.STAR, Ui.STAR}));
+        TextView n3 = p.note("라운드가 끝날 때 가진 골드로 이자를 줌 → 10·20·30·40·50 바로 위에서 멈추면 손해가 적음. 50골드 넘게 쌓아 두면 이자는 더 늘지 않음\n"
+                + "연승·연패가 이어지면 보너스 골드가 붙음 → 어중간하게 끊기면 손해. 연패는 골드를 받지만 체력을 잃으니 체력을 보고 언제 끊을지 정함. 정확한 골드 숫자는 「골드」 묶음 참고");
+        n3.setPadding(0, Ui.dp(6), 0, 0);
+        c3.addView(n3);
     }
 }

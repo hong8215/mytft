@@ -764,8 +764,8 @@ async function main(DAYS, overlay = false) {
   const unitInfo = {};
   for (const [u, info] of Object.entries(unitItems?.units || {})) {
     if (!unitBy[u]) continue;
-    const builds = Object.values(agg[u] || {}).filter((x) => x.n >= 30)
-      .sort((a, b) => b.n - a.n).slice(0, 6)
+    const builds = Object.values(agg[u] || {}).filter((x) => x.n >= 10)
+      .sort((a, b) => b.n - a.n).slice(0, 40) // 앱에서 「전체 보기」·아이템 하나 고르면 같이 든 두 개 비교 (12-30 사용자: 6개·30판 → 40개·10판)
       .map((x) => ({ i: x.i.map(I), avg: r2(x.ps / x.n), n: x.n }));
     unitInfo[U(u)] = {
       avg: r2(info.avg), pick: r3(info.pick), n: info.count,

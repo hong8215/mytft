@@ -68,6 +68,8 @@ final class MatchExtra {
         box.addView(p.hscroll(chips), Ui.margins(Ui.lp(-1, -2), 0, 0, 0, 8));
         if ("rank".equals(tab)) return false;
         if ("scout".equals(tab)) { Scout.draw(p, m, box, refresh); return true; }
+        // 라운드 상세 위 「판 돌아보기」: 라운드 자료가 있을 때만 (12-30 사용자)
+        if ("round".equals(tab) && !d.loading && d.err == null && !d.none && d.rounds != null && d.rounds.length() > 0) review(p, m, d.rounds, box);
         LinearLayout c = p.card(box, "round".equals(tab) ? "라운드 상세" : "graph".equals(tab) ? "라운드 그래프" : "리롤 분석", who(m) + " 기준 · lolchess.gg 자료");
         if (d.loading) { c.addView(p.note("라운드 자료 불러오는 중…")); return true; }
         if (d.err != null) {
@@ -187,6 +189,127 @@ final class MatchExtra {
         n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale);
         n.setPadding(0, Ui.dp(8), 0, 0);
         c.addView(n);
+    }
+
+    // ================= 판 돌아보기 (12-30 사용자) =================
+    // 라운드 자료만으로 짚을 수 있는 것만 3~5줄: 레벨 시점 · 체력 크게 준 곳 · 리롤 가장 많이 · 골드 쌓아 둔 곳 · 이자 못 챙긴 곳
+
+    private static void review(Panel p, LeaderboardFeature.Match m, JSONArray rs, LinearLayout box) {
+        List<String[]> out = new ArrayList<>(); // [머리 글자, 내용, 색 구분 g/b/n]
+        // 이 판 조합의 레벨업 시점(앱 조합 자료에 있으면) → 없으면 흔한 기준 (InfoFeature.LEVEL_STD)
+        Data.Comp comp = myComp(p, m);
+        int[][] std = InfoFeature.LEVEL_STD;
+        String stdName = "흔한 기준";
+        if (comp != null && comp.levelUpLv != null && comp.levelUpLv.length > 0) {
+            List<int[]> l = new ArrayList<>();
+            for (int i = 0; i < comp.levelUpLv.length; i++) {
+                int o = InfoFeature.roundOrd(comp.levelUpAt[i]);
+                if (o < 0) continue;
+                String[] a = comp.levelUpAt[i].split("-");
+                int st = Integer.parseInt(a[0].trim()), rd = Integer.parseInt(a[1].trim());
+                l.add(new int[]{comp.levelUpLv[i], st, rd, st, rd});
+            }
+            if (!l.isEmpty()) { std = l.toArray(new int[0][]); stdName = comp.name + " 권장"; }
+        }
+        // 라운드 순번 · 레벨 · 골드 · 리롤 · 체력
+        int lastOrd = -1, hp0 = 100, lowRollTotal = 0;
+        boolean hasLv = false, hasGold = false;
+        for (int i = 0; i < rs.length(); i++) {
+            JSONObject r = rs.optJSONObject(i); if (r == null) continue;
+            lastOrd = Math.max(lastOrd, InfoFeature.roundOrd(r.optString("round")));
+            if (r.has("level")) hasLv = true;
+            if (r.has("gold")) hasGold = true;
+            if (r.has("level") && r.optInt("level") <= 7) lowRollTotal += r.optInt("reroll", 0);
+        }
+        // 1) 레벨: 기준보다 가장 많이 늦은 것 하나 (2라운드 이상 늦을 때만). 조합을 모르고 낮은 레벨에서 많이 돌린 판(리롤 덱으로 보임)은 비교 안 함
+        boolean rerollDeck = comp == null && lowRollTotal >= 15;
+        if (hasLv && !rerollDeck) {
+            int worst = 0; String worstText = null;
+            for (int[] sd : std) {
+                int lv = sd[0], late = InfoFeature.roundOrd(sd[3], sd[4]);
+                if (lv < 4 || lv > 9) continue;
+                int reached = -1; String at = null;
+                for (int i = 0; i < rs.length(); i++) {
+                    JSONObject r = rs.optJSONObject(i); if (r == null || !r.has("level")) continue;
+                    if (r.optInt("level") >= lv) { reached = InfoFeature.roundOrd(r.optString("round")); at = r.optString("round"); break; }
+                }
+                String base = stdName.equals("흔한 기준") ? InfoFeature.levelStdText(sd) : sd[1] + "-" + sd[2];
+                if (reached >= 0) {
+                    int gap = reached - late;
+                    if (gap >= 2 && gap > worst) { worst = gap; worstText = lv + "레벨 " + at + " — " + stdName + "(" + base + ")보다 " + gap + "라운드 늦음"; }
+                } else if (lastOrd - late >= 2 && lastOrd - late > worst) {
+                    worst = lastOrd - late; worstText = lv + "레벨 못 감 — " + stdName + " " + base;
+                }
+            }
+            if (worstText != null) out.add(new String[]{"레벨", worstText, "b"});
+            else out.add(new String[]{"레벨", "레벨업 시점이 " + stdName + "과 비슷하거나 빠름", "g"});
+        }
+        // 2) 체력 크게 준 곳 3개 (라운드 상세 표의 「피해」 칸과 같은 기준)
+        List<Object[]> drops = new ArrayList<>();
+        for (int i = 0; i < rs.length(); i++) {
+            JSONObject r = rs.optJSONObject(i); if (r == null) continue;
+            int hp = r.optInt("health", hp0), lost = hp0 - Math.max(0, hp);
+            hp0 = hp;
+            if (lost > 0) drops.add(new Object[]{r.optString("round"), lost});
+        }
+        if (!drops.isEmpty()) {
+            Collections.sort(drops, (a, b) -> (Integer) b[1] - (Integer) a[1]);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < drops.size() && i < 3; i++) sb.append(i > 0 ? " · " : "").append(drops.get(i)[0]).append(" −").append(drops.get(i)[1]);
+            out.add(new String[]{"체력", "크게 준 곳 " + sb, "b"});
+        }
+        // 3) 리롤 가장 많이 한 라운드
+        int peak = 0, total = 0; JSONObject pr = null;
+        for (int i = 0; i < rs.length(); i++) {
+            JSONObject r = rs.optJSONObject(i); if (r == null) continue;
+            int n = r.optInt("reroll", 0); total += n;
+            if (n > peak) { peak = n; pr = r; }
+        }
+        if (pr != null) out.add(new String[]{"리롤", "가장 많이 " + pr.optString("round") + " " + peak + "회" + (pr.has("level") ? " (" + pr.optInt("level") + "레벨)" : "") + " · 판 전체 " + total + "회", "n"});
+        // 4) 골드: 50 이상 쌓아 둔 라운드 / 2~3 스테이지 10 미만(이자 0) 라운드
+        if (hasGold) {
+            int over = 0, low = 0; String firstOver = null, firstLow = null;
+            for (int i = 0; i < rs.length(); i++) {
+                JSONObject r = rs.optJSONObject(i); if (r == null || !r.has("gold")) continue;
+                String rd = r.optString("round");
+                int g = r.optInt("gold");
+                if (g >= 50) { over++; if (firstOver == null) firstOver = rd; }
+                int o = InfoFeature.roundOrd(rd);
+                if (o >= InfoFeature.roundOrd(2, 1) && o < InfoFeature.roundOrd(4, 1) && g < 10) { low++; if (firstLow == null) firstLow = rd; }
+            }
+            if (over >= 3) out.add(new String[]{"골드", "50골드 넘게 쌓아 둔 라운드 " + over + "개 (" + firstOver + "부터) — 이자는 5에서 멈춤", "n"});
+            if (low >= 3) out.add(new String[]{"이자", "2~3 스테이지에 10골드 미만으로 시작한 라운드 " + low + "개 (" + firstLow + "부터) — 이자 0", "b"});
+        }
+        if (out.isEmpty()) return;
+        LinearLayout c = p.card(box, "판 돌아보기", who(m) + " 기준 · 라운드 자료로 자동 짚기");
+        Context x = p.ctx;
+        for (int i = 0; i < out.size() && i < 5; i++) {
+            String[] e = out.get(i);
+            LinearLayout row = Ui.row(x);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(3), 0, Ui.dp(3));
+            TextView t = Ui.tag(x, e[0], "g".equals(e[2]) ? Ui.GOOD : "b".equals(e[2]) ? Ui.BAD : Ui.TX2);
+            t.setGravity(Gravity.CENTER);
+            row.addView(t, Ui.margins(Ui.lp(Ui.dp(40), -2), 0, 0, 8, 0));
+            row.addView(Ui.line(x, e[1], 12.5f, Ui.TX, false), Ui.lpw(0, -2, 1));
+            c.addView(row);
+        }
+        TextView n = p.note((rerollDeck ? "낮은 레벨에서 많이 돌린 판이라 레벨 비교는 뺌. " : "")
+                + "레벨 비교 = " + (stdName.equals("흔한 기준") ? "흔한 기준(정보 탭 「운영 기초」)" : "이 판 조합의 앱 자료") + ". 체력·골드·레벨은 그 라운드 시작 때 값.");
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11 * Ui.scale);
+        n.setPadding(0, Ui.dp(6), 0, 0);
+        c.addView(n);
+    }
+
+    /** 이 판 내 덱 → 가장 비슷한 앱 조합 (RankerMine.matchComp, 없으면 null) (12-30 사용자) */
+    private static Data.Comp myComp(Panel p, LeaderboardFeature.Match m) {
+        if (p.data == null || m.data == null || m.mePuuid == null) return null;
+        JSONArray ps = m.data.optJSONArray("participants");
+        if (ps != null) for (int i = 0; i < ps.length(); i++) {
+            JSONObject pt = ps.optJSONObject(i);
+            if (pt != null && m.mePuuid.equals(pt.optString("puuid"))) return RankerMine.matchComp(p.data, pt);
+        }
+        return null;
     }
 
     private static TextView cell(Context x, String s, int wDp, int color, boolean right) {

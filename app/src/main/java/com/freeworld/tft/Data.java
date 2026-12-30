@@ -1034,6 +1034,68 @@ final class Data {
         return sb.toString();
     }
 
+    // ---- 유물·찬란한 아이템 구분 (12-30 사용자) ----
+    // 아이템 티어 자료의 종류(c: artifact·radiant)를 먼저 보고, 티어에 없는 아이템은 자료 이름으로:
+    // 유물 = 이름에 「Artifact」(DA_Artifact_* · DA_Item_Artifact_*), 찬란 = 「Radiant」(Widgets.isRadiant 와 같은 기준)
+    private Map<String, String> catByItem;
+
+    /** "artifact" · "radiant" · 그 밖은 null */
+    String specialKind(String api) {
+        if (api == null) return null;
+        if (catByItem == null) {
+            Map<String, String> m = new HashMap<>();
+            for (ItemTier t : itemTiers) if (t.item != null && t.cat != null) m.put(t.item, t.cat);
+            catByItem = m;
+        }
+        String c = catByItem.get(api);
+        if ("artifact".equals(c) || "radiant".equals(c)) return c;
+        if (api.contains("Artifact")) return "artifact";
+        if (api.toLowerCase(java.util.Locale.ROOT).contains("radiant")) return "radiant";
+        return null;
+    }
+
+    boolean hasSpecial(String[] items) { if (items != null) for (String i : items) if (specialKind(i) != null) return true; return false; }
+
+    // ---- 「신규」 조합 (12-30 사용자) ----
+    // 판단 기준: 날짜별 추세(trDay, 출처 집계 · 최근 약 7일)에서
+    //  ① 추세 창이 이번 패치 시작일보다 앞에서 시작하고 (= 패치 전 날짜가 창 안에 있어 「전에는 없었다」를 알 수 있음)
+    //  ② 이 조합의 첫 날짜가 창의 첫 날보다 늦고 ③ 그 첫 날짜가 이번 패치 시작일 이후면 「신규」.
+    // 이번 패치 시작일 = 패치 노트 목록(hist)에서 지금 패치와 같은 큰 번호(예 19.2b → 19.2)인 것 중 가장 이른 날짜.
+    // 창이 패치 시작일을 넘어가면(패치 후 약 일주일) 배지는 저절로 사라짐. 판이 덜 쌓여 앞 날짜가 빠진 작은 조합이 섞일 수 있음.
+    private Boolean newReady; private String trFirst, patchStartMd;
+
+    boolean isNewComp(Comp c) {
+        if (newReady == null) {
+            String first = null;
+            for (Comp x : comps) if (x.trDay.length > 0 && (first == null || mdCmp(x.trDay[0], first) < 0)) first = x.trDay[0];
+            String ps = null;
+            if (patchNotes != null && !patchNotes.patch.isEmpty()) {
+                String base = patchNotes.patch.replaceAll("[a-zA-Z]+$", "");
+                for (PatchRef r : patchNotes.hist)
+                    if (r.d.length() >= 10 && r.p.replaceAll("[a-zA-Z]+$", "").equals(base) && (ps == null || r.d.compareTo(ps) < 0)) ps = r.d;
+            }
+            trFirst = first; patchStartMd = ps == null ? null : ps.substring(5);
+            newReady = Boolean.TRUE;
+        }
+        if (trFirst == null || patchStartMd == null || c.trDay.length == 0) return false;
+        if (mdCmp(trFirst, patchStartMd) >= 0) return false;
+        String f = c.trDay[0];
+        return mdCmp(f, trFirst) > 0 && mdCmp(f, patchStartMd) >= 0;
+    }
+
+    /** "MM-dd" 끼리 비교 (12월 → 1월 넘어가는 것은 반년 넘게 차이 나면 해를 넘긴 것으로 봄) */
+    private static int mdCmp(String a, String b) {
+        int x = md(a), y = md(b);
+        if (x < 0 || y < 0) return 0;
+        int d = x - y;
+        if (d > 6 * 32) d -= 12 * 32; else if (d < -6 * 32) d += 12 * 32;
+        return d;
+    }
+
+    private static int md(String s) {
+        try { return Integer.parseInt(s.substring(0, 2)) * 32 + Integer.parseInt(s.substring(3, 5)); } catch (Exception e) { return -1; }
+    }
+
     private void index(Comp c, String[] tL) {
         StringBuilder sb = new StringBuilder(c.name);
         for (String u : c.units) { c.sUnits.add(u); Unit x = units.get(u); if (x != null) sb.append(' ').append(x.name); }
